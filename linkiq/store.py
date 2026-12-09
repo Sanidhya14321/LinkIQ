@@ -1,0 +1,94 @@
+"""All LinkIQ state in one SQLite file: people, sessions, workspaces, members, conversations, saved tools, audit.
+
+One process, one file, WAL mode. Every write goes through `tx()`, so a request either fully happens or not at all.
+JSON columns hold the flexible parts (a workspace's discovered schema, an answer's rows) so the schema stays small.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+  password TEXT NOT NULL, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL,
+  label TEXT, created REAL NOT NULL, expires REAL, revoked INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, label TEXT NOT NULL, kind TEXT NOT NULL,
+  url TEXT, owner TEXT NOT NULL, meta TEXT NOT NULL, created REAL NOT NULL, removed INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS members (workspace TEXT NOT NULL, email TEXT NOT NULL, role TEXT NOT NULL,
+  invited_by TEXT, created REAL NOT NULL, PRIMARY KEY (workspace, email));
+CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, workspace TEXT NOT NULL,
+  title TEXT NOT NULL, pinned INTEGER DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS turns (id TEXT PRIMARY KEY, conversation TEXT NOT NULL, question TEXT NOT NULL,
+  response TEXT NOT NULL, created REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS turns_by_conv ON turns (conversation, created);
+CREATE TABLE IF NOT EXISTS saved_tools (workspace TEXT NOT NULL, slug TEXT NOT NULL, name TEXT NOT NULL,
+  question TEXT NOT NULL, plan TEXT NOT NULL, created_by TEXT NOT NULL, created REAL NOT NULL,
+  PRIMARY KEY (workspace, slug));
+CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, updated REAL NOT NULL,
+  PRIMARY KEY (kind, id));
+CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY AUTOINCREMENT, workspace TEXT, actor TEXT, action TEXT NOT NULL,
+  outcome TEXT NOT NULL, detail TEXT, created REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS audit_by_ws ON audit (workspace, seq);
+"""
+
+
+class Store:
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._local = threading.local()
+        self._write_lock = threading.Lock()
+        self._conn().executescript(SCHEMA)  # executescript manages its own transaction
+
+    def _conn(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.path, timeout=30, isolation_level=None, check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            self._local.conn = conn
+        return conn
+
+    @contextmanager
+    def tx(self):
+        """A write transaction. Writers are serialised in-process; readers never block."""
+        conn = self._conn()
+        with self._write_lock:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+
+    def all(self, sql: str, args=()) -> list[dict]:
+        return [dict(r) for r in self._conn().execute(sql, args).fetchall()]
+
+    def one(self, sql: str, args=()) -> dict | None:
+        row = self._conn().execute(sql, args).fetchone()
+        return dict(row) if row else None
+
+    # Generic JSON records (dataset lineage, Synapse-style build history, ...).
+    def put(self, kind: str, id: str, data: dict) -> None:
+        with self.tx() as db:
+            db.execute("INSERT INTO records VALUES (?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,"
+                       " updated=excluded.updated", (kind, id, json.dumps(data, default=str), time.time()))
+
+    def get(self, kind: str, id: str) -> dict | None:
+        row = self.one("SELECT data FROM records WHERE kind=? AND id=?", (kind, id))
+        return json.loads(row["data"]) if row else None
+
+    def list(self, kind: str) -> list[tuple[str, dict]]:
+        return [(r["id"], json.loads(r["data"])) for r in self.all("SELECT id, data FROM records WHERE kind=? ORDER BY updated DESC", (kind,))]
+
+    def audit(self, workspace: str | None, actor: str | None, action: str, outcome: str = "ok", **detail) -> None:
+        with self.tx() as db:
+            db.execute("INSERT INTO audit (workspace, actor, action, outcome, detail, created) VALUES (?,?,?,?,?,?)",
+                       (workspace, actor, action, outcome, json.dumps(detail, default=str)[:4000], time.time()))

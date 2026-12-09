@@ -1,0 +1,268 @@
+"""Workspaces: a connected PostgreSQL database, or a dataset LinkIQ built. Each one is read-only to LinkIQ.
+
+Connecting inspects the schema, withholds personal columns (by name, and by what a sample of the values looks like,
+using a GLiNER entity model on Superlinked SIE when it's running), profiles short text columns so the planner can
+match "Brazil" to `billing_country`, and stores the URL encrypted (Fernet, key in the state folder).
+Tables added to the database later are *unlockable*: an owner shares them explicitly.
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from pathlib import Path
+
+import psycopg
+from cryptography.fernet import Fernet
+
+from .auth import Denied, Who, require
+from .store import Store
+
+SYSTEM = ("pg_catalog", "information_schema", "pg_toast")
+PII = re.compile(r"(^|_)(e?mail|email_address|phone|mobile|tel|fax|postal|postal_code|ssn|social_security|passport|"
+                 r"national_id|tax_id|address|street|address_line\d?|postcode|post_code|zip|zipcode|birth|dob|"
+                 r"date_of_birth|first_name|last_name|full_name|surname|ip|ip_address|iban|account_number|card|"
+                 r"card_number|password|secret|token|license_number)($|_)", re.I)
+MAX_SOURCES = 10
+PROFILE_DISTINCT = 3000  # text columns with at most this many values are profiled for filter matching
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")[:30] or "workspace"
+
+
+def personal(column: str) -> bool:
+    return bool(PII.search(column))
+
+
+def inspect(url: str, schemas: list[str] | None = None) -> dict:
+    """Tables and columns the login can see, plus whether it could write (it shouldn't)."""
+    with psycopg.connect(url, connect_timeout=8) as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        rows = conn.execute(
+            "SELECT c.table_schema, c.table_name, c.column_name, c.data_type FROM information_schema.columns c "
+            "JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name "
+            "WHERE c.table_schema <> ALL(%s) AND c.table_schema NOT LIKE 'pg_temp%%' AND (%s::text[] IS NULL OR c.table_schema = ANY(%s)) "
+            "AND has_table_privilege(quote_ident(c.table_schema)||'.'||quote_ident(c.table_name), 'SELECT') "
+            "ORDER BY c.table_schema, c.table_name, c.ordinal_position", (list(SYSTEM), schemas, schemas)).fetchall()
+        tables: dict[str, list[dict]] = {}
+        for schema, table, column, kind in rows:
+            tables.setdefault(f"{schema}.{table}", []).append({"name": column, "type": kind})
+        fks = [list(r) for r in conn.execute(
+            "SELECT kcu.table_schema||'.'||kcu.table_name, kcu.column_name, ccu.table_schema||'.'||ccu.table_name, ccu.column_name "
+            "FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu "
+            "ON tc.constraint_name=kcu.constraint_name AND tc.table_schema=kcu.table_schema "
+            "JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name=tc.constraint_name "
+            "AND ccu.constraint_schema=tc.table_schema WHERE tc.constraint_type='FOREIGN KEY'").fetchall()]
+        fks = [f for f in fks if f[0] in tables and f[2] in tables]
+        if not fks:  # no declared keys: infer <name>_id -> <name>.<name>_id
+            bykey = {cols[0]["name"]: t for t, cols in tables.items() if cols and cols[0]["name"].endswith("_id")}
+            fks = [[t, c["name"], bykey[c["name"]], c["name"]] for t, cols in tables.items() for c in cols[1:]
+                   if c["name"] in bykey and bykey[c["name"]] != t]
+        writable = [t for t in tables if conn.execute(
+            "SELECT has_table_privilege(%s,'INSERT') OR has_table_privilege(%s,'UPDATE') OR has_table_privilege(%s,'DELETE')",
+            (t, t, t)).fetchone()[0]]
+    return {"tables": tables, "writable": writable, "fks": fks}
+
+
+def profile(url: str, tables: dict, pii: dict) -> dict:
+    """Row counts and, for short text columns, their distinct values (planner filter matching)."""
+    out: dict = {"rows": {}, "values": {}}
+    with psycopg.connect(url, connect_timeout=8) as conn:
+        conn.execute("SET TRANSACTION READ ONLY")
+        conn.execute("SET LOCAL statement_timeout = 8000")
+        for table, cols in tables.items():
+            schema, name = table.split(".", 1)
+            rel = psycopg.sql.SQL("{}.{}").format(psycopg.sql.Identifier(schema), psycopg.sql.Identifier(name))
+            out["rows"][table] = conn.execute(psycopg.sql.SQL("SELECT count(*) FROM {}").format(rel)).fetchone()[0]
+            for c in cols:
+                if c["name"] in pii.get(table, []) or c["type"] not in ("text", "character varying", "character"):
+                    continue
+                ident = psycopg.sql.Identifier(c["name"])
+                values = conn.execute(psycopg.sql.SQL("SELECT DISTINCT {} FROM {} WHERE {} IS NOT NULL LIMIT %s").format(
+                    ident, rel, ident), (PROFILE_DISTINCT + 1,)).fetchall()
+                if 0 < len(values) <= PROFILE_DISTINCT:
+                    out["values"].setdefault(table, {})[c["name"]] = sorted(str(v[0]) for v in values)
+    return out
+
+
+class Workspaces:
+    def __init__(self, store: Store, state_dir: Path, sie=None):
+        self.store, self.sie = store, sie
+        key_file = Path(state_dir) / "data.key"
+        if not key_file.exists():
+            key_file.write_bytes(Fernet.generate_key())
+            key_file.chmod(0o600)
+        self.fernet = Fernet(key_file.read_bytes())
+
+    # --- reading -------------------------------------------------------------------------------------------
+    def get(self, ws: str) -> dict:
+        row = self.store.one("SELECT * FROM workspaces WHERE id=? AND removed=0", (ws,))
+        require(row, 404, "no_workspace", "That workspace doesn't exist (or was removed).")
+        return {**row, "meta": json.loads(row["meta"])}
+
+    def url(self, ws: str) -> str:
+        return self.fernet.decrypt(self.get(ws)["url"].encode()).decode()
+
+    def listing(self, who: Who) -> list[dict]:
+        out = []
+        for ws, role in who.roles.items():
+            w = self.get(ws)
+            out.append({"id": ws, "label": w["label"], "kind": w["kind"], "role": role,
+                        "tables": len(w["meta"]["shared"]), "owner": w["owner"] == who.id})
+        return sorted(out, key=lambda w: (w["kind"] != "database", w["label"].lower()))
+
+    def columns(self, ws: str) -> dict[str, list[tuple[str, str]]]:
+        """Shared tables -> [(column, type)], personal columns included (callers withhold them)."""
+        meta = self.get(ws)["meta"]
+        return {t: [(c["name"], c["type"]) for c in meta["tables"][t]] for t in meta["shared"]}
+
+    def withheld(self, ws: str) -> dict[str, list[str]]:
+        return self.get(ws)["meta"]["pii"]
+
+    def members(self, ws: str) -> list[dict]:
+        return self.store.all("SELECT m.email, m.role, m.created, u.name, u.id AS user_id FROM members m "
+                              "LEFT JOIN users u ON u.email=m.email WHERE m.workspace=? ORDER BY m.role DESC, m.email", (ws,))
+
+    # --- connecting ------------------------------------------------------------------------------------------
+    def connect(self, who: Who, label: str, url: str, kind: str = "database", lineage: dict | None = None,
+                schemas: list[str] | None = None, ws_id: str | None = None) -> dict:
+        require(who.via == "session", 403, "session_only", "Connect databases from the web app.")
+        require(re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{1,39}", label.strip() or ""), 422, "invalid_name",
+                "Name it with 2–40 letters, digits, spaces or dashes.")
+        require(url.startswith(("postgresql://", "postgres://")), 422, "invalid_url", "Paste a postgresql:// URL.")
+        if kind == "database":
+            mine = self.store.one("SELECT count(*) n FROM workspaces WHERE owner=? AND kind='database' AND removed=0", (who.id,))
+            require(mine["n"] < MAX_SOURCES, 409, "too_many", f"Up to {MAX_SOURCES} databases per person.")
+        try:
+            found = inspect(url, schemas)
+        except psycopg.Error as exc:
+            raise_unreachable(exc)
+        require(found["tables"], 422, "no_tables", "That login can't read any tables.")
+        pii = {t: [c["name"] for c in cols if personal(c["name"])] for t, cols in found["tables"].items()}
+        pii.update(self._pii_from_values(url, found["tables"], pii))
+        pii = {t: sorted(set(c)) for t, c in pii.items() if c}
+        prof = profile(url, found["tables"], pii)
+        ws = self._free_id(ws_id or slug(label))
+        meta = {"tables": found["tables"], "shared": sorted(found["tables"]), "pii": pii, "writable": found["writable"], "fks": found["fks"],
+                "rows": prof["rows"], "values": prof["values"], "lineage": lineage, "schemas": schemas}
+        with self.store.tx() as db:
+            db.execute("INSERT INTO workspaces VALUES (?,?,?,?,?,?,?,0)", (ws, label.strip(), kind,
+                       self.fernet.encrypt(url.encode()).decode(), who.id, json.dumps(meta), time.time()))
+            db.execute("INSERT INTO members VALUES (?,?,?,?,?)", (ws, who.email, "owner", who.id, time.time()))
+        who.roles[ws] = "owner"
+        self.store.audit(ws, who.id, f"{kind}.connect", tables=len(meta["shared"]), withheld=sum(map(len, pii.values())),
+                         writable=len(found["writable"]))
+        return {"id": ws, "label": label.strip(), "tables": len(meta["shared"]), "withheld": pii,
+                "warning": "This login can change data; LinkIQ only reads, but a read-only login is safer." if found["writable"] else None}
+
+    def _pii_from_values(self, url: str, tables: dict, known: dict) -> dict:
+        """Personal data hiding behind a vague column name (`contact`, `notes`): ask GLiNER on a few sample values."""
+        if not self.sie or not self.sie.ready():
+            return {}
+        found: dict[str, list[str]] = {}
+        with psycopg.connect(url, connect_timeout=8) as conn:
+            conn.execute("SET TRANSACTION READ ONLY")
+            conn.execute("SET LOCAL statement_timeout = 5000")
+            for table, cols in tables.items():
+                schema, name = table.split(".", 1)
+                for c in cols:
+                    if c["name"] in known.get(table, []) or c["type"] not in ("text", "character varying"):
+                        continue
+                    ident = psycopg.sql.Identifier(c["name"])
+                    sample = [r[0] for r in conn.execute(psycopg.sql.SQL("SELECT {} FROM {}.{} WHERE {} IS NOT NULL LIMIT 5").format(
+                        ident, psycopg.sql.Identifier(schema), psycopg.sql.Identifier(name), ident)).fetchall()]
+                    if sample and self.sie.looks_personal([str(v) for v in sample]):
+                        found.setdefault(table, []).append(c["name"])
+        return {t: known.get(t, []) + cols for t, cols in found.items()}
+
+    def _free_id(self, base: str) -> str:
+        ws, n = base, 2
+        while self.store.one("SELECT 1 FROM workspaces WHERE id=?", (ws,)):
+            ws, n = f"{base}_{n}", n + 1
+        return ws
+
+    def remove(self, who: Who, ws: str) -> None:
+        require(who.owns(ws), 403, "owner_only", "Only the owner can remove it.")
+        with self.store.tx() as db:
+            db.execute("UPDATE workspaces SET removed=1 WHERE id=?", (ws,))
+        self.store.audit(ws, who.id, "workspace.remove")
+
+    # --- unlocking tables added later --------------------------------------------------------------------------
+    def unlockable(self, ws: str) -> list[str]:
+        w = self.get(ws)
+        if w["kind"] != "database":
+            return []
+        try:
+            live = inspect(self.url(ws), w["meta"].get("schemas"))["tables"]
+        except psycopg.Error:
+            return []
+        return sorted(t for t in live if t not in w["meta"]["shared"])
+
+    def unlock(self, who: Who, ws: str, table: str) -> dict:
+        require(who.owns(ws), 403, "owner_only", "Only the owner can share another table.")
+        require(table in self.unlockable(ws), 404, "not_unlockable", "That table isn't waiting to be shared.")
+        w, url = self.get(ws), self.url(ws)
+        cols = inspect(url)["tables"][table]
+        meta = w["meta"]
+        pii = [c["name"] for c in cols if personal(c["name"])]
+        meta["tables"][table] = cols
+        meta["fks"] = [f for f in inspect(url)["fks"] if f[0] in meta["shared"] + [table] and f[2] in meta["shared"] + [table]]
+        meta["shared"] = sorted(meta["shared"] + [table])
+        if pii:
+            meta["pii"][table] = pii
+        prof = profile(url, {table: cols}, meta["pii"])
+        meta["rows"].update(prof["rows"])
+        meta["values"].update(prof["values"])
+        with self.store.tx() as db:
+            db.execute("UPDATE workspaces SET meta=? WHERE id=?", (json.dumps(meta), ws))
+        self.store.audit(ws, who.id, "table.unlock", table=table)
+        return {"table": table, "withheld": pii}
+
+    def refresh(self, ws: str) -> None:
+        """A dataset gained a table (ML prep writes `<table>_ml`): share it. Only for LinkIQ-built datasets."""
+        w = self.get(ws)
+        if w["kind"] != "dataset":
+            return
+        url = self.url(ws)
+        found = inspect(url, w["meta"].get("schemas"))
+        meta = w["meta"]
+        new = {t: c for t, c in found["tables"].items() if t not in meta["shared"]}
+        if not new:
+            return
+        for t, cols in new.items():
+            meta["tables"][t] = cols
+            pii = [c["name"] for c in cols if personal(c["name"])]
+            if pii:
+                meta["pii"][t] = pii
+        meta["shared"] = sorted(meta["shared"] + list(new))
+        prof = profile(url, new, meta["pii"])
+        meta["rows"].update(prof["rows"])
+        meta["values"].update(prof["values"])
+        with self.store.tx() as db:
+            db.execute("UPDATE workspaces SET meta=? WHERE id=?", (json.dumps(meta), ws))
+
+    # --- team ------------------------------------------------------------------------------------------------
+    def invite(self, who: Who, ws: str, email: str, role: str) -> dict:
+        require(who.owns(ws), 403, "owner_only", "Only owners can invite people.")
+        require(role in ("analyst", "owner"), 422, "invalid_role", "Invite as analyst or owner.")
+        email = email.strip().lower()
+        require(re.match(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$", email), 422, "invalid_email", "Use a valid email.")
+        with self.store.tx() as db:
+            db.execute("INSERT INTO members VALUES (?,?,?,?,?) ON CONFLICT(workspace,email) DO UPDATE SET role=excluded.role",
+                       (ws, email, role, who.id, time.time()))
+        self.store.audit(ws, who.id, "member.invite", email=email, role=role)
+        return {"email": email, "role": role}
+
+    def remove_member(self, who: Who, ws: str, email: str) -> None:
+        require(who.owns(ws), 403, "owner_only", "Only owners can remove people.")
+        require(email != who.email, 422, "self", "You can't remove yourself.")
+        with self.store.tx() as db:
+            db.execute("DELETE FROM members WHERE workspace=? AND email=?", (ws, email))
+        self.store.audit(ws, who.id, "member.remove", email=email)
+
+
+def raise_unreachable(exc: Exception):
+    message = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+    message = re.sub(r"password=\S+|://[^@/]*@", "://…@", message)  # never echo credentials
+    raise Denied(422, "unreachable", f"Couldn't connect: {message}")

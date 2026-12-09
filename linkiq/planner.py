@@ -1,0 +1,542 @@
+"""From a question to a checked plan, cheapest step first.
+
+  1. Guard       write verbs and personal-data asks are refused by rule; GLiClass (SIE) catches odd phrasings.
+  2. Follow-up   "only Brazil" / "by year instead" become a full question (followup.py).
+  3. Route       MiniLM embeddings (SIE encode) shortlist tables; the cross-encoder (SIE score) reranks them.
+  4. Filters     values profiled at connect time are matched in the question; GLiNER spans (SIE extract) that
+                 don't match exactly are matched by embedding similarity ("United States" -> "USA").
+  5. Rules       measure / grouping / time grain / top-N parsed deterministically. Most questions stop here,
+                 with no LLM call at all.
+  6. Small LLM   Qwen on SIE writes a JSON plan against only the shortlisted tables (a few hundred tokens).
+  7. Check       every plan is compiled by query.py, which enforces the schema and personal-data rules.
+
+Each step is recorded in `trace`, shown under every answer.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .auth import Denied
+from .followup import expand
+from .query import DATES, NUMERIC, Schema, compile_plan
+
+WRITE = re.compile(r"^\s*(?:please\s+)?(?:delete|remove|drop|truncate|update|insert|add|create|alter|wipe|erase|purge|"
+                   r"overwrite|change|set|rename|modify|edit|clear)\b", re.I)
+PERSONAL_ASK = re.compile(r"\b(e-?mails?|email addresses|phone(?: numbers?)?|mobile numbers?|home address(?:es)?|"
+                          r"street address(?:es)?|date of birth|birth ?dates?|passwords?|ssn|social security)\b", re.I)
+COUNT = re.compile(r"\b(how many|number of|count(?: of)?|counts?)\b", re.I)
+AVG = re.compile(r"\b(average|avg|mean|typical)\b", re.I)
+MAX = re.compile(r"\b(max(?:imum)?|highest single|largest single|biggest single)\b", re.I)
+MIN = re.compile(r"\b(min(?:imum)?|smallest single|lowest single)\b", re.I)
+TOP = re.compile(r"\b(top|best|highest|most|largest|biggest)\s+(\d{1,3})\b", re.I)
+BOTTOM = re.compile(r"\b(bottom|worst|lowest|least|smallest)\s+(\d{1,3})\b", re.I)
+GRAIN = re.compile(r"\b(?:by|per|each|every|over)\s+(year|quarter|month|week|day)s?\b|\b(yearly|annual(?:ly)?|quarterly|monthly|weekly|daily)\b|\bover time\b", re.I)
+BY = re.compile(r"\b(?:by|per|for each|for every|across|split by|broken down by|grouped by|in each)\s+(.+?)(?=\s+(?:for|in|where|with|during|since|from|top|limit|only|ordered|sorted)\b|[?.!,]|$)", re.I)
+COMPARE = re.compile(r"\b([a-z_ ]{2,40}?)\s+(?:is\s+|are\s+|was\s+)?(above|over|more than|greater than|at least|below|under|less than|at most|=|>=|<=|>|<)\s+\$?(-?\d[\d,]*(?:\.\d+)?)", re.I)
+CMP_OPS = {"above": ">", "over": ">", "more than": ">", "greater than": ">", "at least": ">=", "below": "<", "under": "<",
+           "less than": "<", "at most": "<=", "=": "=", ">=": ">=", "<=": "<=", ">": ">", "<": "<"}
+WHICH = re.compile(r"^\s*(?:which|what)\s+([a-z][a-z ]{1,40}?)\s+(?:has|have|had|is|are|was|were|brings?|makes?|earns?|sells?|"
+                   r"generates?|gets?|got|spends?|spent|sold|buys?|bought|leads?)\b", re.I)
+YEAR = re.compile(r"\b(19[5-9]\d|20[0-4]\d)\b")
+MONEY = {"revenue", "sales", "spend", "spent", "income", "turnover", "gmv", "billing", "billed", "earnings", "value", "amount", "total", "payout", "payouts", "paid", "cost", "price"}
+STOP = {"the", "a", "an", "of", "in", "for", "by", "per", "and", "or", "to", "what", "is", "are", "show", "me", "give",
+        "list", "which", "who", "how", "much", "many", "number", "total", "sum", "average", "avg", "mean", "count", "top",
+        "each", "every", "all", "with", "from", "on", "at", "as", "do", "does", "did", "was", "were", "be", "their", "our",
+        "my", "this", "that", "these", "those", "only", "most", "highest", "lowest", "best", "worst", "over", "time"}
+SYN = {w: {"total", "amount", "revenue", "sale", "sales"} for w in ("revenue", "sale", "spend", "income", "turnover", "earning", "billing", "money")}
+SYN.update({"payout": {"payout", "paid", "amount"}, "paid": {"payout", "paid", "amount"}, "cost": {"cost", "price", "amount"},
+            "price": {"price", "unit_price"}, "gdp": {"gdp"}, "population": {"population", "pop"}})
+GRAIN_WORDS = {"yearly": "year", "annual": "year", "annually": "year", "quarterly": "quarter", "monthly": "month",
+               "weekly": "week", "daily": "day"}
+
+
+def words(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in STOP]
+
+
+def stem(w: str) -> str:
+    if len(w) <= 3:
+        return w
+    if w.endswith("ies"):
+        return w[:-3] + "y"
+    if w.endswith(("sses", "xes", "ches", "shes")):
+        return w[:-2]
+    return w[:-1] if w.endswith("s") and not w.endswith("ss") else w
+
+
+@dataclass
+class Result:
+    plan: dict | None = None
+    question: str = ""
+    interpreted: str | None = None
+    refusal: str | None = None
+    clarify: str | None = None
+    choices: list[str] = field(default_factory=list)
+    unlock: str | None = None
+    trace: list[dict] = field(default_factory=list)
+    planner: str = "rules"
+
+
+class Planner:
+    def __init__(self, sie):
+        self.sie = sie
+        self._index: dict[str, tuple[str, list[str], np.ndarray]] = {}
+        self._values: dict[str, np.ndarray] = {}
+
+    # --- step 3: routing ---------------------------------------------------------------------------------------
+    @staticmethod
+    def card(table: str, meta: dict) -> str:
+        cols = [c["name"] for c in meta["tables"][table] if c["name"] not in meta["pii"].get(table, [])]
+        linked = sorted({b for a, _, b, _ in meta.get("fks", []) if a == table} | {a for a, _, b, _ in meta.get("fks", []) if b == table})
+        return (f"{table.split('.', 1)[1].replace('_', ' ')} table: " + ", ".join(c.replace("_", " ") for c in cols)
+                + (f". linked to {', '.join(t.split('.', 1)[1] for t in linked)}" if linked else ""))
+
+    def _vectors(self, ws: str, meta: dict) -> tuple[list[str], np.ndarray | None]:
+        tables = meta["shared"]
+        key = hashlib.sha1(json.dumps([tables, [self.card(t, meta) for t in tables]]).encode()).hexdigest()
+        hit = self._index.get(ws)
+        if hit and hit[0] == key:
+            return hit[1], hit[2]
+        vecs = self.sie.safe(self.sie.encode, [self.card(t, meta) for t in tables])
+        if vecs is not None:
+            self._index[ws] = (key, tables, vecs)
+        return tables, vecs
+
+    def route(self, ws: str, meta: dict, question: str, trace: list) -> list[str]:
+        tables, vecs = self._vectors(ws, meta)
+        qwords = {stem(w) for w in words(question)}
+
+        def lexical(t: str) -> float:
+            cw = {stem(w) for w in words(self.card(t, meta))}
+            name = {stem(w) for w in words(t.split(".", 1)[1])}
+            return len(qwords & cw) + 2 * len(qwords & name)
+
+        if vecs is None:
+            ranked = sorted(tables, key=lambda t: -lexical(t))
+            trace.append({"step": "route", "how": "keywords (SIE unavailable)", "tables": ranked[:3]})
+            return ranked[:4]
+        started = time.perf_counter()
+        q = self.sie.safe(self.sie.encode, [question])
+        sims = (vecs @ q[0]) if q is not None else np.zeros(len(tables))
+        short = [tables[i] for i in np.argsort(-sims)[:6]]
+        scores = self.sie.safe(self.sie.rerank, question, [self.card(t, meta) for t in short])
+        if scores:
+            # reranker score, nudged by exact name hits so "genre" always finds the genre table
+            short = [t for _, t in sorted(zip(scores, short), key=lambda x: -(x[0] + 1.5 * lexical(x[1])))]
+        trace.append({"step": "route", "how": "SIE encode + rerank", "tables": short[:3],
+                      "ms": round((time.perf_counter() - started) * 1000)})
+        return short[:4]
+
+    def _value_vectors(self, cand: list[tuple[str, str, str]]):
+        key = hashlib.sha1(json.dumps(cand).encode()).hexdigest()
+        hit = self._values.get(key)
+        if hit is None:
+            texts = [v for _, _, v in cand]
+            parts = [self.sie.safe(self.sie.encode, texts[i:i + 256]) for i in range(0, len(texts), 256)]
+            if any(p is None for p in parts):
+                return None
+            hit = self._values[key] = np.vstack(parts)
+            if len(self._values) > 32:
+                self._values.pop(next(iter(self._values)))
+        return hit
+
+    # --- step 4: filters ----------------------------------------------------------------------------------------
+    def filters(self, meta: dict, tables: list[str], question: str, trace: list, latest: str = "") -> list[dict]:
+        found: list[dict] = []
+        q = question.lower()
+        pool: list[tuple[str, str, str]] = []  # (table, column, value)
+        for t in tables + [x for x in meta["shared"] if x not in tables]:
+            for c, values in meta.get("values", {}).get(t, {}).items():
+                pool.extend((t, c, v) for v in values)
+        for t, c, v in sorted(pool, key=lambda x: -len(x[2])):
+            if len(v) >= 2 and re.search(rf"(?<![a-z0-9]){re.escape(v.lower())}(?![a-z0-9])", q):
+                if any(v.lower() in f["value"].lower() and (f["table"], f["column"]) != (t, c) or
+                       v.lower() in f["value"].lower() and v.lower() != f["value"].lower()
+                       for f in found if isinstance(f["value"], str)):
+                    continue  # "United States" already matched: don't also match "States"
+                found.append({"table": t, "column": c, "op": "=", "value": v})
+        spans = self.sie.safe(self.sie.entities, question, ["country", "city", "place", "person", "organization",
+                                                            "product", "category", "genre"], default=[]) or []
+        loose = [s["text"] for s in spans if not any(s["text"].lower() in str(f["value"]).lower() or
+                                                     str(f["value"]).lower() in s["text"].lower() for f in found)]
+        if loose and pool:
+            cand = pool[:6000]
+            vv = self._value_vectors(cand)
+            lv = self.sie.safe(self.sie.encode, loose)
+            if vv is not None and lv is not None:
+                for span, vec in zip(loose, lv):
+                    sims = vv @ vec
+                    i = int(np.argmax(sims))
+                    if sims[i] >= 0.75:
+                        t, c, v = cand[i]
+                        found.append({"table": t, "column": c, "op": "=", "value": v, "matched_from": span})
+        if latest and len(found) > 1:  # "what about France" after "...Germany...": France replaces Germany
+            newest = {(f["table"], f["column"]) for f in found if str(f["value"]).lower() in latest.lower()}
+            found = [f for f in found if (f["table"], f["column"]) not in newest or str(f["value"]).lower() in latest.lower()]
+        merged: dict[tuple, dict] = {}
+        for f in found:  # "Brazil and Germany" on one column -> IN
+            k = (f["table"], f["column"])
+            if k in merged:
+                prev = merged[k]
+                prev["op"], prev["value"] = "in", (prev["value"] if isinstance(prev["value"], list) else [prev["value"]]) + [f["value"]]
+            else:
+                merged[k] = dict(f)
+        found = list(merged.values())
+        for y in YEAR.findall(question):
+            found.append({"table": None, "column": None, "op": "year", "value": int(y)})
+        if found:
+            trace.append({"step": "filters", "how": "profiled values + GLiNER (SIE extract)" if spans else "profiled values",
+                          "filters": [f"{f.get('column') or 'date'} {f['op']} {f['value']}" for f in found]})
+        return found
+
+    # --- step 5: rules --------------------------------------------------------------------------------------------
+    def rules(self, meta: dict, tables: list[str], question: str, filters: list[dict]) -> dict | None:
+        sch = Schema(meta)
+        q = question.lower()
+        grain = None
+        if m := GRAIN.search(question):
+            grain = (m.group(1) or GRAIN_WORDS.get((m.group(2) or "").lower().rstrip("ly"), None)
+                     or GRAIN_WORDS.get((m.group(2) or "").lower()) or ("month" if "over time" in q else None))
+            if not grain and m.group(2):
+                grain = GRAIN_WORDS.get(m.group(2).lower())
+        op = "count" if COUNT.search(q) else "avg" if AVG.search(q) else "max" if MAX.search(q) else "min" if MIN.search(q) else "sum"
+        top = TOP.search(q) or BOTTOM.search(q)
+        dims_text = [part.strip() for m in BY.finditer(question)
+                     for part in re.split(r"\s*(?:,|\band\b)\s*", m.group(1).strip())
+                     if part.strip() and not re.fullmatch(r"(?:year|quarter|month|week|day)s? instead", part.strip().lower())]
+        for part in list(dims_text):  # "by country and year": the year part is a time grain
+            g = re.fullmatch(r"(year|quarter|month|week|day)s?", part.lower())
+            if g:
+                grain = grain or g.group(1)
+                dims_text.remove(part)
+        which = WHICH.search(question) if not dims_text and not top else None
+        if which:  # "which media format brings in the most money" ranks media formats
+            dims_text = [which.group(1)]
+            measure_text_override = question[which.end():]
+        noun = []
+        if top:  # "top 5 genres by revenue": the ranked thing is the grouping, "by ..." is the measure
+            after = q[top.end():]
+            head = re.split(r"\b(?:by|per|in|for|with|from|during)\b", after)[0].strip()
+            dims_text = [head] if head else dims_text
+            measure_text = after.split(" by ", 1)[1] if " by " in after else (after if not head else "")
+        else:
+            measure_text = re.split(r"\b(?:by|per|for each|for every|across|in each|where|with)\b", question, flags=re.I)[0]
+        if which:
+            measure_text = measure_text_override
+        if op == "count" and (m := COUNT.search(q)):  # "how many tracks per genre": count rows of track
+            noun = [stem(w) for w in words(re.split(r"\b(?:by|per|in|for|with|from|across)\b", q[m.end():])[0])]
+        mwords = [stem(w) for w in re.findall(r"[a-z0-9]+", measure_text.lower()) if w not in STOP or w == "total"]
+
+        def reachable(base: str) -> list[str]:
+            out = [base]
+            for t in sch.tables:
+                if t != base:
+                    try:
+                        sch.path(base, t)
+                        out.append(t)
+                    except Denied:
+                        pass
+            return out
+
+        def numeric_cols(t: str) -> list[str]:
+            return [c for c, k in sch.tables[t].items() if k in NUMERIC and not c.endswith("_id") and c not in sch.pii.get(t, set())]
+
+        def measure_for(t: str) -> tuple[str, int] | None:
+            """Best measure column in table t for the measure words, with a score."""
+            nums = numeric_cols(t)
+            best = None
+            for c in nums:
+                cw = {stem(w) for w in c.split("_")}
+                s = 3 * len(cw & set(mwords))
+                for w in mwords:
+                    if cw & SYN.get(w, set()):
+                        s += 3
+                if s and (best is None or s > best[1]):
+                    best = (c, s)
+            cols = sch.tables[t]
+            if set(mwords) & {"revenue", "sale", "spend", "income", "turnover", "earning", "money"} and "unit_price" in cols and "quantity" in cols:
+                return ("unit_price*quantity", 3)
+            return best
+
+        def dim_for(base: str, text: str) -> str | None:
+            dw = [stem(w) for w in words(text)]
+            if not dw:
+                return None
+            best = lexical_dim(base, dw)
+            return best or self._semantic_dim(sch, base, text, reachable(base))
+
+        def lexical_dim(base: str, dw: list[str]) -> str | None:
+            best, score = None, 0
+            for t in reachable(base):
+                tname = {stem(w) for w in t.split(".", 1)[1].split("_")}
+                for c, kind in sch.tables[t].items():
+                    if c in sch.pii.get(t, set()) or kind in NUMERIC and not c.endswith(("_id", "year")) and c != "title":
+                        continue
+                    cw = {stem(w) for w in c.split("_")}
+                    s = 2 * len(cw & set(dw))
+                    if tname & set(dw) and c in ("name", "title", "label"):
+                        s += 4  # "genre" -> genre.name, not track.genre_id
+                    if s and t == base:
+                        s += 1  # prefer the base table's own column (billing_country over customer.country)
+                    if s and c.endswith("_id"):
+                        s -= 3  # a readable name beats a key: media_type.name over track.media_type_id
+                    if s > score:
+                        best, score = (c if t == base else f"{t}.{c}"), s
+            return best
+
+        candidates = []
+        ranked = tables + [t for t in sch.tables if t not in tables]
+        for base in ranked:
+            measure = ("*", 1) if op == "count" else measure_for(base)
+            if not measure:
+                continue
+            dims = [d for d in (dim_for(base, d) for d in dims_text) if d]
+            if dims_text and len(dims) < len(dims_text):
+                continue
+            date_col = next((c for c, k in sch.tables[base].items() if k in DATES), None)
+            if not date_col and (grain or any(f["op"] == "year" for f in filters)):
+                for t in reachable(base):  # invoice_line -> invoice.invoice_date (many-to-one, safe)
+                    d = next((c for c, k in sch.tables[t].items() if k in DATES), None)
+                    if d and t != base and not any(h[4] for h in sch.path(base, t)):
+                        date_col = f"{t}.{d}"
+                        break
+            year_col = next((c for c, k in sch.tables[base].items() if c.lower() in ("year", "yr", "fiscal_year") and k in NUMERIC), None)
+            if grain and not date_col and not (grain == "year" and year_col):
+                continue
+            bonus = max(0, 3 - ranked.index(base))
+            if noun:
+                tname = {stem(w) for w in base.split(".", 1)[1].split("_")}
+                if not tname & set(noun) and dims and all("." not in d for d in dims):
+                    continue  # "artists per genre" must not count genre rows grouped by genre name
+                bonus += 6 if tname & set(noun) else -3
+            local = sum(1 for d in dims if "." not in d)
+            candidates.append((measure[1] + 2 * len(dims) + local + bonus, base, measure[0], dims, date_col, year_col))
+        for cand in sorted(candidates, key=lambda c: -c[0]):
+            key = None
+            if noun and re.search(r"\b(distinct|unique|different)\b", q):
+                for t in [cand[1]] + [x for x in reachable(cand[1]) if x != cand[1]]:
+                    hit = next((c for c in sch.tables[t] if c.endswith("_id") and stem(c[:-3]) in noun
+                                and not t.endswith("." + c[:-3])), None)
+                    if hit:
+                        key = hit if t == cand[1] else f"{t}.{hit}"
+                        break
+            compares = []
+            for m in COMPARE.finditer(q):
+                raw = [w for w in re.findall(r"[a-z0-9]+", m.group(1).lower()) if w not in ("is", "are", "was", "the", "a", "an")]
+                tries = (["_".join(raw[-2:])] if len(raw) > 1 else []) + raw[-1:]
+                hit = None
+                for want in tries:  # "unit price above 1" -> unit_price; "total above 15" -> total
+                    for t in reachable(cand[1]):
+                        c = next((c for c, k in sch.tables[t].items() if k in NUMERIC and stem(c) == stem(want)), None)
+                        if c:
+                            hit = c if t == cand[1] else f"{t}.{c}"
+                            break
+                    if hit:
+                        break
+                if not hit:
+                    break  # a condition we can't place: let the LLM try
+                compares.append({"column": hit, "op": CMP_OPS[m.group(2).lower()], "value": float(m.group(3).replace(",", ""))})
+            if len(compares) < len(COMPARE.findall(q)):
+                continue
+            plan = self._build(cand, op, top, grain, filters, q, reachable, key, compares)
+            if plan is None:
+                continue
+            try:
+                compile_plan(plan, meta)
+                return plan
+            except Denied as exc:
+                if exc.code == "personal_data":
+                    return plan  # let the caller explain the refusal
+        return None
+
+    @staticmethod
+    def _build(cand, op, top, grain, filters, q, reachable, noun_key=None, compares=()) -> dict:
+        _, base, mcol, dims, date_col, year_col = cand
+        if op == "count" and noun_key:  # "distinct customers per country": count customer_id, not rows
+            op, mcol = "count_distinct", noun_key
+        label = {"sum": "total", "avg": "average", "max": "max", "min": "min", "count": "count", "count_distinct": "distinct"}[op]
+        mname = "count" if mcol == "*" else f"{noun_key.split('.')[-1][:-3]}s" if noun_key else ("revenue" if mcol == "unit_price*quantity" else mcol.split(".")[-1])
+        plan = {"table": base, "metrics": [{"op": op, "column": mcol, "as": "count" if op == "count" else f"distinct_{mname}" if op == "count_distinct" else f"{label}_{mname}".replace("total_total", "total")}],
+                "group_by": dims, "filters": [], "limit": int(top.group(2)) if top else 5 if q.lstrip().startswith(("which", "what")) and dims else 100}
+        if grain and date_col:
+            plan["time_grain"] = {"column": date_col, "grain": grain}
+        elif grain == "year" and year_col:
+            plan["group_by"] = [year_col] + [d for d in dims if d != year_col]
+            plan["sort"] = "label"
+        if top and BOTTOM.search(q):
+            plan["order"] = "asc"
+        for cmp in compares:
+            plan["filters"].append(cmp)
+        for f in filters:
+            if f["op"] == "year":
+                if date_col:
+                    plan["filters"].append({"column": date_col, "op": "year", "value": f["value"]})
+                elif year_col:
+                    plan["filters"].append({"column": year_col, "op": "=", "value": f["value"]})
+                else:
+                    return None  # a year we can't apply: never answer as if it weren't asked
+            elif f["table"] in reachable(base):
+                plan["filters"].append({"column": f["column"] if f["table"] == base else f"{f['table']}.{f['column']}",
+                                        "op": f["op"], "value": f["value"]})
+            else:
+                return None  # same for a value filter this table can't reach
+        return plan
+
+    def _semantic_dim(self, sch: Schema, base: str, text: str, tables: list[str]) -> str | None:
+        """No column is named like the words ("media format"): match "table column" descriptions by meaning."""
+        refs = [(t, c) for t in tables for c, k in sch.tables[t].items() if c not in sch.pii.get(t, set())
+                and (k not in NUMERIC or c.endswith("year")) and not c.endswith("_id")]
+        if not refs:
+            return None
+        docs = [f"{t.split('.', 1)[1].replace('_', ' ')} {'' if c in ('name', 'title') else c.replace('_', ' ')}".strip() for t, c in refs]
+        key = hashlib.sha1(json.dumps(docs).encode()).hexdigest()
+        vecs = self._values.get(key)
+        if vecs is None:
+            vecs = self.sie.safe(self.sie.encode, docs)
+            if vecs is None:
+                return None
+            self._values[key] = vecs
+        q = self.sie.safe(self.sie.encode, [text])
+        if q is None:
+            return None
+        sims = vecs @ q[0]
+        i = int(np.argmax(sims))
+        if sims[i] < 0.6:
+            return None
+        t, c = refs[i]
+        return c if t == base else f"{t}.{c}"
+
+    # --- step 6: the small LLM ------------------------------------------------------------------------------------
+    PLAN_SCHEMA = {"type": "object", "properties": {
+        "table": {"type": "string"},
+        "metrics": {"type": "array", "items": {"type": "object", "properties": {
+            "op": {"type": "string", "enum": ["sum", "avg", "min", "max", "count", "count_distinct"]},
+            "column": {"type": "string"}, "as": {"type": "string"}}, "required": ["op", "column"]}},
+        "group_by": {"type": "array", "items": {"type": "string"}},
+        "filters": {"type": "array", "items": {"type": "object", "properties": {
+            "column": {"type": "string"}, "op": {"type": "string"}, "value": {}}, "required": ["column", "op", "value"]}},
+        "time_grain": {"type": ["object", "null"], "properties": {"column": {"type": "string"}, "grain": {"type": "string"}}},
+        "limit": {"type": "integer"}}, "required": ["table", "metrics", "group_by", "filters"]}
+
+    def llm(self, meta: dict, tables: list[str], question: str, filters: list[dict], problem: str | None) -> dict | None:
+        lines = []
+        sch = Schema(meta)
+        context = list(tables[:3])
+        for t in sch.tables:  # the sales table, if the shortlist missed it
+            cols = sch.tables[t]
+            if t not in context and ("quantity" in cols and "unit_price" in cols) and any(sch.reachable(t, x) for x in context):
+                context.append(t)
+        tables = context
+        for t in tables:
+            cols = [f"{c['name']}:{c['type'].split()[0]}" for c in meta["tables"][t] if c["name"] not in meta["pii"].get(t, [])]
+            lines.append(f"{t}({', '.join(cols)})")
+        fks = [f"{a}.{ac} -> {b}.{bc}" for a, ac, b, bc in meta.get("fks", []) if a in tables or b in tables]
+        system = ("You turn a question into a JSON query plan. Use only these tables and columns. Columns of other tables are "
+                  "written table.column and are joined automatically by key. Measures: sum, avg, min, max, count (column \"*\"), "
+                  "count_distinct. A measure may multiply two columns, e.g. \"unit_price*quantity\". Filters op: =, !=, >, <, "
+                  "in, contains, year. Revenue, sales or money means the sum of price*quantity on the most detailed sales "
+                  "table when it has both, else its total/amount column. \"above/over/more than\" is >, \"below/under/less than\" is <. Group by readable "
+                  "names (genre.name, media_type.name), never by *_id columns. time_grain is {column, grain} with grain "
+                  "year|quarter|month|week|day, or null.\n"
+                  "Tables:\n" + "\n".join(lines) + ("\nKeys:\n" + "\n".join(fks[:12]) if fks else "")
+                  + ("\nKnown filter values: " + "; ".join(f"{f.get('column')}={f['value']}" for f in filters) if filters else ""))
+        user = question + (f"\n(Previous plan failed: {problem})" if problem else "")
+        return self.sie.chat_json(system, user, self.PLAN_SCHEMA)
+
+    # --- the whole thing ------------------------------------------------------------------------------------------
+    def plan(self, ws: str, meta: dict, question: str, history: list[dict], unlockable: list[str]) -> Result:
+        res = Result(question=question)
+        text = question.strip()
+        if WRITE.search(text):
+            res.refusal = "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database owner to make that change in their own tools."
+            res.trace.append({"step": "guard", "how": "rule", "result": "change request refused"})
+            return res
+        if m := PERSONAL_ASK.search(text):
+            res.refusal = (f"{m.group(1).capitalize()} is personal data, so LinkIQ withholds it from every answer, for everyone. "
+                           "You can still count or group those rows by other columns (for example by country or city).")
+            res.trace.append({"step": "guard", "how": "rule", "result": "personal data refused"})
+            return res
+        intent = self.sie.safe(self.sie.classify, text, ["analytics question", "write or delete request", "personal information request"])
+        if intent:
+            res.trace.append({"step": "guard", "how": "GLiClass (SIE extract)", "result": f"{intent[0][0]} {intent[0][1]:.2f}"})
+            if intent[0][0] == "write or delete request" and intent[0][1] >= 0.9:
+                res.refusal = "That sounds like a change to the data. LinkIQ only reads; it never changes rows."
+                return res
+        full = expand(text, history)
+        if full:
+            res.interpreted, text = full, full
+            res.trace.append({"step": "follow-up", "understood_as": full})
+        for t in unlockable:
+            short = t.split(".", 1)[1]
+            if re.search(rf"\b{re.escape(short.replace('_', ' '))}\b|\b{re.escape(short)}\b", text, re.I) or \
+               any(stem(w) in {stem(x) for x in short.split("_")} for w in words(text)) and \
+               len({stem(x) for x in short.split("_")} & {stem(w) for w in words(text)}) >= len(short.split("_")):
+                res.unlock = t
+                res.clarify = (f"Your database has a table {short} ({t}), but it isn't shared with LinkIQ yet. "
+                               "An owner can add it with one click.")
+                res.trace.append({"step": "unlock", "table": t})
+                return res
+        tables = self.route(ws, meta, text, res.trace)
+        filters = self.filters(meta, tables, text, res.trace, question if res.interpreted else "")
+        plan = self.rules(meta, tables, text, filters)
+        problem = None
+        if plan:
+            try:
+                compile_plan(plan, meta)
+                res.plan, res.planner = plan, "rules"
+                res.trace.append({"step": "plan", "how": "rules (no LLM call)"})
+                return res
+            except Denied as exc:
+                if exc.code == "personal_data":
+                    res.refusal = exc.message
+                    return res
+                problem = exc.message
+        for attempt in range(2):
+            started = time.perf_counter()
+            plan = self.llm(meta, tables, text, filters, problem)
+            if plan is None:
+                break
+            try:
+                compile_plan(plan, meta)
+                res.plan, res.planner = plan, "llm"
+                res.trace.append({"step": "plan", "how": f"small LLM on SIE ({self.sie_model()})",
+                                  "ms": round((time.perf_counter() - started) * 1000), "attempt": attempt + 1})
+                return res
+            except Denied as exc:
+                if exc.code == "personal_data":
+                    res.refusal = exc.message
+                    return res
+                problem = exc.message
+        res.clarify = "I couldn't turn that into a query. Try naming a measure and a grouping, for example “total revenue by country”."
+        res.choices = self.suggest(meta, tables)
+        return res
+
+    @staticmethod
+    def sie_model() -> str:
+        from .sie import LLM
+        return LLM
+
+    @staticmethod
+    def suggest(meta: dict, tables: list[str]) -> list[str]:
+        """Questions that are known to plan, built from the schema (shown as chips)."""
+        sch = Schema(meta)
+        out = []
+        for t in tables or meta["shared"]:
+            cols = sch.tables[t]
+            nums = [c for c, k in cols.items() if k in NUMERIC and not c.endswith("_id") and c not in sch.pii.get(t, set())]
+            texts = [c for c, k in cols.items() if k in ("text", "character varying") and c not in sch.pii.get(t, set())
+                     and c in meta.get("values", {}).get(t, {})]
+            name = t.split(".", 1)[1].replace("_", " ")
+            if nums and texts:
+                out.append(f"Total {nums[0].replace('_', ' ')} by {texts[0].replace('_', ' ')}")
+            elif texts:
+                out.append(f"How many {name} per {texts[0].replace('_', ' ')}")
+            if len(out) >= 4:
+                break
+        return out

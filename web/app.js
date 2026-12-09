@@ -1,0 +1,504 @@
+import { narrate, fmtNum } from "./narrate.js";
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const human = k => String(k).replace(/_/g, " ");
+const S = { me: null, ws: localStorage.getItem("linkiq:ws"), view: "ask", conv: null, thread: [], convs: [], busy: false,
+            style: localStorage.getItem("linkiq:answerStyle") || "text", suggestions: [], wsInfo: null };
+
+async function api(method, path, body) {
+  const r = await fetch(path, { method, headers: body ? {"Content-Type": "application/json"} : {}, body: body ? JSON.stringify(body) : undefined });
+  const isJson = (r.headers.get("content-type") || "").includes("json");
+  const data = isJson ? await r.json() : await r.text();
+  if (!r.ok) { const e = new Error(data?.error?.message || `Request failed (${r.status})`); e.code = data?.error?.code; e.status = r.status; throw e; }
+  return data;
+}
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("on"), 3200); }
+async function guard(fn) { try { return await fn(); } catch (e) { toast(e.message); if (e.status === 401) boot(); } }
+
+function modal(html, onMount) {
+  const bg = document.createElement("div"); bg.className = "modal-bg";
+  bg.innerHTML = `<div class="modal">${html}</div>`;
+  bg.addEventListener("click", e => { if (e.target === bg || e.target.closest("[data-close]")) bg.remove(); });
+  document.body.append(bg); onMount?.(bg); return bg;
+}
+
+// ---------------------------------------------------------------- boot / auth
+async function boot() {
+  try { S.me = await api("GET", "/api/me"); } catch { S.me = null; }
+  if (!S.me) return renderAuth(location.hash === "#login" ? "login" : "signup");
+  const ids = S.me.workspaces.map(w => w.id);
+  if (!ids.includes(S.ws)) S.ws = ids[0] || null;
+  await loadWorkspace();
+  render();
+}
+
+function renderAuth(mode) {
+  $("#root").innerHTML = `<div class="auth">
+    <div class="brand"><span class="dot"></span>LinkIQ</div>
+    <h1>${mode === "signup" ? "Create your account" : "Welcome back"}</h1>
+    <p class="muted small">Ask your databases in plain English. Small models on Superlinked SIE, running on your machine.</p>
+    <form id="auth">
+      ${mode === "signup" ? `<label for="n">Your name</label><input id="n" name="name" autocomplete="name" required>` : ""}
+      <label for="e">Work email</label><input id="e" name="email" type="email" autocomplete="email" required>
+      <label for="p">Password</label><input id="p" name="password" type="password" minlength="8" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" required>
+      <button class="primary" type="submit">${mode === "signup" ? "Create account" : "Sign in"}</button>
+    </form>
+    <p class="small muted" style="margin-top:14px">${mode === "signup" ? `Have an account? <a href="#login" id="sw">Sign in</a>` : `New here? <a href="#signup" id="sw">Create an account</a>`}</p>
+  </div>`;
+  $("#sw").onclick = e => { e.preventDefault(); location.hash = mode === "signup" ? "login" : "signup"; renderAuth(mode === "signup" ? "login" : "signup"); };
+  $("#auth").onsubmit = e => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    guard(async () => { await api("POST", mode === "signup" ? "/api/signup" : "/api/login", f); S.view = "ask"; await boot(); });
+  };
+}
+
+async function loadWorkspace() {
+  S.wsInfo = null; S.suggestions = [];
+  if (S.ws) {
+    localStorage.setItem("linkiq:ws", S.ws);
+    [S.wsInfo, S.convs] = await Promise.all([api("GET", `/api/workspaces/${S.ws}`), api("GET", `/api/conversations?ws=${S.ws}`)]);
+    api("GET", `/api/workspaces/${S.ws}/suggestions`).then(s => { S.suggestions = s; if (S.view === "ask" && !S.thread.length) render(); }).catch(() => {});
+  } else S.convs = [];
+}
+
+// ---------------------------------------------------------------- shell
+const VIEWS = [["ask", "Ask"], ["search", "Search"], ["data", "Data"], ["datasets", "Datasets"], ["tools", "Saved tools"],
+               ["team", "Team"], ["activity", "Activity"], ["ai", "Use in Claude / Cursor"], ["how", "How it works"]];
+
+function render() {
+  const me = S.me, ws = me.workspaces.find(w => w.id === S.ws);
+  const sie = me.sie;
+  $("#root").innerHTML = `<div class="shell">
+    <aside class="side">
+      <div class="brand"><span class="dot"></span>LinkIQ</div>
+      <button class="primary" id="newconn">+ Connect a database</button>
+      <nav class="nav">${VIEWS.map(([k, l]) => `<button data-view="${k}" class="${S.view === k ? "on" : ""}">${l}</button>`).join("")}</nav>
+      ${S.ws ? `<div><h4>Conversations</h4><div class="nav convs">
+        <button data-newconv>+ New conversation</button>
+        ${S.convs.slice(0, 30).map(c => `<button data-conv="${c.id}" class="${S.conv === c.id ? "on" : ""}" title="${esc(c.title)}">${c.pinned ? "📌 " : ""}${esc(c.title)}</button>`).join("")}
+      </div></div>` : ""}
+      <div class="foot">
+        <div><span class="pill ${sie.up ? "ok" : "off"}">SIE ${sie.up ? "on" : "off"}</span> <span class="pill ${sie.generation_up ? "ok" : "off"}">LLM ${sie.generation_up ? "on" : "off"}</span></div>
+        <p style="margin-top:8px">${esc(me.name)} · <button class="link" id="out">Sign out</button></p>
+      </div>
+    </aside>
+    <main>
+      <div class="top">
+        ${me.workspaces.length ? `<select id="ws" aria-label="Workspace">${me.workspaces.map(w => `<option value="${w.id}" ${w.id === S.ws ? "selected" : ""}>${esc(w.label)}${w.kind === "dataset" ? " (dataset)" : ""} · ${w.role}</option>`).join("")}</select>` : ""}
+        <div class="grow"></div>
+        ${ws ? `<span class="muted small">${ws.tables} shared table${ws.tables === 1 ? "" : "s"}</span>` : ""}
+      </div>
+      <div id="view"></div>
+    </main>
+  </div>`;
+  $("#out").onclick = () => guard(async () => { await api("POST", "/api/logout"); location.hash = "login"; boot(); });
+  $("#newconn").onclick = connectDialog;
+  $("#ws")?.addEventListener("change", e => guard(async () => { S.ws = e.target.value; S.conv = null; S.thread = []; await loadWorkspace(); render(); }));
+  document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => { S.view = b.dataset.view; render(); });
+  document.querySelectorAll("[data-conv]").forEach(b => b.onclick = () => openConv(b.dataset.conv));
+  $("[data-newconv]")?.addEventListener("click", () => { S.conv = null; S.thread = []; S.view = "ask"; render(); });
+  if (!S.ws && S.view !== "how" && S.view !== "ai") return welcome();
+  ({ask: viewAsk, search: viewSearch, data: viewData, datasets: viewDatasets, tools: viewTools, team: viewTeam,
+    activity: viewActivity, ai: viewAI, how: viewHow})[S.view]();
+}
+
+function welcome() {
+  $("#view").innerHTML = `<div class="card empty">
+    <h2>Connect your first database</h2>
+    <p>Paste a read-only PostgreSQL URL. LinkIQ reads the schema, withholds personal columns, and you can start asking.</p>
+    <button class="primary" id="go">Connect a database</button></div>
+    <div class="card"><h3>What happens when you connect</h3><ol class="steps">
+      <li>LinkIQ lists the tables your login can read and the keys between them.</li>
+      <li>Personal columns (emails, phones, addresses, names) are withheld, by name and by what their values look like (GLiNER on SIE).</li>
+      <li>Short text columns are profiled so “Brazil” finds <span class="mono">billing_country</span>.</li>
+      <li>The URL is stored encrypted. LinkIQ only ever runs read-only transactions.</li></ol></div>`;
+  $("#go").onclick = connectDialog;
+}
+
+function connectDialog() {
+  modal(`<h2>Connect a PostgreSQL database</h2>
+    <form id="cf"><label for="cl">Name</label><input id="cl" name="label" placeholder="Sales warehouse" required>
+    <label for="cu">Connection URL</label><input id="cu" name="url" placeholder="postgresql://reader@host:5432/db" required>
+    <p class="small muted" style="margin-top:8px">Use a login that can only read. The URL is encrypted at rest and never shown again.</p>
+    <div class="row" style="margin-top:12px"><button class="primary" type="submit">Connect</button><button type="button" data-close>Cancel</button><span id="cs"></span></div></form>`,
+    bg => $("#cf", bg).onsubmit = e => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      $("#cs", bg).innerHTML = `<span class="spin"></span> <span class="small muted">Reading schema and checking for personal data…</span>`;
+      guard(async () => {
+        const r = await api("POST", "/api/workspaces", f);
+        bg.remove();
+        const withheld = Object.values(r.withheld).flat().length;
+        toast(`Connected ${r.label}: ${r.tables} table${r.tables === 1 ? "" : "s"}, ${withheld} personal column${withheld === 1 ? "" : "s"} withheld.`);
+        if (r.warning) setTimeout(() => toast(r.warning), 3400);
+        S.ws = r.id; S.conv = null; S.thread = []; S.view = "ask";
+        S.me = await api("GET", "/api/me"); await loadWorkspace(); render();
+      }).finally(() => { const s = $("#cs", bg); if (s) s.textContent = ""; });
+    });
+}
+
+// ---------------------------------------------------------------- ask
+async function openConv(id) {
+  await guard(async () => {
+    const c = await api("GET", `/api/conversations/${id}`);
+    if (c.workspace !== S.ws) { S.ws = c.workspace; await loadWorkspace(); }
+    S.conv = id; S.thread = c.turns; S.view = "ask"; render();
+  });
+}
+
+function cell(v) { return typeof v === "number" ? `<td class="num">${esc(fmtNum(v))}</td>` : `<td>${esc(v ?? "–")}</td>`; }
+function tableHtml(cols, rows) {
+  return `<div class="tablewrap"><table><thead><tr>${cols.map(c => `<th>${esc(human(c))}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map(r => `<tr>${cols.map(c => cell(r[c])).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+function traceHtml(trace) {
+  return `<div class="trace">${trace.map(t => `<div><b>${esc(t.step)}</b><span>${esc(t.how || "")}${t.result ? ` → ${esc(t.result)}` : ""}${
+    t.tables ? ` → ${esc(t.tables.join(", "))}` : ""}${t.filters ? ` → ${esc(t.filters.join("; "))}` : ""}${
+    t.understood_as ? `“${esc(t.understood_as)}”` : ""}${t.table ? esc(t.table) : ""}${t.ms != null ? ` <span class="muted">(${t.ms} ms)</span>` : ""}</span></div>`).join("")}</div>`;
+}
+
+function turnHtml(t, i) {
+  let body = "";
+  const kind = t.kind;
+  if (kind === "answer") {
+    const asTable = S.style === "table" || (t.rows.length > 1 && t.columns.length > 2);
+    const sentence = narrate({result: {rows: t.rows}});
+    const withheld = Object.entries(t.withheld || {}).flatMap(([tb, cs]) => cs.map(c => `${tb.split(".")[1]}.${c}`));
+    body = `${t.interpreted ? `<div class="understood">Understood as: “${esc(t.interpreted)}”</div>` : ""}
+      <div class="answer">${esc(sentence)}${t.capped ? ` <span class="muted small">(first ${t.rows.length} rows)</span>` : ""}</div>
+      ${asTable || t.rows.length > 1 ? `<details ${asTable ? "open" : ""}><summary>${t.rows.length} row${t.rows.length === 1 ? "" : "s"}</summary>${tableHtml(t.columns, t.rows)}</details>` : ""}
+      <div class="meta">
+        ${t.sources.map(s => `<span class="pill">${esc(s.table)}${s.rows != null ? ` · ${fmtNum(s.rows)} rows` : ""}</span>`).join("")}
+        <span class="pill">${t.planner === "llm" ? "planned by small LLM" : "planned by rules"} · ${t.ms} ms</span>
+        ${withheld.length ? `<span class="pill" title="${esc(withheld.join(", "))}">${withheld.length} personal column${withheld.length === 1 ? "" : "s"} withheld</span>` : ""}
+      </div>
+      <details><summary>SQL that ran (read-only)</summary><pre>${esc(t.sql)}</pre></details>
+      <details><summary>How LinkIQ answered</summary>${traceHtml(t.trace)}</details>
+      <div class="row" style="margin-top:8px">
+        ${S.wsInfo?.role === "owner" ? `<button class="small" data-save="${i}">Save as a tool</button>` : ""}
+        <button class="small" data-csv="${i}">Download CSV</button>
+      </div>`;
+  } else {
+    body = `${t.interpreted ? `<div class="understood">Understood as: “${esc(t.interpreted)}”</div>` : ""}<div class="answer">${esc(t.message)}</div>
+      ${t.kind === "unlock" ? (t.can_unlock ? `<div class="row" style="margin-top:10px"><button class="primary" data-unlock="${esc(t.table)}">Share ${esc(t.table)} and ask again</button></div>` : `<p class="small muted">Ask an owner of this workspace to share it.</p>`) : ""}
+      ${t.choices?.length ? `<div class="chips" style="margin-top:10px">${t.choices.map(c => `<button data-ask="${esc(c)}">${esc(c)}</button>`).join("")}</div>` : ""}
+      ${t.trace?.length ? `<details><summary>How LinkIQ decided</summary>${traceHtml(t.trace)}</details>` : ""}`;
+  }
+  return `<div class="q">${esc(t.question)}</div><div class="a ${kind}">${body}</div>`;
+}
+
+function viewAsk() {
+  const empty = !S.thread.length;
+  $("#view").innerHTML = `
+    ${S.conv ? `<div class="row" style="margin-bottom:12px"><div class="grow"></div>
+      <button class="small" id="sum">Summarize</button><button class="small" id="pin">Pin</button>
+      <button class="small" id="ren">Rename</button><button class="small danger" id="del">Delete</button>
+      <select id="style" style="width:auto"><option value="text">Answers as text</option><option value="table" ${S.style === "table" ? "selected" : ""}>Answers as tables</option></select></div>` : ""}
+    ${empty ? `<div class="empty"><h2>Ask ${esc(S.wsInfo?.label || "your data")} anything</h2>
+      <p>Plain English. LinkIQ picks the tables, writes safe SQL and shows its work.</p></div>` : ""}
+    <div class="thread">${S.thread.map(turnHtml).join("")}</div>
+    <div class="composer"><div style="max-width:1020px">
+      ${S.suggestions.length && empty ? `<div class="chips" style="margin-bottom:8px">${S.suggestions.map(s => `<button data-ask="${esc(s)}">${esc(s)}</button>`).join("")}</div>` : ""}
+      <form id="askf"><input id="qi" placeholder="${S.thread.length ? "Ask a follow-up: “only Brazil”, “by year instead”, “top 5”…" : "e.g. top 5 genres by revenue"}" autocomplete="off" maxlength="500">
+      <button class="primary" type="submit" ${S.busy ? "disabled" : ""}>${S.busy ? `<span class="spin"></span>` : "Ask"}</button></form></div></div>`;
+  $("#askf").onsubmit = e => { e.preventDefault(); const q = $("#qi").value.trim(); if (q) ask(q); };
+  document.querySelectorAll("[data-ask]").forEach(b => b.onclick = () => ask(b.dataset.ask));
+  document.querySelectorAll("[data-save]").forEach(b => b.onclick = () => saveTool(S.thread[+b.dataset.save]));
+  document.querySelectorAll("[data-csv]").forEach(b => b.onclick = () => downloadRows(S.thread[+b.dataset.csv]));
+  document.querySelectorAll("[data-unlock]").forEach(b => b.onclick = () => guard(async () => {
+    const turn = S.thread.find(t => t.table === b.dataset.unlock);
+    const r = await api("POST", `/api/workspaces/${S.ws}/unlock`, {table: b.dataset.unlock});
+    toast(`Shared ${r.table}${r.withheld.length ? ` (withheld: ${r.withheld.join(", ")})` : ""}.`);
+    S.me = await api("GET", "/api/me"); S.wsInfo = await api("GET", `/api/workspaces/${S.ws}`);
+    ask(turn.question);
+  }));
+  $("#style")?.addEventListener("change", e => { S.style = e.target.value; localStorage.setItem("linkiq:answerStyle", S.style); viewAsk(); });
+  $("#sum")?.addEventListener("click", summarize);
+  $("#pin")?.addEventListener("click", () => guard(async () => { const c = S.convs.find(c => c.id === S.conv); await api("PATCH", `/api/conversations/${S.conv}`, {pinned: !c?.pinned}); await loadWorkspace(); render(); }));
+  $("#ren")?.addEventListener("click", () => { const t = prompt("New name", S.convs.find(c => c.id === S.conv)?.title || ""); if (t) guard(async () => { await api("PATCH", `/api/conversations/${S.conv}`, {title: t}); await loadWorkspace(); render(); }); });
+  $("#del")?.addEventListener("click", () => { if (confirm("Delete this conversation?")) guard(async () => { await api("DELETE", `/api/conversations/${S.conv}`); S.conv = null; S.thread = []; await loadWorkspace(); render(); }); });
+  window.scrollTo(0, document.body.scrollHeight);
+  $("#qi").focus();
+}
+
+async function ask(question) {
+  if (S.busy) return;
+  S.busy = true; S.thread.push({question, kind: "pending", message: "Thinking…"}); viewAsk();
+  $(".thread .a:last-child").innerHTML = `<span class="spin"></span> <span class="muted">Routing with SIE, planning, running read-only…</span>`;
+  try {
+    const r = await api("POST", `/api/workspaces/${S.ws}/ask`, {question, conversation: S.conv});
+    S.thread[S.thread.length - 1] = r;
+    const fresh = !S.conv; S.conv = r.conversation;
+    if (fresh) S.convs = await api("GET", `/api/conversations?ws=${S.ws}`);
+  } catch (e) {
+    S.thread[S.thread.length - 1] = {question, kind: "error", message: e.message};
+  } finally { S.busy = false; render(); }
+}
+
+function downloadRows(t) {
+  const lines = [t.columns.join(",")].concat(t.rows.map(r => t.columns.map(c => {
+    let v = r[c] ?? ""; v = String(v); if (/^[=+\-@]/.test(v)) v = "'" + v;
+    return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }).join(",")));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([lines.join("\n")], {type: "text/csv"}));
+  a.download = (t.question.replace(/[^a-z0-9]+/gi, "_").slice(0, 40) || "answer") + ".csv"; a.click();
+}
+
+function saveTool(t) {
+  modal(`<h2>Save as a tool</h2><p class="muted small">Anyone in this workspace can run it from LinkIQ, Claude or Cursor. It runs the exact plan below, always read-only.</p>
+    <form id="sf"><label for="sn">Name</label><input id="sn" name="name" value="${esc(t.question.slice(0, 48).replace(/[^A-Za-z0-9 _-]/g, ""))}" required>
+    <pre>${esc(t.sql)}</pre><div class="row" style="margin-top:12px"><button class="primary" type="submit">Save tool</button><button type="button" data-close>Cancel</button></div></form>`,
+    bg => $("#sf", bg).onsubmit = e => { e.preventDefault(); guard(async () => {
+      const r = await api("POST", `/api/workspaces/${S.ws}/tools`, {name: $("#sn", bg).value, question: t.interpreted || t.question, plan: t.plan});
+      bg.remove(); toast(`Saved “${r.name}”. It's in Saved tools and available over MCP.`); }); });
+}
+
+function summarize() {
+  guard(async () => {
+    const s = await api("GET", `/api/conversations/${S.conv}/summary`);
+    modal(`<h2>${esc(s.title)}</h2><p class="muted small">${s.questions} question${s.questions === 1 ? "" : "s"} · built from the stored answers, so every number is one LinkIQ actually returned.</p>
+      <ol>${s.points.map(p => `<li><b>${esc(p.question)}</b><br><span class="muted">${esc(p.found)}</span></li>`).join("")}</ol>
+      ${s.tables.length ? `<p class="small muted">Tables used: ${s.tables.map(esc).join(", ")}</p>` : ""}
+      <div class="row"><button id="cp">Copy as text</button><button data-close>Close</button></div>`,
+      bg => $("#cp", bg).onclick = () => { navigator.clipboard.writeText(`${s.title}\n` + s.points.map(p => `- ${p.question}: ${p.found}`).join("\n")); toast("Copied."); });
+  });
+}
+
+// ---------------------------------------------------------------- search
+function viewSearch() {
+  $("#view").innerHTML = `<div class="card"><h2>Search by meaning</h2>
+    <p class="muted small">Every non-personal text column is embedded with MiniLM on Superlinked SIE, then the best matches are reranked by a cross-encoder. Try “songs about love” or “heavy guitar bands”.</p>
+    <form id="sf" class="row"><input id="sq" class="grow" placeholder="What are you looking for?" style="width:auto"><button class="primary" type="submit">Search</button></form></div>
+    <div id="hits"></div>`;
+  $("#sf").onsubmit = e => { e.preventDefault(); const q = $("#sq").value.trim(); if (!q) return;
+    $("#hits").innerHTML = `<p class="muted"><span class="spin"></span> Searching (the first search in a workspace builds its index)…</p>`;
+    guard(async () => {
+      const r = await api("GET", `/api/workspaces/${S.ws}/search?q=${encodeURIComponent(q)}`);
+      $("#hits").innerHTML = `<div class="card"><p class="small muted">${r.hits.length} matches from ${fmtNum(r.indexed || 0)} indexed rows · ${r.ms} ms</p>
+        ${r.hits.map(h => `<div class="hit"><div class="row"><b class="grow">${esc(h.text)}</b><span class="score">${h.score}</span></div>
+        <span class="small muted">${esc(h.table)} · ${esc(h.key)} ${esc(h.id)}</span></div>`).join("") || "<p>No matches.</p>"}</div>`;
+    }).catch(() => { $("#hits").innerHTML = ""; });
+  };
+  $("#sq").focus();
+}
+
+// ---------------------------------------------------------------- data
+function viewData() {
+  const w = S.wsInfo; if (!w) return;
+  const withheld = w.tables.reduce((n, t) => n + t.columns.filter(c => c.withheld).length, 0);
+  $("#view").innerHTML = `
+    <div class="grid3">
+      <div class="card stat"><b>${w.tables.length}</b><span class="muted small">shared tables</span></div>
+      <div class="card stat"><b>${withheld}</b><span class="muted small">personal columns withheld</span></div>
+      <div class="card stat"><b>${w.fks.length}</b><span class="muted small">links between tables</span></div></div>
+    ${w.writable ? `<div class="warn">This login can change data. LinkIQ only runs read-only transactions, but a read-only login is safer.</div>` : ""}
+    ${w.lineage ? `<div class="card"><h3>Dataset lineage</h3><p class="small">${esc(w.lineage.kind === "csv" ? "Uploaded CSV" : (w.lineage.plan?.inputs || []).map(i => i.source).join(" + "))}</p></div>` : ""}
+    ${w.unlockable.length ? `<div class="card"><h3>Not shared yet</h3><p class="small muted">These tables appeared after you connected. Share one to make it askable.</p>
+      <div class="row">${w.unlockable.map(t => `<button data-unlock="${esc(t)}">Share ${esc(t)}</button>`).join("")}</div></div>` : ""}
+    ${w.tables.map(t => `<div class="card"><div class="row"><h3 class="grow">${esc(t.table)}</h3><span class="muted small">${t.rows != null ? fmtNum(t.rows) + " rows" : ""}</span>
+      <a class="btn small" href="/api/workspaces/${S.ws}/export?table=${encodeURIComponent(t.table)}">CSV</a></div>
+      <div class="cols">${t.columns.map(c => `<span class="col ${c.withheld ? "withheld" : ""}" title="${esc(c.type)}${c.withheld ? " · personal, withheld" : ""}">${esc(c.name)}</span>`).join("")}</div></div>`).join("")}
+    ${w.role === "owner" ? `<div class="card"><h3>Remove</h3><p class="small muted">Removes it from LinkIQ for everyone. ${w.kind === "dataset" ? "The dataset's tables are deleted." : "Your database isn't touched."}</p><button class="danger" id="rm">Remove ${esc(w.label)}</button></div>` : ""}`;
+  document.querySelectorAll("[data-unlock]").forEach(b => b.onclick = () => guard(async () => {
+    await api("POST", `/api/workspaces/${S.ws}/unlock`, {table: b.dataset.unlock}); toast(`Shared ${b.dataset.unlock}.`);
+    S.me = await api("GET", "/api/me"); await loadWorkspace(); render(); }));
+  $("#rm")?.addEventListener("click", () => { if (confirm(`Remove ${w.label} from LinkIQ?`)) guard(async () => {
+    await api("DELETE", `/api/workspaces/${S.ws}`); S.ws = null; S.conv = null; S.thread = []; S.me = await api("GET", "/api/me");
+    S.ws = S.me.workspaces[0]?.id || null; await loadWorkspace(); render(); }); });
+}
+
+// ---------------------------------------------------------------- datasets
+async function viewDatasets() {
+  $("#view").innerHTML = `<p class="muted"><span class="spin"></span></p>`;
+  const d = await guard(() => api("GET", "/api/datasets")); if (!d) return;
+  if (!d.enabled) { $("#view").innerHTML = `<div class="card"><h2>Datasets are off</h2><p>Set <span class="mono">LINKIQ_DATASETS_URL</span> to a Postgres database LinkIQ may write to (<span class="mono">make dev</span> does this).</p></div>`; return; }
+  const src = d.sources;
+  const tablesOf = ws => [...new Set(src.filter(s => s.workspace === ws).map(s => s.table))];
+  const colsOf = (ws, t) => (src.find(s => s.workspace === ws && s.table === t)?.columns || []);
+  const wsOpts = [...new Map(src.map(s => [s.workspace, s.label])).entries()];
+  $("#view").innerHTML = `
+    <div class="card"><h2>Your datasets</h2>
+      ${d.datasets.length ? `<table><thead><tr><th>Name</th><th>Built from</th><th>Rows</th><th>ML-ready</th><th></th></tr></thead><tbody>
+        ${d.datasets.map(x => `<tr><td>${esc(x.name)}</td><td class="small">${esc(x.kind === "csv" ? "CSV upload" : (x.plan?.inputs || []).map(i => i.source).join(" + "))}</td>
+          <td class="num">${fmtNum(x.rows ?? 0)}</td><td class="small">${(x.prepared || []).map(p => esc(p.table)).join(", ") || "–"}</td>
+          <td><button class="small" data-open="${x.workspace}">Ask</button> <button class="small" data-prep="${x.workspace}">Prepare for ML</button></td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">None yet. Combine two tables below, or upload a CSV.</p>`}</div>
+    <div class="grid2">
+      <div class="card"><h3>Combine two tables</h3><p class="small muted">Join tables you own, even across databases. Personal columns are never copied.</p>
+        <form id="mf">
+          <label>Name</label><input name="name" placeholder="Customer value" required>
+          ${[0, 1].map(i => `<fieldset style="border:1px solid var(--line);border-radius:8px;margin-top:10px;padding:8px 10px"><legend class="small muted">${i ? "Join with" : "Start from"}</legend>
+            <div class="row"><select data-w="${i}" style="width:auto">${wsOpts.map(([w, l]) => `<option value="${w}">${esc(l)}</option>`).join("")}</select>
+            <select data-t="${i}" class="grow" style="width:auto"></select></div>
+            <label>Columns ${i ? "(or summarise below)" : ""}</label><select data-c="${i}" multiple size="4"></select>
+            ${i ? `<label>Summarise per key (optional)</label><div class="row"><select data-agg style="width:auto"><option value="">keep rows</option><option>sum</option><option>avg</option><option>count</option><option>max</option></select><select data-aggc class="grow" style="width:auto"></select></div>
+            <label>Match on</label><div class="row"><select data-lk class="grow" style="width:auto"></select><span>=</span><select data-rk class="grow" style="width:auto"></select></div>` : ""}
+            </fieldset>`).join("")}
+          <div class="row" style="margin-top:12px"><button type="button" id="pv">Preview</button><button class="primary" type="submit" disabled id="mk">Build dataset</button></div>
+          <div id="mres"></div></form></div>
+      <div class="card"><h3>Upload a CSV</h3><p class="small muted">Types are inferred; NA, null and blanks count as missing. Up to 20 MB.</p>
+        <form id="uf"><label>Name</label><input name="name" placeholder="Penguins" required>
+          <label>File</label><input type="file" id="file" accept=".csv,text/csv" required>
+          <label>Key column (optional)</label><input name="key" placeholder="id">
+          <div class="row" style="margin-top:12px"><button class="primary" type="submit">Upload</button></div><div id="ures"></div></form></div>
+    </div>`;
+  document.querySelectorAll("[data-open]").forEach(b => b.onclick = () => guard(async () => { S.ws = b.dataset.open; S.view = "ask"; S.conv = null; S.thread = []; await loadWorkspace(); render(); }));
+  document.querySelectorAll("[data-prep]").forEach(b => b.onclick = () => prepDialog(b.dataset.prep, d.datasets.find(x => x.workspace === b.dataset.prep)));
+  const fill = i => {
+    const ws = $(`[data-w="${i}"]`).value, tSel = $(`[data-t="${i}"]`);
+    if (!tSel.options.length || tSel.dataset.ws !== ws) { tSel.innerHTML = tablesOf(ws).map(t => `<option>${esc(t)}</option>`).join(""); tSel.dataset.ws = ws; }
+    const cols = colsOf(ws, tSel.value).map(c => c.name || c);
+    $(`[data-c="${i}"]`).innerHTML = cols.map(c => `<option ${i === 0 ? "selected" : ""}>${esc(c)}</option>`).join("");
+    if (i === 1) {
+      $("[data-aggc]").innerHTML = `<option value="">rows</option>` + cols.map(c => `<option>${esc(c)}</option>`).join("");
+      $("[data-rk]").innerHTML = cols.map(c => `<option>${esc(c)}</option>`).join("");
+    }
+    const left = colsOf($(`[data-w="0"]`).value, $(`[data-t="0"]`).value).map(c => c.name || c);
+    const right = colsOf($(`[data-w="1"]`).value, $(`[data-t="1"]`).value).map(c => c.name || c);
+    $("[data-lk]").innerHTML = left.map(c => `<option>${esc(c)}</option>`).join("");
+    const shared = left.find(c => right.includes(c) && /_id$|^id$|code|country|name/.test(c)) || left.find(c => right.includes(c));
+    if (shared) { $("[data-lk]").value = shared; $("[data-rk]").value = shared; }
+    $("#mk").disabled = true;
+  };
+  [0, 1].forEach(i => { $(`[data-w="${i}"]`).onchange = () => { $(`[data-t="${i}"]`).dataset.ws = ""; fill(i); }; $(`[data-t="${i}"]`).onchange = () => fill(i); });
+  if (src.length) { fill(0); fill(1); }
+  const spec = () => {
+    const f = $("#mf"), pick = i => [...$(`[data-c="${i}"]`).selectedOptions].map(o => o.value);
+    const right = {alias: "b", workspace: $(`[data-w="1"]`).value, table: $(`[data-t="1"]`).value,
+                   join: {how: "left", on: [{left: `a.${$("[data-lk]").value}`, right: $("[data-rk]").value}]}};
+    const agg = $("[data-agg]").value;
+    if (agg) right.aggregate = {group_by: [$("[data-rk]").value], metrics: [{op: agg, column: agg === "count" ? null : $("[data-aggc]").value || null,
+      as: `${agg}_${agg === "count" ? "rows" : $("[data-aggc]").value}`.toLowerCase()}]};
+    else right.columns = [...new Set([$("[data-rk]").value, ...pick(1)])];
+    return {name: f.name.value, inputs: [{alias: "a", workspace: $(`[data-w="0"]`).value, table: $(`[data-t="0"]`).value, columns: pick(0)}, right]};
+  };
+  $("#pv").onclick = () => guard(async () => {
+    $("#mres").innerHTML = `<p class="muted small"><span class="spin"></span> Previewing…</p>`;
+    const p = await api("POST", "/api/datasets/preview", spec());
+    const j = p.joins?.[0];
+    $("#mres").innerHTML = `<div class="${j && j.matched < j.total ? "warn" : "okbox"}">${fmtNum(p.row_count)} rows · ${p.plan.columns.length} columns${j ? ` · ${fmtNum(j.matched)} of ${fmtNum(j.total)} rows matched` : ""}${j?.repeated_keys ? ` · ${fmtNum(j.repeated_keys)} keys repeat (up to ×${j.max_repeat}), so rows multiply. Summarise the right side to avoid that.` : ""}</div>
+      <p class="small muted">Columns: ${p.plan.columns.map(esc).join(", ")}</p>`;
+    $("#mk").disabled = false;
+  }).catch(() => { $("#mres").innerHTML = ""; });
+  $("#mf").onsubmit = e => { e.preventDefault(); guard(async () => {
+    $("#mres").innerHTML = `<p class="muted small"><span class="spin"></span> Building…</p>`;
+    const r = await api("POST", "/api/datasets", spec());
+    toast(`Built ${r.label || r.workspace}. It's askable now.`); S.me = await api("GET", "/api/me"); viewDatasets(); }).catch(() => { $("#mres").innerHTML = ""; }); };
+  $("#uf").onsubmit = e => { e.preventDefault(); const file = $("#file").files[0]; if (!file) return;
+    guard(async () => {
+      $("#ures").innerHTML = `<p class="muted small"><span class="spin"></span> Importing…</p>`;
+      const text = await file.text();
+      const r = await api("POST", "/api/datasets/csv", {name: e.target.name.value, key: e.target.key.value || null, text});
+      $("#ures").innerHTML = `<div class="okbox">Imported ${fmtNum(r.rows ?? r.dataset?.rows ?? 0)} rows. Next: ask it a question, or prepare it for ML.</div>`;
+      S.me = await api("GET", "/api/me"); setTimeout(viewDatasets, 1500);
+    }).catch(() => { $("#ures").innerHTML = ""; }); };
+}
+
+function prepDialog(ws, ds) {
+  const table = ds.table?.includes(".") ? ds.table : `${ds.schema}.${ds.table}`;
+  modal(`<h2>Prepare ${esc(ds.name)} for ML</h2><p class="small muted">LinkIQ profiles every column and proposes a recipe: drop, impute, clip outliers, scale, one-hot, date parts, train/test split. Nothing changes until you apply it.</p>
+    <label>Predict (target)</label><select id="tg"><option value="">(none, just clean)</option></select>
+    <div id="rc"><p class="muted small"><span class="spin"></span> Profiling…</p></div>
+    <div class="row" style="margin-top:12px"><button class="primary" id="ap" disabled>Apply recipe</button><button data-close>Close</button></div>`, async bg => {
+    const load = async target => guard(async () => {
+      const r = await api("POST", `/api/datasets/${ws}/recipe`, {table, target: target || null});
+      const sel = $("#tg", bg);
+      if (sel.options.length === 1) sel.innerHTML += (r.targets || r.columns.filter(c => c.action !== "drop" && c.action !== "keep_key").map(c => c.name))
+        .map(c => `<option>${esc(c.name || c)}</option>`).join("");
+      $("#rc", bg).innerHTML = `<table><thead><tr><th>Column</th><th>Action</th><th>Why</th></tr></thead><tbody>${r.columns.map(c =>
+        `<tr><td>${esc(c.name)}</td><td>${esc(human(c.action))}</td><td class="small muted">${esc(c.why || c.reason || "")}</td></tr>`).join("")}</tbody></table>`;
+      $("#ap", bg).disabled = false; $("#ap", bg).onclick = () => guard(async () => {
+        $("#ap", bg).disabled = true;
+        const out = await api("POST", `/api/datasets/${ws}/prepare`, {recipe: r});
+        $("#rc", bg).innerHTML = `<div class="okbox">Wrote ${esc(out.table)}: ${fmtNum(out.rows_after ?? 0)} rows (${fmtNum(out.train ?? 0)} train / ${fmtNum(out.test ?? 0)} test).</div>
+          <div class="row"><a class="btn" href="/api/workspaces/${ws}/export?table=${encodeURIComponent(out.table)}">Download CSV</a>
+          <a class="btn" href="/api/datasets/${ws}/recipe.py?table=${encodeURIComponent(out.table)}">Python recipe</a></div>`;
+      });
+    });
+    $("#tg", bg).onchange = e => load(e.target.value);
+    load("");
+  });
+}
+
+// ---------------------------------------------------------------- tools, team, activity
+async function viewTools() {
+  const tools = await guard(() => api("GET", `/api/workspaces/${S.ws}/tools`)); if (!tools) return;
+  $("#view").innerHTML = `<div class="card"><h2>Saved tools</h2><p class="muted small">Questions an owner saved for the team. Each runs a fixed, checked plan; Claude and Cursor see them over MCP too.</p></div>
+    ${tools.map(t => `<div class="card"><div class="row"><h3 class="grow">${esc(t.name)}</h3><button data-run="${t.slug}">Run</button>
+      ${S.wsInfo.role === "owner" ? `<button class="danger" data-del="${t.slug}">Remove</button>` : ""}</div>
+      <p class="small muted">“${esc(t.question)}” · saved by ${esc(t.author || "someone")}</p><div id="out-${t.slug}"></div></div>`).join("") || `<div class="card empty"><p>No saved tools yet. After an answer, click “Save as a tool”.</p></div>`}`;
+  document.querySelectorAll("[data-run]").forEach(b => b.onclick = () => guard(async () => {
+    const r = await api("POST", `/api/workspaces/${S.ws}/tools/${b.dataset.run}/run`);
+    $(`#out-${b.dataset.run}`).innerHTML = `<p>${esc(narrate({result: {rows: r.rows}}))}</p>${tableHtml(r.columns, r.rows)}`; }));
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => { if (confirm("Remove this tool?")) guard(async () => { await api("DELETE", `/api/workspaces/${S.ws}/tools/${b.dataset.del}`); viewTools(); }); });
+}
+
+function viewTeam() {
+  const w = S.wsInfo;
+  if (w.role !== "owner") { $("#view").innerHTML = `<div class="card"><h2>Team</h2><p>You're an analyst here: you can ask, search and export. Owners manage the team.</p></div>`; return; }
+  $("#view").innerHTML = `<div class="card"><h2>Invite someone to ${esc(w.label)}</h2>
+    <form id="inv" class="row"><input name="email" type="email" placeholder="colleague@company.com" required class="grow" style="width:auto">
+    <select name="role" style="width:auto"><option value="analyst">Analyst: ask, search, export</option><option value="owner">Owner: also connect, share, build, invite</option></select>
+    <button class="primary" type="submit">Send invite</button></form>
+    <p class="small muted" style="margin-top:8px">They get access the moment they sign up with that email. Personal columns stay withheld for everyone.</p></div>
+    <div class="card"><table><thead><tr><th>Person</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
+    ${w.members.map(m => `<tr><td>${esc(m.name || m.email)}<br><span class="small muted">${esc(m.email)}</span></td><td>${m.role}</td>
+      <td class="small">${m.user_id ? "Active" : "Invited"}</td><td>${m.email !== S.me.email ? `<button class="small danger" data-rmm="${esc(m.email)}">Remove</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+  $("#inv").onsubmit = e => { e.preventDefault(); guard(async () => { const f = Object.fromEntries(new FormData(e.target));
+    await api("POST", `/api/workspaces/${S.ws}/members`, f); toast(`Invited ${f.email}.`); await loadWorkspace(); render(); }); };
+  document.querySelectorAll("[data-rmm]").forEach(b => b.onclick = () => guard(async () => {
+    await api("DELETE", `/api/workspaces/${S.ws}/members/${encodeURIComponent(b.dataset.rmm)}`); await loadWorkspace(); render(); }));
+}
+
+async function viewActivity() {
+  const rows = await guard(() => api("GET", `/api/workspaces/${S.ws}/activity`)); if (!rows) return;
+  $("#view").innerHTML = `<div class="card"><h2>Activity</h2><p class="small muted">${S.wsInfo.role === "owner" ? "Everything anyone did in this workspace." : "What you did in this workspace."} Questions from Claude or Cursor show “via token”.</p>
+    <table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr></thead><tbody>
+    ${rows.map(r => { const d = JSON.parse(r.detail || "{}"); return `<tr><td class="small">${new Date(r.created * 1000).toLocaleString()}</td><td>${esc(r.actor || "–")}</td>
+      <td>${esc(r.action)} <span class="muted small">${r.outcome !== "ok" ? esc(r.outcome) : ""}</span></td>
+      <td class="small muted">${esc(d.question || d.query || d.table || d.email || d.name || "")}${d.via === "token" ? " · via token" : ""}${d.ms ? ` · ${d.ms} ms` : ""}</td></tr>`; }).join("")}</tbody></table></div>`;
+}
+
+// ---------------------------------------------------------------- AI clients, how it works
+async function viewAI() {
+  const toks = await guard(() => api("GET", "/api/tokens")) || [];
+  const cfg = tok => JSON.stringify({mcpServers: {linkiq: {command: "/ABSOLUTE/PATH/TO/LinkIQ/.venv/bin/python", args: ["-m", "linkiq.mcp_server"],
+    env: {LINKIQ_URL: location.origin, LINKIQ_TOKEN: tok}}}}, null, 2);
+  $("#view").innerHTML = `<div class="card"><h2>Use LinkIQ from Claude or Cursor</h2>
+    <p class="muted small">LinkIQ runs an MCP server with six tools: <span class="mono">workspaces, describe, ask, search, saved_tools, run_saved_tool</span>. It uses a personal token that can only read: the AI sees exactly what you can see, and every question is in Activity.</p>
+    <button class="primary" id="mk">Create a token</button><div id="tk"></div></div>
+    <div class="card"><h3>Your tokens</h3>${toks.length ? `<table><tbody>${toks.map(t => `<tr><td>${esc(t.label)}</td><td class="small muted">${new Date(t.created * 1000).toLocaleDateString()}</td><td><button class="small danger" data-rv="${t.id}">Revoke</button></td></tr>`).join("")}</tbody></table>` : `<p class="muted small">None yet.</p>`}</div>`;
+  $("#mk").onclick = () => guard(async () => {
+    const r = await api("POST", "/api/tokens", {label: "MCP client"});
+    $("#tk").innerHTML = `<div class="okbox">Copy it now: it's shown once. It can read and ask; it can't change anything.</div>
+      <p class="small">Add this to Claude Desktop (<span class="mono">claude_desktop_config.json</span>) or Cursor (<span class="mono">.cursor/mcp.json</span>):</p><pre id="cfg">${esc(cfg(r.token))}</pre>
+      <p class="small">Claude Code: <span class="mono">claude mcp add linkiq -e LINKIQ_URL=${esc(location.origin)} -e LINKIQ_TOKEN=… -- .venv/bin/python -m linkiq.mcp_server</span></p>
+      <button id="cp">Copy config</button>`;
+    $("#cp").onclick = () => { navigator.clipboard.writeText($("#cfg").textContent); toast("Copied."); };
+  });
+  document.querySelectorAll("[data-rv]").forEach(b => b.onclick = () => guard(async () => { await api("DELETE", `/api/tokens/${b.dataset.rv}`); viewAI(); }));
+}
+
+function viewHow() {
+  const s = S.me.sie;
+  $("#view").innerHTML = `<div class="card"><h2>How LinkIQ answers</h2>
+    <p class="muted small">Cheapest step first. Most questions never reach the LLM. The model never writes SQL: it fills a plan, and LinkIQ checks it against your schema and writes the SQL itself.</p>
+    <ol class="steps">
+      <li><b>Guard.</b> Requests to change data or reveal personal data are refused by rule; GLiClass on SIE catches odd phrasings.</li>
+      <li><b>Follow-ups.</b> “only Brazil”, “by year instead”, “top 5” are expanded from your last answer, and you see how it was understood.</li>
+      <li><b>Route.</b> MiniLM embeddings (SIE <span class="mono">encode</span>) shortlist tables; a cross-encoder (SIE <span class="mono">score</span>) reranks them.</li>
+      <li><b>Filters.</b> Values profiled at connect time are matched in your question; GLiNER (SIE <span class="mono">extract</span>) spans are matched by meaning.</li>
+      <li><b>Plan.</b> Rules read measure, grouping, time grain and top-N. If they can't, a small Qwen model on SIE writes a JSON plan for the shortlisted tables only.</li>
+      <li><b>Check and run.</b> Every column is checked (shared tables only, personal columns refused), joins follow your foreign keys, values are bound, and the query runs in a READ ONLY transaction with a timeout.</li>
+    </ol></div>
+    <div class="card"><h3>Models on Superlinked SIE</h3><table><tbody>
+      ${Object.entries(s.models).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="mono">${esc(v)}</td></tr>`).join("")}
+      <tr><td>SIE server</td><td class="mono">${esc(s.server)} · ${s.up ? "up" : "down"}</td></tr>
+      <tr><td>Generation</td><td class="mono">${esc(s.generation)} · ${s.generation_up ? "up" : "down"}</td></tr>
+      <tr><td>Calls so far</td><td class="mono">${esc(Object.entries(s.calls).map(([k, v]) => `${k} ${v}`).join(" · "))}</td></tr></tbody></table>
+      ${s.up ? "" : `<div class="warn">SIE is down, so LinkIQ is using keyword routing and rules only. Start it with <span class="mono">make sie</span>.</div>`}</div>`;
+}
+
+boot();

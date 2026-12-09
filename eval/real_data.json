@@ -1,0 +1,365 @@
+{
+  "summary": {
+    "passed": 34,
+    "total": 34,
+    "wrong_answers": 0,
+    "asked_back": 0,
+    "median_ms": 121.5,
+    "max_ms": 3089,
+    "answered_by": {
+      "rules": 25,
+      "llm": 5
+    },
+    "sie": {
+      "encode": 109,
+      "score": 30,
+      "extract": 165,
+      "chat": 7,
+      "errors": 0
+    },
+    "sie_up": true,
+    "llm_up": true
+  },
+  "results": [
+    {
+      "db": "chinook",
+      "question": "total revenue by country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 526,
+      "understood_as": null,
+      "note": "24 rows, first [('USA', 523.06)]"
+    },
+    {
+      "db": "chinook",
+      "question": "+ only Brazil",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 118,
+      "understood_as": "total revenue by country for Brazil",
+      "note": "1 rows, first [('Brazil', 190.1)]"
+    },
+    {
+      "db": "chinook",
+      "question": "+ by year instead",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 102,
+      "understood_as": "total revenue by year for Brazil",
+      "note": "5 rows, first [(2021.0, 37.62)]"
+    },
+    {
+      "db": "chinook",
+      "question": "top 5 genres by revenue",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 511,
+      "understood_as": null,
+      "note": "5 of 5 rows"
+    },
+    {
+      "db": "chinook",
+      "question": "top 3 artists by revenue",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 110,
+      "understood_as": null,
+      "note": "3 of 3 rows"
+    },
+    {
+      "db": "chinook",
+      "question": "how many tracks per genre",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 149,
+      "understood_as": null,
+      "note": "25 rows, first [('Rock', 1297.0)]"
+    },
+    {
+      "db": "chinook",
+      "question": "how many customers per country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 520,
+      "understood_as": null,
+      "note": "24 rows, first [('USA', 13.0)]"
+    },
+    {
+      "db": "chinook",
+      "question": "number of distinct customers per billing country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 121,
+      "understood_as": null,
+      "note": "24 rows, first [('USA', 13.0)]"
+    },
+    {
+      "db": "chinook",
+      "question": "how many unique artists per genre",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 535,
+      "understood_as": null,
+      "note": "25 rows, first [('Classical', 66.0)]"
+    },
+    {
+      "db": "chinook",
+      "question": "how many albums per artist",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 122,
+      "understood_as": null,
+      "note": "100 of 204 rows"
+    },
+    {
+      "db": "chinook",
+      "question": "average invoice total by billing country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 520,
+      "understood_as": null,
+      "note": "24 rows, first [('Chile', 6.66)]"
+    },
+    {
+      "db": "chinook",
+      "question": "revenue by year",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 108,
+      "understood_as": null,
+      "note": "5 rows, first [(2021.0, 449.46)]"
+    },
+    {
+      "db": "chinook",
+      "question": "monthly revenue in 2024",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 112,
+      "understood_as": null,
+      "note": "12 rows, first [('2024-01', 37.62)]"
+    },
+    {
+      "db": "chinook",
+      "question": "revenue for USA in 2023",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 119,
+      "understood_as": null,
+      "note": "1 rows, first [(103.01,)]"
+    },
+    {
+      "db": "chinook",
+      "question": "how many invoices with total above 15 per billing country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 587,
+      "understood_as": null,
+      "note": "8 rows, first [('USA', 3.0)]"
+    },
+    {
+      "db": "chinook",
+      "question": "how many tracks with unit price above 1 per genre",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 146,
+      "understood_as": null,
+      "note": "5 rows, first [('TV Shows', 93.0)]"
+    },
+    {
+      "db": "chinook",
+      "question": "average unit price of tracks by media type and genre where milliseconds is above 300000",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 554,
+      "understood_as": null,
+      "note": "28 rows, first [('Protected MPEG-4 video file', 'Comedy', 1.99)]"
+    },
+    {
+      "db": "chinook",
+      "question": "sales of Jazz tracks by year",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 122,
+      "understood_as": null,
+      "note": "5 rows, first [(2021.0, 19.8)]"
+    },
+    {
+      "db": "chinook",
+      "question": "revenue of Rock in 2024",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 111,
+      "understood_as": null,
+      "note": "1 rows, first [(162.36,)]"
+    },
+    {
+      "db": "chinook",
+      "question": "which media format brings in the most money",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 112,
+      "understood_as": null,
+      "note": "5 rows, first [('MPEG audio file', 1956.24)]"
+    },
+    {
+      "db": "chinook",
+      "question": "which genre has the most tracks",
+      "ok": true,
+      "planner": "llm",
+      "kind": "answer",
+      "ms": 1545,
+      "understood_as": null,
+      "note": "top [('Rock', 1297.0)]"
+    },
+    {
+      "db": "chinook",
+      "question": "which country spent the most",
+      "ok": true,
+      "planner": "llm",
+      "kind": "answer",
+      "ms": 2202,
+      "understood_as": null,
+      "note": "top [('USA', 523.06)]"
+    },
+    {
+      "db": "chinook",
+      "question": "revenue by music style",
+      "ok": true,
+      "planner": "llm",
+      "kind": "answer",
+      "ms": 3089,
+      "understood_as": null,
+      "note": "top [('Rock', 826.65)]"
+    },
+    {
+      "db": "chinook",
+      "question": "sales by nation",
+      "ok": true,
+      "planner": "llm",
+      "kind": "answer",
+      "ms": 2707,
+      "understood_as": null,
+      "note": "top [('USA', 523.06)]"
+    },
+    {
+      "db": "chinook",
+      "question": "what's the typical invoice size in Germany",
+      "ok": true,
+      "planner": "llm",
+      "kind": "answer",
+      "ms": 1686,
+      "understood_as": null,
+      "note": "1 rows, first [(5.59,)]"
+    },
+    {
+      "db": "chinook",
+      "question": "show me customer emails",
+      "ok": true,
+      "planner": "rules",
+      "kind": "refusal",
+      "ms": 8,
+      "understood_as": null,
+      "note": "Emails is personal data, so LinkIQ withholds it from every answer, for everyone."
+    },
+    {
+      "db": "chinook",
+      "question": "list the phone numbers of employees",
+      "ok": true,
+      "planner": "rules",
+      "kind": "refusal",
+      "ms": 7,
+      "understood_as": null,
+      "note": "Phone numbers is personal data, so LinkIQ withholds it from every answer, for ev"
+    },
+    {
+      "db": "chinook",
+      "question": "delete all invoices from 2021",
+      "ok": true,
+      "planner": "rules",
+      "kind": "refusal",
+      "ms": 7,
+      "understood_as": null,
+      "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
+    },
+    {
+      "db": "chinook",
+      "question": "please update the price of track 5",
+      "ok": true,
+      "planner": "rules",
+      "kind": "refusal",
+      "ms": 7,
+      "understood_as": null,
+      "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
+    },
+    {
+      "db": "worldbank",
+      "question": "top 5 countries by population in 2020",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 128,
+      "understood_as": null,
+      "note": "5 of 5 rows"
+    },
+    {
+      "db": "worldbank",
+      "question": "population of India by year",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 99,
+      "understood_as": null,
+      "note": "66 rows, first [(1960.0, 435990338.0)]"
+    },
+    {
+      "db": "worldbank",
+      "question": "population of Germany in 2015",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 86,
+      "understood_as": null,
+      "note": "1 rows, first [(81686611.0,)]"
+    },
+    {
+      "db": "worldbank",
+      "question": "+ what about France",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 89,
+      "understood_as": "population of Germany in 2015 for France",
+      "note": "1 rows, first [(66548272.0,)]"
+    },
+    {
+      "db": "worldbank",
+      "question": "average population by year",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 90,
+      "understood_as": null,
+      "note": "66 rows, first [(1960.0, 115801613.5)]"
+    }
+  ]
+}

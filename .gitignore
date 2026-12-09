@@ -1,0 +1,10 @@
+.venv*/
+.linkiq/
+__pycache__/
+*.pyc
+.env
+sie*.log
+.pytest_cache/
+node_modules/
+*.log
+*.egg-info/
