@@ -55,7 +55,7 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
 - `linkiq/service.py`: ask (translation → planner → mask), conversations, summaries, search, suggestions, saved
   tools, feedback, insights, models/warm-up.
 - `linkiq/workspaces.py`: connect, personal-data detection, value profiling, unlock, team.
-- `linkiq/datasets.py`: ported from SynapseIQ, adapted through `glue.py`. Keep it shared-compatible.
+- `linkiq/datasets.py`: the dataset engine, adapted through `glue.py`.
 - `linkiq/mcp_server.py`: MCP over stdio (mcp 2.x: `MCPServer`, not FastMCP), with a read-only personal token.
   It has 9 tools. List results arrive as `structured_content` (see `scripts/check_mcp.py`).
 

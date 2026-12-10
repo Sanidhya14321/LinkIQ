@@ -82,7 +82,7 @@ class Store:
         row = self._conn().execute(sql, args).fetchone()
         return dict(row) if row else None
 
-    # Generic JSON records (dataset lineage, Synapse-style build history, ...).
+    # Generic JSON records (dataset lineage, build history, ...).
     def put(self, kind: str, id: str, data: dict) -> None:
         with self.tx() as db:
             db.execute("INSERT INTO records VALUES (?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data,"

@@ -1,4 +1,4 @@
-"""Adapters that let the dataset engine (datasets.py, shared with SynapseIQ) run on LinkIQ's store and workspaces."""
+"""Adapters that let the dataset engine (datasets.py) run on LinkIQ's store and workspaces."""
 from __future__ import annotations
 
 import time

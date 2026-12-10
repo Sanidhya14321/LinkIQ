@@ -171,9 +171,9 @@ Everything runs locally through `sie-server`; there are no API keys.
 - GLiNER checks sample values when the names are vague.
 - Withheld columns are refused in select, group-by, filter and export, for every role, and over MCP.
 
-**How does this compare with SynapseIQ?**
-Same core, rebuilt in about a quarter of the code (4.3k vs 16.5k lines): one process instead of three services plus a
-generated MCP server per database, and small local models instead of hosted LLM APIs.
+**How big is it?**
+About 4.3k lines of Python in one process, with small local models on Superlinked SIE instead of hosted LLM APIs, and
+no API keys.
 
 **What's verified?**
 - `make test`: 40 unit tests.

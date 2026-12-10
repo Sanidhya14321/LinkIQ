@@ -181,24 +181,26 @@ linkiq/
   sie.py          Superlinked SIE client: encode (dense/sparse), score, extract, structured, chat; health, latency
   workspaces.py   connect, personal-data detection, profiling, unlock, team
   auth.py         accounts (scrypt), sessions, read-only personal tokens
-  datasets.py     merge / CSV / ML prep (shared with SynapseIQ), glue.py adapts it
+  datasets.py     merge / CSV / ML prep; glue.py connects it to the store and workspaces
   followup.py     follow-up expansion
   mcp_server.py   MCP over stdio for Claude / Cursor
   store.py        one SQLite file
 web/              vanilla JS single-page app, no build step
 ```
 
-## Compared with SynapseIQ
+## At a glance
 
-LinkIQ is a from-scratch rebuild of SynapseIQ's core on Superlinked's small models:
+| | LinkIQ |
+|---|---|
+| Runtime code | about 4,300 lines in 16 modules |
+| Processes | one app, plus the Superlinked SIE servers |
+| Virtual environments | 1 (+1 for Superlinked SIE) |
+| Models | small local models on Superlinked SIE, no API keys |
+| Typical answer | rules in about 0.1 s; the small LLM on Superlinked SIE only when needed (about 2 s) |
 
-| | SynapseIQ | LinkIQ |
-|---|---|---|
-| Runtime code | 16,545 lines in 64 modules | 4,281 lines in 16 modules |
-| Processes | backend, curator, chat UI, plus one generated MCP server per database | one app, plus the Superlinked SIE servers |
-| Virtual environments | 4 | 1 (+1 for Superlinked SIE) |
-| Models | hosted LLM APIs (Gemini/Groq keys) | small local models on Superlinked SIE, no API keys |
-| Typical answer | an LLM call per question | rules in about 0.1 s; LLM only when needed (about 2 s) |
+## Docs
 
-It drops the Curator, protected-view release, jobs and the Teams/Power BI/ServiceNow integrations. It adds all 16
-Superlinked SIE features listed [above](#all-16-superlinked-sie-features) (F1–F16).
+- [docs/FEATURES.md](docs/FEATURES.md): the 16 Superlinked SIE features, each with its status and evidence
+- [docs/presenter-script.md](docs/presenter-script.md): the demo script with expected results
+- `scripts/demo_db.sql`: the demo tickets database; `scripts/eval_search.py`: the search recall eval
+- `eval/`: results of every check (`real_data.json`, `real_data_no_sie.json`, `features.json`, `search.json`)
