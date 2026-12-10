@@ -244,7 +244,7 @@ class Service:
         require(0 < len(query) <= 200, 422, "invalid_query", "Search for up to 200 characters.")
         require(mode in ("hybrid", "dense", "sparse"), 422, "invalid_mode", "Mode is hybrid, dense or sparse.")
         require(self.ws.get(ws)["kind"] != "system", 422, "not_searchable", "Search covers databases and datasets. Ask a system instead.")
-        require(self.sie.ready(), 503, "sie_down", "Search needs the SIE server (make sie).")
+        require(self.sie.ready(), 503, "sie_down", "Search needs Superlinked SIE (set LINKIQ_SIE_API_KEY, or run make sie).")
         out = self.index.search(ws, query, limit, mode)
         self.store.audit(ws, who.id, "search", query=query[:120], hits=len(out["hits"]), via=who.via)
         return out
@@ -340,19 +340,19 @@ class Service:
         rows = self.store.all("SELECT t.question, t.response FROM turns t JOIN conversations c ON c.id = t.conversation "
                               "WHERE c.workspace=? ORDER BY t.created DESC LIMIT 2000", (ws,))
         turns = [{"question": r["question"], "kind": json.loads(r["response"]).get("kind")} for r in rows]
-        require(self.sie.ready(), 503, "sie_down", "Grouping questions needs the SIE server (make sie).")
+        require(self.sie.ready(), 503, "sie_down", "Grouping questions needs Superlinked SIE (set LINKIQ_SIE_API_KEY, or run make sie).")
         return insights(self.sie, turns)
 
     def columns(self, who: Who, ws: str, text: str) -> list[dict]:
         from .extras import find_columns
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
-        require(self.sie.ready(), 503, "sie_down", "Needs the SIE server (make sie).")
+        require(self.sie.ready(), 503, "sie_down", "Needs Superlinked SIE (set LINKIQ_SIE_API_KEY, or run make sie).")
         return find_columns(self.sie, self.ws.get(ws)["meta"], text)
 
     def values(self, who: Who, ws: str, text: str) -> list[dict]:
         from .extras import match_values
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
-        require(self.sie.ready(), 503, "sie_down", "Needs the SIE server (make sie).")
+        require(self.sie.ready(), 503, "sie_down", "Needs Superlinked SIE (set LINKIQ_SIE_API_KEY, or run make sie).")
         return match_values(self.sie, self.ws.get(ws)["meta"], text)
 
     def joins(self, who: Who, left: dict, right: dict) -> list[dict]:

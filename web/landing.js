@@ -1,0 +1,176 @@
+// The signed-out page (Impeccable "Persuade" mode): the offer, the action in its working form (sign up right in the
+// hero), and proof only this product can show: a real answer with its evidence, and measured results.
+import { $, api, esc, icon, toast } from "./ui.js";
+
+const REPO = "https://github.com/Sanidhya14321/LinkIQ";
+const SQL = `SELECT "t1"."product_name", round((sum("t0"."unit_price"::text::numeric * "t0"."quantity"))::numeric, 2)
+  AS "total_revenue" FROM "public"."order_details" t0
+  JOIN "public"."products" "t1" ON "t0"."product_id" = "t1"."product_id"
+  GROUP BY "t1"."product_name" ORDER BY "total_revenue" DESC NULLS LAST LIMIT 5`;
+
+const STEPS = [
+  ["Guard", "Change requests and personal-data asks are refused.", "GLiClass"],
+  ["Follow-up", "“only Germany” becomes a full question.", "rules"],
+  ["Memory", "The same question with the same values reuses its plan.", "MiniLM encode"],
+  ["Route", "Shortlist the tables that fit.", "MiniLM + cross-encoder"],
+  ["Filters", "“United States” finds USA in the data.", "GLiNER + encode"],
+  ["Rules", "Most questions are planned here, with no LLM.", "deterministic"],
+  ["Slots", "Wordy questions are read into measure and grouping.", "GLiNER2"],
+  ["Small LLM", "Only when nothing cheaper can plan. Fills a plan, never SQL.", "Qwen3.5-4B"],
+];
+
+function authForm(mode, invited) {
+  const signup = mode === "signup";
+  return `<div class="authcard" id="authcard">
+    <h2>${signup ? "Create your workspace" : "Welcome back"}</h2>
+    <p class="sub">${invited ? "You've been invited. Use the email address the invitation was sent to." :
+      signup ? "Free and local. Your data and the models stay on your machine." : "Sign in to your LinkIQ."}</p>
+    <form id="auth" novalidate>
+      ${signup ? `<label for="n">Your name</label><input id="n" name="name" autocomplete="name" required>` : ""}
+      <label for="e">Work email</label><input id="e" name="email" type="email" autocomplete="email" required>
+      <label for="p">Password</label><input id="p" name="password" type="password" minlength="8" autocomplete="${signup ? "new-password" : "current-password"}" required>
+      ${signup ? `<p class="hint">At least 8 characters.</p>` : ""}
+      <p class="errbox small" id="autherr" hidden></p>
+      <button class="primary" type="submit">${signup ? "Create account" : "Sign in"} ${icon("arrow-right", 16)}</button>
+    </form>
+    <p class="switchline">${signup ? `Already have an account? <a href="#login" id="sw">Sign in</a>` : `New to LinkIQ? <a href="#signup" id="sw">Create an account</a>`}</p>
+  </div>`;
+}
+
+export function renderLanding(mode, onAuthed) {
+  const invited = !!sessionStorage.getItem("linkiq:invite");
+  document.body.classList.add("land");
+  $("#root").innerHTML = `
+  <div class="land">
+    <div class="wrap">
+      <header class="bar">
+        <a class="brand" href="#"><span class="mark" aria-hidden="true"></span>LinkIQ</a>
+        <nav aria-label="Page">
+          <a href="#evidence">Evidence</a><a href="#how">How it works</a><a href="#systems">Systems</a><a href="#results">Results</a>
+          <a href="${REPO}" rel="noopener">GitHub</a>
+          <a class="btn small" href="#${mode === "signup" ? "login" : "signup"}" id="swtop">${mode === "signup" ? "Sign in" : "Create account"}</a>
+        </nav>
+      </header>
+      <div class="hero">
+        <div>
+          <h1>Ask your company's data in plain English. Check every answer.</h1>
+          <p class="lede">LinkIQ connects your PostgreSQL databases and the systems your company already runs, answers with
+            small models on your own machine, and shows the SQL or tool call behind every number.</p>
+          <ul class="promises">
+            <li>${icon("circle-check", 18)}<span><b>The model never writes SQL.</b> It fills a plan; LinkIQ checks it and writes the query.</span></li>
+            <li>${icon("circle-check", 18)}<span><b>Personal data stays <span class="redact">${icon("eye-off", 11)}withheld</span>.</b> Emails, phones and addresses, for everyone, everywhere.</span></li>
+            <li>${icon("circle-check", 18)}<span><b>Read-only by design.</b> Tools that could change data need an owner and a person's confirmation.</span></li>
+            <li>${icon("circle-check", 18)}<span><b>Asking back beats guessing.</b> 0 wrong answers across 75 checked questions.</span></li>
+          </ul>
+        </div>
+        <div id="authslot">${authForm(mode, invited)}</div>
+      </div>
+    </div>
+
+    <section class="band" id="evidence"><div class="wrap two">
+      <div>
+        <h2 class="display">Every number arrives with its evidence.</h2>
+        <p class="intro">Under each answer: the tables it read, which step planned it, how long it took and the exact
+          read-only SQL. Masked details inside text are drawn as redaction marks, so you can see what LinkIQ held back.</p>
+        <p class="intro">When part of a question can't be placed, LinkIQ asks instead of answering a different question.
+          On Northwind, a database it was never tuned on, “revenue after discount” is asked back, not answered wrong.</p>
+        <div class="cta"><a class="btn primary" href="#signup" data-start>Try it on your data ${icon("arrow-right", 16)}</a>
+          <a class="btn" href="${REPO}#for-judges-see-it-in-two-minutes" rel="noopener">${icon("play", 16)} Watch the 2-minute tour</a></div>
+      </div>
+      <div class="specimen" aria-label="An example answer">
+        <div class="q">top 5 products by revenue</div>
+        <div class="a answer-card">
+          <div class="answer">Côte de Blaye has the highest total revenue at 149,984.20, followed by Thüringer Rostbratwurst
+            (87,736.40) and Raclette Courdavault (76,296). Together the top five add up to 414,130.50.</div>
+          <div class="evidence">
+            <span class="src">${icon("table", 12)}public.order_details</span><span class="src">${icon("table", 12)}public.products</span>
+            <span class="sep"></span><span>planned by rules</span><span class="sep"></span><span class="num">151 ms</span>
+            <span class="sep"></span><span class="redact">${icon("eye-off", 11)}17 personal columns withheld</span>
+          </div>
+          <details open><summary>SQL that ran (read-only)</summary><pre>${esc(SQL)}</pre></details>
+        </div>
+        <div class="a answer-card" style="margin-top:12px">
+          <div class="small muted" style="margin-bottom:6px">A note from a support ticket, as LinkIQ shows it:</div>
+          <div class="answer">Customer asked to be called back at <span class="redact">${icon("eye-off", 11)}phone number</span> about the refund.</div>
+        </div>
+      </div>
+    </div></section>
+
+    <section class="band ink" id="how"><div class="wrap">
+      <h2 class="display">Cheapest step first. Most questions never reach the LLM.</h2>
+      <p class="intro">Every step runs on <a href="https://superlinked.com/" rel="noopener" style="color:oklch(80% 0.09 258)">Superlinked SIE</a>
+        on your machine, and each has a fallback, so LinkIQ still answers with rules and keywords when the models are off.</p>
+      <div class="pipeline">${STEPS.map(([n, d, m], i) => `<div class="${i === 7 ? "llm" : ""}"><b>${n}</b><span>${d}</span><span class="model">${m}</span></div>`).join("")}</div>
+      <p class="intro" style="margin-top:20px">Then the compiler checks the plan against your schema (shared tables only, personal columns
+        refused, joins along foreign keys, no double counting) and runs it in a READ ONLY transaction with a timeout and a row cap.</p>
+    </div></section>
+
+    <section class="band" id="systems"><div class="wrap">
+      <h2 class="display">Connect what the company already runs.</h2>
+      <div class="ledger">
+        <div class="lrow"><h3>PostgreSQL databases</h3><p>Paste a read-only URL. LinkIQ reads the schema and keys, withholds
+          personal columns by name and by what their values look like, and types columns by meaning, so “revenue by country”
+          finds <code>amt_usd</code> and <code>ctry</code>.</p></div>
+        <div class="lrow"><h3>Company systems over HTTPS</h3><p>A remote MCP server or a REST API with an OpenAPI spec, with
+          a token, API key or basic auth stored encrypted. Read-only tools switch on; tools that may change data wait for an
+          owner, and every call to one needs a person to confirm it. A tool runs on its own only when every input comes from
+          the question.</p></div>
+        <div class="lrow"><h3>Datasets and ML</h3><p>Join tables across databases, upload a CSV, and prepare it for machine
+          learning with an explained recipe, fitted on the training rows only, plus the matching Python.</p></div>
+        <div class="lrow"><h3>Claude and Cursor</h3><p>An MCP server with eleven tools and a personal read-only token: the AI
+          sees exactly what you can see, and every question is in the activity log.</p></div>
+      </div>
+      <div class="two" style="margin-top:36px">
+        <img class="shot" src="/static/img/08-petstore-tools.jpg" alt="The Swagger Petstore REST API connected: read-only operations on, operations that change data off" loading="lazy" width="960" height="600">
+        <img class="shot" src="/static/img/11-deepwiki-confirm.jpg" alt="A DeepWiki MCP tool waiting for a person to confirm its inputs" loading="lazy" width="960" height="600">
+      </div>
+    </div></section>
+
+    <section class="band" id="results"><div class="wrap">
+      <h2 class="display">Measured, not claimed.</h2>
+      <p class="intro">Every answer below was compared with hand-written SQL or with the system's own data. Each check is in the repository and runs with one command.</p>
+      <table class="results">
+        <thead><tr><th>Check</th><th>Data</th><th class="num">Correct</th><th class="num">Wrong</th></tr></thead>
+        <tbody>
+          <tr><td>Held-out questions</td><td class="muted">Northwind, never tuned on (GitHub)</td><td class="num">39 / 41</td><td class="num">0</td></tr>
+          <tr><td>Real-data questions</td><td class="muted">Chinook music store, World Bank population</td><td class="num">33 / 34</td><td class="num">0</td></tr>
+          <tr><td>Same, with the models switched off</td><td class="muted">rules and keywords only</td><td class="num">31 / 34</td><td class="num">0</td></tr>
+          <tr><td>Company systems end to end</td><td class="muted">an MCP server and a REST API</td><td class="num">26 / 26</td><td class="num">–</td></tr>
+          <tr><td>Recorded tour on public data</td><td class="muted">Northwind, Adult census (Hugging Face), Petstore, DeepWiki</td><td class="num">17 / 17</td><td class="num">–</td></tr>
+        </tbody>
+      </table>
+      <div class="cta"><a class="btn primary" href="#signup" data-start>Create your workspace ${icon("arrow-right", 16)}</a>
+        <a class="btn" href="${REPO}" rel="noopener">${icon("external-link", 16)} Read the code</a></div>
+    </div></section>
+
+    <div class="wrap"><footer><div class="row">
+      <span><a class="brand" href="#" style="display:inline-flex;padding:0"><span class="mark" aria-hidden="true"></span>LinkIQ</a></span>
+      <span>Apache-2.0 · runs locally, SIE telemetry off · <a href="${REPO}/blob/main/LICENSE" rel="noopener">Licence</a> ·
+        <a href="${REPO}#licence" rel="noopener">Third-party credits</a> · <a href="${REPO}" rel="noopener">GitHub</a></span>
+    </div></footer></div>
+  </div>`;
+
+  const mount = m => {
+    $("#authslot").innerHTML = authForm(m, invited);
+    $("#swtop").textContent = m === "signup" ? "Sign in" : "Create account";
+    $("#swtop").setAttribute("href", `#${m === "signup" ? "login" : "signup"}`);
+    $("#sw").onclick = e => { e.preventDefault(); history.replaceState(null, "", `#${m === "signup" ? "login" : "signup"}`); mount(m === "signup" ? "login" : "signup"); };
+    $("#auth").onsubmit = async e => {
+      e.preventDefault();
+      const f = Object.fromEntries(new FormData(e.target));
+      const err = $("#autherr"), btn = $("#auth button[type=submit]");
+      if (m === "signup" && !f.name.trim()) return show("Tell us your name.");
+      if (!/^\S+@\S+\.\S{2,}$/.test(f.email)) return show("Use a valid work email.");
+      if (f.password.length < 8) return show("Use a password of at least 8 characters.");
+      btn.disabled = true; btn.innerHTML = `<span class="spin"></span> ${m === "signup" ? "Creating your workspace" : "Signing in"}`;
+      try { await api("POST", m === "signup" ? "/api/signup" : "/api/login", f); document.body.classList.remove("land"); onAuthed(); }
+      catch (x) { show(x.message); btn.disabled = false; btn.innerHTML = `${m === "signup" ? "Create account" : "Sign in"} ${icon("arrow-right", 16)}`; }
+      function show(msg) { err.textContent = msg; err.hidden = false; }
+    };
+  };
+  mount(mode);
+  $("#swtop").onclick = e => { e.preventDefault(); const m = $("#n") ? "login" : "signup"; history.replaceState(null, "", `#${m}`); mount(m); window.scrollTo({top: 0}); };
+  document.querySelectorAll("[data-start]").forEach(a => a.onclick = e => {
+    e.preventDefault(); if (!$("#n")) mount("signup"); window.scrollTo({top: 0, behavior: "smooth"}); setTimeout(() => $("#n")?.focus(), 300); });
+  if (invited) toast("Sign in or create an account with the invited email to join the workspace.");
+}

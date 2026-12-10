@@ -3,10 +3,13 @@ PY      ?= .venv/bin/python
 PORT    ?= 8300
 STATE   ?= .linkiq
 PG      ?= postgresql://linkiq@127.0.0.1:55432
+# Optional, git-ignored: LINKIQ_SIE_API_KEY=... uses Superlinked SIE Cloud instead of local `make sie` / `make sie-gen`.
+-include .env
+export LINKIQ_SIE_API_KEY
 export DO_NOT_TRACK := 1
 export SIE_TELEMETRY_DISABLED := 1
 
-.PHONY: setup sie sie-gen dev test lint check-real check-features check-search check-mcp check-privacy check-systems check-northwind demo-db demo-system real-data northwind-db tour browser mcp clean
+.PHONY: setup sie sie-gen dev test lint check-real check-features check-search check-mcp check-privacy check-systems check-northwind check-cloud demo-db demo-system real-data northwind-db tour browser mcp clean
 
 setup:            ## Python 3.12 venvs for the app (locked versions, uv.lock) and for the SIE server
 	uv sync -q --extra dev
@@ -20,6 +23,9 @@ sie-gen:          ## SIE generation (Apple Silicon, MLX) on 127.0.0.1:8081
 
 dev:              ## the app on :$(PORT) (datasets in $(PG)/linkiq_datasets; systems on localhost allowed for local dev)
 	LINKIQ_STATE=$(STATE) LINKIQ_DATASETS_URL=$(PG)/linkiq_datasets LINKIQ_SYSTEMS_PRIVATE=1 $(PY) -m uvicorn linkiq.app:app --host 127.0.0.1 --port $(PORT)
+
+check-cloud:      ## with LINKIQ_SIE_API_KEY set: which LinkIQ models SIE Cloud offers, one tiny call per role
+	$(PY) -m scripts.check_cloud
 
 test:             ## unit tests (no database, SIE or network needed)
 	$(PY) -m pytest -q tests
@@ -48,7 +54,7 @@ check-northwind:  ## held-out eval: 41 questions vs SQL on Northwind, a database
 tour:             ## recorded Chrome tour on the real data (docs/demo/, docs/shots/real/); needs make dev, northwind-db, internet
 	ADULT_CSV=.data/adult.csv node tests/tour.cjs http://127.0.0.1:$(PORT)
 	ffmpeg -y -loglevel error -i docs/demo/tour.webm -c:v libx264 -preset slow -crf 28 -pix_fmt yuv420p -movflags +faststart docs/demo/tour.mp4
-	ffmpeg -y -loglevel error -i docs/demo/tour.webm -vf "setpts=PTS/2,fps=6,scale=900:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=bayer" docs/demo/tour.gif
+	ffmpeg -y -loglevel error -i docs/demo/tour.webm -vf "setpts=PTS/2,fps=5,scale=860:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=80[p];[b][p]paletteuse=dither=bayer:bayer_scale=4" docs/demo/tour.gif
 	rm docs/demo/tour.webm
 
 demo-db:          ## the linkiq_demo tickets database for column types and masking (local Postgres)

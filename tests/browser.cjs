@@ -125,7 +125,7 @@ const ok = (cond, what) => { checks++; if (cond) console.log("  ✓", what); els
   t = await ask("¿cuántos clientes hay por país?");
   ok(/Understood as/.test(t) && /USA/.test(t), "a Spanish question is translated and answered");
   await shot("08b-features");
-  await page.click('[data-view="models"]'); await page.waitForSelector("text=Models on Superlinked SIE");
+  await page.click('[data-view="models"]'); await page.waitForSelector("#view tbody tr");
   ok((await page.locator("#view tbody tr").count()) >= 8, "models page lists every SIE role"); await shot("11b-models");
 
   console.log("Team, tokens, how it works");

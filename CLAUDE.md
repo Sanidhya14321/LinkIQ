@@ -12,6 +12,7 @@ update its status line.
 
 ```sh
 make setup                      # .venv (app, Python 3.12) and .venv-sie (SIE server)
+make check-cloud                # LINKIQ_SIE_API_KEY in .env: hosted SIE Cloud instead of make sie / sie-gen
 make sie                        # SIE on 127.0.0.1:8080: encode / score / extract
 make sie-gen                    # SIE generation (MLX, Apple Silicon) on 127.0.0.1:8081: Qwen3.5-4B
 make dev                        # app on http://127.0.0.1:8300 (state in .linkiq/)
@@ -56,7 +57,9 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
   translation (asks back if the output isn't English), and the find_columns/match_values lookups.
 - `linkiq/query.py`: the only place SQL is written. It checks plans (shared tables, personal columns, foreign-key
   joins, fan-out guard) and runs them READ ONLY with a timeout and row cap.
-- `linkiq/sie.py`: SIE client. Encode, score and extract take the plain model name in the URL path. Use `safe()` for
+- `linkiq/sie.py`: SIE client. With `LINKIQ_SIE_API_KEY` it uses SIE Cloud (`https://api.superlinked.com`, Bearer
+  key sent only to that origin, 503/429 retried up to 90 s, same-origin 303 results followed, 401/402/403 set
+  `account_error` and stop calls). Never log or commit the key. Encode, score and extract take the plain model name in the URL path. Use `safe()` for
   every call so LinkIQ still works when SIE is down. The local chat endpoint has no `response_format`, so plans come
   back as tool-call arguments.
 - `linkiq/service.py`: ask (translation → planner → mask), conversations, summaries, search, suggestions, saved

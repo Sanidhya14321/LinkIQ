@@ -155,7 +155,8 @@ def workspace(ws: str, w: Who = Depends(who)):
                 "tools": [public(t) for t in meta["tools"]], "tables": [], "fks": [], "writable": False, "lineage": None,
                 "unlockable": [], "members": workspaces.members(ws) if w.owns(ws) else None}
     tables = [{"table": t, "rows": meta["rows"].get(t), "columns": [
-        {"name": c["name"], "type": c["type"], "withheld": c["name"] in meta["pii"].get(t, [])} for c in meta["tables"][t]]}
+        {"name": c["name"], "type": c["type"], "withheld": c["name"] in meta["pii"].get(t, []),
+         "masked": c["name"] in meta.get("mask", {}).get(t, [])} for c in meta["tables"][t]]}
         for t in meta["shared"]]
     return {"id": ws, "label": info["label"], "kind": info["kind"], "role": w.role(ws), "tables": tables,
             "fks": meta.get("fks", []), "writable": bool(meta.get("writable")), "lineage": datasets.lineage(ws),

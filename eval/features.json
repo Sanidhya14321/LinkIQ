@@ -7,12 +7,12 @@
       "check": "warm-up loads every model",
       "ok": true,
       "evidence": {
-        "embed": 58,
-        "sparse": 952,
-        "rerank": 76,
-        "entities": 4620,
-        "classify": 1162,
-        "slots": 1230
+        "embed": 1217,
+        "sparse": 115,
+        "rerank": 58,
+        "entities": 2534,
+        "classify": 1079,
+        "slots": 1554
       }
     },
     {
@@ -24,7 +24,7 @@
         "rows": 5259,
         "encoded": 5259,
         "removed": 0,
-        "seconds": 63.3,
+        "seconds": 94.3,
         "sparse": true
       }
     },
@@ -49,7 +49,7 @@
         "top": "artist: AC/DC",
         "matched_by": "both",
         "lexical": "sparse (SIE)",
-        "ms": 810
+        "ms": 675
       }
     },
     {
@@ -60,7 +60,7 @@
         "top": "track: Love Is Strong \u00b7 Jagger/Richards",
         "matched_by": "exact words",
         "lexical": "sparse (SIE)",
-        "ms": 381
+        "ms": 487
       }
     },
     {
@@ -93,8 +93,8 @@
       "check": "same question reuses the plan",
       "ok": true,
       "evidence": {
-        "first": "rules 8434ms",
-        "again": "memory 331ms"
+        "first": "rules 3261ms",
+        "again": "memory 270ms"
       }
     },
     {

@@ -47,6 +47,28 @@ Every result in one place:
 | Recorded tour on public data / browser journey | 17 / 17 / 35 / 35 | `make tour` / `make browser` |
 | Unit tests (no database, SIE or network) | 67 | `make test`, run in CI |
 
+## Design
+
+The landing page and the app were redesigned and reviewed with [Impeccable](https://impeccable.style)'s design
+guidance and its deterministic detector. The product brief is [PRODUCT.md](PRODUCT.md) and the visual system is
+[DESIGN.md](DESIGN.md).
+
+- **Two surfaces, two jobs.** The signed-out page persuades: sign-up sits in the hero, and the proof is a real answer
+  with its SQL. The signed-in app is for getting work done: a dark navigation rail, standard controls, tabular numerals,
+  no decoration that doesn't carry state.
+- **The evidence ledger.** Every answer ends in an evidence line: tables read (they open on the Data page), which
+  step planned it, the time it took, and what was withheld.
+- **One signature move: redaction marks.** Withheld columns and masked spans (`[email]`, `[phone number]`) are drawn
+  as ink redaction bars, the same mark on the Data page, inside answers, in tool results and on the landing page.
+- **Connected.** The Overview lists every source with Ask and Data actions, a first-run checklist, and recent
+  conversations. Sources in an answer open their table; search hits open their table; saved tools open in Ask; tables
+  have "Ask about it". <kbd>⌘K</kbd>/<kbd>Ctrl K</kbd> jumps to any page, source or conversation, and <kbd>/</kbd>
+  focuses the question box.
+- **Self-hosted assets.** IBM Plex Sans and Mono (SIL OFL 1.1) and Lucide icons (ISC) ship in `web/`, so the app makes
+  no third-party requests.
+- **Checked.** `npx impeccable detect` finds 0 issues on the rendered landing page. On 13 signed-in pages it finds only
+  four advisories, all about tables that run edge to edge in their card on purpose. Contrast is WCAG AA throughout.
+
 ## What it does
 
 | | |
@@ -220,7 +242,22 @@ bearer `demo-key`) and a REST API (`http://127.0.0.1:8400/openapi.json`, header 
 
 ## Run it
 
-Needs Python 3.12, [uv](https://docs.astral.sh/uv/) and a PostgreSQL server. Apple Silicon or Linux.
+Needs Python 3.12, [uv](https://docs.astral.sh/uv/) and a PostgreSQL server.
+
+**With Superlinked SIE Cloud (recommended): nothing to download, no models in your RAM.** Put your Superlinked API
+key in a git-ignored `.env` and start LinkIQ. Every model call goes to `https://api.superlinked.com`.
+
+```sh
+cp .env.example .env   # then set LINKIQ_SIE_API_KEY=... in .env
+make setup             # .venv (app); the local SIE venv is not used in cloud mode
+make check-cloud       # which of LinkIQ's models SIE Cloud offers, one tiny call each (writes eval/cloud.json)
+make dev               # LinkIQ on http://127.0.0.1:8300
+```
+
+Cold models scale up from zero on the first call (LinkIQ waits up to 90 s, then falls back to rules). If the account
+runs out of credits, LinkIQ stops calling, shows `account_error` in `/api/models`, and keeps answering with rules.
+
+**Fully local (offline, Apple Silicon or Linux):**
 
 ```sh
 make setup        # .venv (app) and .venv-sie (Superlinked SIE server)
@@ -236,7 +273,8 @@ and uses keyword routing and rules only.
 |---|---|---|
 | `LINKIQ_STATE` | `.linkiq` | SQLite store and the URL encryption key |
 | `LINKIQ_DATASETS_URL` | (off) | A Postgres URL LinkIQ may write to, to enable Datasets (`make dev` sets one) |
-| `LINKIQ_SIE_URL` / `LINKIQ_SIE_GEN_URL` | `:8080` / `:8081` | Superlinked SIE servers |
+| `LINKIQ_SIE_API_KEY` | (off) | Superlinked SIE Cloud key (or `SIE_API_KEY`). Set: hosted models; the key is sent only to the SIE URL |
+| `LINKIQ_SIE_URL` / `LINKIQ_SIE_GEN_URL` | `:8080` / `:8081` (cloud: `https://api.superlinked.com`) | Superlinked SIE servers |
 | `LINKIQ_LLM` | `Qwen/Qwen3.5-4B` | Any Superlinked SIE generation model with tool calling |
 | `LINKIQ_SYSTEMS_PRIVATE` | (off) | `1` lets systems live on private or loopback addresses (inside a company network; `make dev` sets it) |
 | `LINKIQ_SIGNUP_LIMIT` | `30` | New accounts per client address per 15 minutes (failed sign-ins: 10 per email and per address) |
@@ -291,7 +329,8 @@ linkiq/
   followup.py     follow-up expansion
   mcp_server.py   MCP over stdio for Claude / Cursor (11 tools)
   store.py        one SQLite file
-web/              vanilla JS single-page app, no build step
+web/              vanilla JS modules, no build step: app.js (signed-in app), landing.js (signed-out page),
+                  ui.js (helpers), icons.js (Lucide), narrate.js (answers in words), style.css (tokens + components)
 ```
 
 ## At a glance
@@ -306,6 +345,7 @@ web/              vanilla JS single-page app, no build step
 
 ## Docs
 
+- [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md): who the product is for, and its visual system
 - [docs/FEATURES.md](docs/FEATURES.md): the 17 Superlinked SIE features, each with its status and evidence
 - [docs/presenter-script.md](docs/presenter-script.md): the demo script with expected results
 - `scripts/demo_db.sql`: the demo tickets database; `scripts/eval_search.py`: the search recall eval
@@ -315,6 +355,9 @@ web/              vanilla JS single-page app, no build step
 
 [Apache License 2.0](LICENSE). It matches Superlinked SIE's licence, and its explicit patent grant suits a tool that
 companies run on their own data.
+
+Bundled assets keep their own licences: IBM Plex fonts under the SIL Open Font License 1.1
+(`web/fonts/LICENSE-IBM-Plex-OFL.txt`) and Lucide icons under the ISC licence (`web/icons/LICENSE-lucide.txt`).
 
 Third-party data used in the tour and evals keeps its own terms: Northwind (Microsoft sample database, via
 pthom/northwind_psql), Adult census income (UCI, via Hugging Face), Chinook, World Bank population data, and the public

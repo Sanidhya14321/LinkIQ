@@ -69,7 +69,7 @@
     "rows": 50,
     "encoded": 50,
     "removed": 0,
-    "seconds": 1.5,
+    "seconds": 1.8,
     "sparse": true
    }
   },
@@ -94,7 +94,7 @@
    "check": "link + invited email joins the workspace",
    "ok": true,
    "evidence": {
-    "workspace": "tickets_5",
+    "workspace": "tickets_7",
     "label": "Tickets",
     "role": "analyst"
    }

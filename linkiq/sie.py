@@ -10,8 +10,12 @@
     extract  knowledgator/gliclass-base-v1.0                 intent guard, column types, text labels
     chat     Qwen/Qwen3.5-4B                                 JSON plans (tool calling), verified insights
 
-Encode/score/extract run on the main SIE server (default 127.0.0.1:8080). On Apple Silicon generation runs as a second
-SIE process with the MLX backend (127.0.0.1:8081). Every call has a timeout and a fallback, and is timed (Models page).
+Two ways to run the models:
+  * Superlinked SIE Cloud (hosted): set LINKIQ_SIE_API_KEY (or SIE_API_KEY). Every call goes to
+    https://api.superlinked.com with the key as a Bearer token, so nothing is downloaded or run on this machine.
+  * Local: encode/score/extract on one SIE server (default 127.0.0.1:8080); on Apple Silicon generation runs as a
+    second SIE process with the MLX backend (127.0.0.1:8081).
+Every call has a timeout and a fallback, and is timed (Models page).
 """
 from __future__ import annotations
 
@@ -49,17 +53,39 @@ PERSONAL_LABELS = ["email", "phone number", "person", "street address", "credit 
                    "ip address", "date of birth"]
 
 
+CLOUD_URL = "https://api.superlinked.com"
+CLOUD_WAIT = 90.0  # seconds a hosted call may wait for a model to scale up from zero
+TERMINAL = {402: "out of credits or over the key's spend limit", 401: "the API key was refused",
+            403: "the account or key cannot use this model"}
+
+
+def _api_key() -> str:
+    return (os.environ.get("LINKIQ_SIE_API_KEY") or os.environ.get("SIE_API_KEY") or "").strip()
+
+
 class SIE:
-    def __init__(self, url: str | None = None, gen_url: str | None = None):
-        self.url = (url or os.environ.get("LINKIQ_SIE_URL", "http://127.0.0.1:8080")).rstrip("/")
-        self.gen_url = (gen_url or os.environ.get("LINKIQ_SIE_GEN_URL", "http://127.0.0.1:8081")).rstrip("/")
-        self.http = httpx.Client(timeout=httpx.Timeout(60.0, connect=2.0), headers={"Accept": "application/json"})
+    def __init__(self, url: str | None = None, gen_url: str | None = None, api_key: str | None = None):
+        self.api_key = _api_key() if api_key is None else api_key
+        self.cloud = bool(self.api_key)
+        default = CLOUD_URL if self.cloud else "http://127.0.0.1:8080"
+        self.url = (url or os.environ.get("LINKIQ_SIE_URL") or default).rstrip("/")
+        self.gen_url = (gen_url or os.environ.get("LINKIQ_SIE_GEN_URL")
+                        or (self.url if self.cloud else "http://127.0.0.1:8081")).rstrip("/")
+        headers = {"Accept": "application/json"}
+        # Hosted calls may cross the internet and wait for a cold model: allow a longer connect.
+        self.http = httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0 if self.cloud else 2.0), headers=headers,
+                                 follow_redirects=False)
+        self.account_error: str | None = None  # set when the hosted account refuses (credits, key)
         self.models = dict(MODELS)
         self._ready: dict[str, tuple[float, bool]] = {}
         self._lock = threading.Lock()
         self.stats = defaultdict(int)
         self.timings: dict[str, deque] = defaultdict(lambda: deque(maxlen=500))
         self.broken: dict[str, str] = {}  # model -> last error (e.g. not offered by this server)
+
+    def _auth(self, base: str) -> dict:
+        """The key goes only to the configured SIE origin, never to another server."""
+        return {"Authorization": f"Bearer {self.api_key}"} if self.api_key and base == self.url else {}
 
     # --- health ---------------------------------------------------------------------------------------------------
     def _up(self, base: str) -> bool:
@@ -68,7 +94,10 @@ class SIE:
             if hit and time.monotonic() - hit[0] < 15:
                 return hit[1]
         try:
-            ok = self.http.get(f"{base}/readyz", timeout=1.5).text.strip() == "ok"
+            if self.cloud:  # the hosted gateway has no /readyz: an authorised model list means it is reachable
+                ok = self.account_error is None and self.http.get(f"{base}/v1/models", timeout=8, headers=self._auth(base)).status_code == 200
+            else:
+                ok = self.http.get(f"{base}/readyz", timeout=1.5).text.strip() == "ok"
         except httpx.HTTPError:
             ok = False
         with self._lock:
@@ -82,7 +111,8 @@ class SIE:
         return self._up(self.gen_url)
 
     def status(self) -> dict:
-        return {"server": self.url, "up": self.ready(), "generation": self.gen_url, "generation_up": self.gen_ready(),
+        return {"mode": "cloud" if self.cloud else "local", "server": self.url, "up": self.ready(),
+                "generation": self.gen_url, "generation_up": self.gen_ready(), "account_error": self.account_error,
                 "models": dict(self.models), "calls": dict(self.stats)}
 
     def latency(self) -> dict:
@@ -94,7 +124,7 @@ class SIE:
         return out
 
     def catalogue(self) -> list[dict]:
-        r = self.http.get(f"{self.url}/v1/models", timeout=5)
+        r = self.http.get(f"{self.url}/v1/models", timeout=15, headers=self._auth(self.url))
         r.raise_for_status()
         data = r.json()
         items = data.get("data") or data.get("models") or data
@@ -109,12 +139,35 @@ class SIE:
 
     def _post(self, base: str, path: str, body: dict, kind: str, timeout: float = 60.0) -> dict:
         started = time.perf_counter()
-        for attempt in range(3):
-            r = self.http.post(f"{base}{path}", json=body, timeout=timeout)
-            if r.status_code == 503 and attempt < 2:  # model still loading
-                time.sleep(min(float(r.headers.get("Retry-After", "2")), 5))
+        budget = CLOUD_WAIT if self.cloud else 10.0
+        attempt = 0
+        while True:
+            r = self.http.post(f"{base}{path}", json=body, timeout=timeout, headers=self._auth(base))
+            r = self._continue(base, r, started, timeout)
+            waited = time.perf_counter() - started
+            # 503: model loading / scaling up from zero / queue full; 429: rate limit. Both say when to retry.
+            if r.status_code in (429, 503) and (attempt < 2 or self.cloud) and waited < budget:
+                attempt += 1
+                try:
+                    delay = float(r.headers.get("Retry-After", "2"))
+                except ValueError:
+                    delay = 2.0
+                time.sleep(max(0.5, min(delay, 5.0, budget - waited)))
                 continue
             break
+        if self.cloud and r.status_code in TERMINAL:
+            # Credits, key or account problems are never retried; LinkIQ falls back to rules until fixed.
+            code = ""
+            try:
+                err = r.json()
+                err = err.get("error", err) if isinstance(err, dict) else {}
+                code = str(err.get("code", "")) if isinstance(err, dict) else ""
+            except ValueError:
+                pass
+            if r.status_code != 403 or code.startswith(("ACCOUNT", "KEY", "INSUFFICIENT")):
+                self.account_error = f"SIE Cloud: {TERMINAL[r.status_code]} ({code or r.status_code})"
+                with self._lock:
+                    self._ready.clear()
         if r.status_code >= 400:
             self.stats["errors"] += 1
             if r.status_code in (400, 404, 422, 502):
@@ -123,6 +176,20 @@ class SIE:
         self.stats[kind] += 1
         self.timings[kind].append((time.perf_counter() - started) * 1000)
         return r.json()
+
+    def _continue(self, base: str, r: httpx.Response, started: float, timeout: float) -> httpx.Response:
+        """The hosted gateway may answer a slow call with 303 + a result URL on the same origin: fetch it (GET)."""
+        for _ in range(20):
+            loc = r.headers.get("Location", "")
+            if r.status_code not in (303, 307) or not loc:
+                return r
+            if loc.startswith("http") and not loc.startswith(base + "/"):
+                return r  # never follow (and never send the key) to another origin
+            if time.perf_counter() - started > max(timeout, CLOUD_WAIT):
+                return r
+            url = loc if loc.startswith("http") else f"{base}{loc if loc.startswith('/') else '/' + loc}"
+            r = self.http.get(url, timeout=timeout, headers=self._auth(base))
+        return r
 
     # --- primitives -----------------------------------------------------------------------------------------------
     def encode(self, texts: list[str], is_query: bool | None = None, model: str | None = None) -> np.ndarray:
