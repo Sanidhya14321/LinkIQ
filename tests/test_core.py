@@ -36,7 +36,7 @@ class NoSIE:
     def gen_ready(self): return False
     def safe(self, fn, *a, default=None, **k): return default
     def chat_json(self, *a, **k): return None
-    encode = rerank = entities = classify = None  # never called: safe() returns the default while SIE is down
+    encode = rerank = entities = classify = structured = sparse = classify_many = entities_many = None  # never called: safe() returns the default while SIE is down
 
 
 def sql(plan):
@@ -203,3 +203,41 @@ def test_accounts_sessions_tokens(tmp_path):
     with pytest.raises(Denied):
         auth.who(token)
     assert "liq_pat_" not in (tmp_path / "s.db").read_bytes().decode("latin-1")  # only hashes are stored
+
+
+def test_what_questions_are_not_cut_to_five_rows(planner):
+    """“What are the totals by genre” is a full breakdown; only rankings get a short limit."""
+    assert plan(planner, "what are the total revenues by genre").plan["limit"] == 100
+    assert plan(planner, "which genre has the most revenue").plan["limit"] <= 5
+
+
+def test_a_breakdown_is_never_answered_as_one_total(planner):
+    r = plan(planner, "total revenue for each zzz")
+    assert not (r.plan and not r.plan.get("group_by"))
+
+
+def test_plan_memory_signature_separates_values_and_numbers():
+    from linkiq.memory import signature
+    meta = {"values": {"public.invoice": {"billing_country": ["Brazil", "Peru"]}}}
+    assert signature(meta, "revenue in Brazil") != signature(meta, "revenue in Peru")
+    assert signature(meta, "top 5 genres") != signature(meta, "top 3 genres")
+    assert signature(meta, "average total") != signature(meta, "total")
+    assert signature(meta, "Revenue in Brazil?") == signature(meta, "revenue in brazil")
+
+
+def test_masking_replaces_only_personal_spans():
+    from linkiq.profiling import mask_text, personal_spans
+    texts = ["call +1 415 555 0101 about the refund", "write to ana@example.org", "refund approved"]
+    out = [mask_text(t, s) for t, s in zip(texts, personal_spans(None, texts))]
+    assert out == ["call [phone number] about the refund", "write to [email]", "refund approved"]
+
+
+def test_insight_numbers_must_come_from_rows():
+    from linkiq.extras import _numbers
+    assert _numbers("Rock leads with 826.65, then Latin at 1,382.14") == {826.65, 1382.14}
+
+
+def test_english_detection():
+    from linkiq.extras import looks_english
+    assert looks_english("total revenue by genre") and looks_english("Rock")
+    assert not looks_english("¿cuántos clientes hay por país?") and not looks_english("प्रति देश कितने ग्राहक हैं")

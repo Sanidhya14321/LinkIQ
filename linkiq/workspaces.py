@@ -140,12 +140,15 @@ class Workspaces:
             raise_unreachable(exc)
         require(found["tables"], 422, "no_tables", "That login can't read any tables.")
         pii = {t: [c["name"] for c in cols if personal(c["name"])] for t, cols in found["tables"].items()}
-        pii.update(self._pii_from_values(url, found["tables"], pii))
+        understood = self._understand(url, found["tables"], pii)
+        for t, cols in understood["withhold"].items():
+            pii[t] = pii.get(t, []) + cols
         pii = {t: sorted(set(c)) for t, c in pii.items() if c}
         prof = profile(url, found["tables"], pii)
         ws = self._free_id(ws_id or slug(label))
         meta = {"tables": found["tables"], "shared": sorted(found["tables"]), "pii": pii, "writable": found["writable"], "fks": found["fks"],
-                "rows": prof["rows"], "values": prof["values"], "lineage": lineage, "schemas": schemas}
+                "rows": prof["rows"], "values": prof["values"], "lineage": lineage, "schemas": schemas,
+                "types": understood["types"], "mask": understood["mask"], "kinds": understood["kinds"]}
         with self.store.tx() as db:
             db.execute("INSERT INTO workspaces VALUES (?,?,?,?,?,?,?,0)", (ws, label.strip(), kind,
                        self.fernet.encrypt(url.encode()).decode(), who.id, json.dumps(meta), time.time()))
@@ -153,8 +156,36 @@ class Workspaces:
         who.roles[ws] = "owner"
         self.store.audit(ws, who.id, f"{kind}.connect", tables=len(meta["shared"]), withheld=sum(map(len, pii.values())),
                          writable=len(found["writable"]))
-        return {"id": ws, "label": label.strip(), "tables": len(meta["shared"]), "withheld": pii,
+        return {"id": ws, "label": label.strip(), "tables": len(meta["shared"]), "withheld": pii, "masked": meta["mask"],
                 "warning": "This login can change data; LinkIQ only reads, but a read-only login is safer." if found["writable"] else None}
+
+    def _understand(self, url: str, tables: dict, pii: dict) -> dict:
+        """Column types (F8) and personal data inside values (F7), with SIE; rules only when SIE is down."""
+        from .profiling import analyse
+        try:
+            return analyse(url, tables, pii, self.sie)
+        except psycopg.Error:
+            return {"types": {}, "withhold": {}, "mask": {}, "kinds": {}}
+
+    def _merge_understanding(self, meta: dict, url: str, new: dict) -> None:
+        pii = {t: [c["name"] for c in cols if personal(c["name"])] for t, cols in new.items()}
+        u = self._understand(url, new, pii)
+        for t in new:
+            cols = sorted(set(pii.get(t, []) + u["withhold"].get(t, [])))
+            if cols:
+                meta["pii"][t] = cols
+            for key in ("types", "mask", "kinds"):
+                if t in u[key]:
+                    meta.setdefault(key, {})[t] = u[key][t]
+
+    def mask_values(self, ws: str, table: str, column: str, values: list) -> list:
+        """Mask personal spans inside a column LinkIQ marked as 'mixed' (F7). Other columns pass through."""
+        if column not in self.get(ws)["meta"].get("mask", {}).get(table, []):
+            return values
+        from .profiling import mask_text, personal_spans
+        texts = [str(v) if v is not None else "" for v in values]
+        spans = personal_spans(self.sie, texts)
+        return [mask_text(t, sp) if v is not None else None for v, t, sp in zip(values, texts, spans)]
 
     def _pii_from_values(self, url: str, tables: dict, known: dict) -> dict:
         """Personal data hiding behind a vague column name (`contact`, `notes`): ask GLiNER on a few sample values."""
@@ -205,12 +236,11 @@ class Workspaces:
         w, url = self.get(ws), self.url(ws)
         cols = inspect(url)["tables"][table]
         meta = w["meta"]
-        pii = [c["name"] for c in cols if personal(c["name"])]
         meta["tables"][table] = cols
+        self._merge_understanding(meta, url, {table: cols})
+        pii = meta["pii"].get(table, [])
         meta["fks"] = [f for f in inspect(url)["fks"] if f[0] in meta["shared"] + [table] and f[2] in meta["shared"] + [table]]
         meta["shared"] = sorted(meta["shared"] + [table])
-        if pii:
-            meta["pii"][table] = pii
         prof = profile(url, {table: cols}, meta["pii"])
         meta["rows"].update(prof["rows"])
         meta["values"].update(prof["values"])
@@ -232,9 +262,7 @@ class Workspaces:
             return
         for t, cols in new.items():
             meta["tables"][t] = cols
-            pii = [c["name"] for c in cols if personal(c["name"])]
-            if pii:
-                meta["pii"][t] = pii
+        self._merge_understanding(meta, url, new)
         meta["shared"] = sorted(meta["shared"] + list(new))
         prof = profile(url, new, meta["pii"])
         meta["rows"].update(prof["rows"])

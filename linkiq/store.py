@@ -31,6 +31,13 @@ CREATE TABLE IF NOT EXISTS saved_tools (workspace TEXT NOT NULL, slug TEXT NOT N
   PRIMARY KEY (workspace, slug));
 CREATE TABLE IF NOT EXISTS records (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, updated REAL NOT NULL,
   PRIMARY KEY (kind, id));
+CREATE TABLE IF NOT EXISTS plan_memory (id INTEGER PRIMARY KEY AUTOINCREMENT, ws TEXT NOT NULL, schema_key TEXT NOT NULL,
+  question TEXT NOT NULL, signature TEXT NOT NULL, vec BLOB NOT NULL, plan TEXT NOT NULL, verified INTEGER DEFAULT 0,
+  source TEXT, uses INTEGER DEFAULT 1, updated REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS plan_memory_ws ON plan_memory (ws, schema_key);
+CREATE TABLE IF NOT EXISTS vectors (ws TEXT NOT NULL, tbl TEXT NOT NULL, row_key TEXT NOT NULL, text_hash TEXT NOT NULL,
+  text TEXT NOT NULL, ref TEXT NOT NULL, dense BLOB NOT NULL, sparse TEXT, model TEXT NOT NULL, PRIMARY KEY (ws, tbl, row_key));
+CREATE TABLE IF NOT EXISTS sie_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ms REAL, created REAL);
 CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY AUTOINCREMENT, workspace TEXT, actor TEXT, action TEXT NOT NULL,
   outcome TEXT NOT NULL, detail TEXT, created REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS audit_by_ws ON audit (workspace, seq);

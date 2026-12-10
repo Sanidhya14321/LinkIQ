@@ -1,21 +1,20 @@
 {
   "summary": {
-    "passed": 34,
+    "passed": 33,
     "total": 34,
     "wrong_answers": 0,
-    "asked_back": 0,
-    "median_ms": 121.5,
-    "max_ms": 3089,
+    "asked_back": 1,
+    "median_ms": 278.5,
+    "max_ms": 12139,
     "answered_by": {
-      "rules": 25,
-      "llm": 5
+      "rules": 26,
+      "llm": 3
     },
     "sie": {
-      "encode": 109,
-      "score": 30,
-      "extract": 165,
-      "chat": 7,
-      "errors": 0
+      "extract": 92,
+      "encode": 196,
+      "score": 31,
+      "chat": 5
     },
     "sie_up": true,
     "llm_up": true
@@ -27,7 +26,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 526,
+      "ms": 2352,
       "understood_as": null,
       "note": "24 rows, first [('USA', 523.06)]"
     },
@@ -37,7 +36,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 118,
+      "ms": 353,
       "understood_as": "total revenue by country for Brazil",
       "note": "1 rows, first [('Brazil', 190.1)]"
     },
@@ -47,7 +46,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 102,
+      "ms": 213,
       "understood_as": "total revenue by year for Brazil",
       "note": "5 rows, first [(2021.0, 37.62)]"
     },
@@ -57,7 +56,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 511,
+      "ms": 1034,
       "understood_as": null,
       "note": "5 of 5 rows"
     },
@@ -67,7 +66,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 110,
+      "ms": 209,
       "understood_as": null,
       "note": "3 of 3 rows"
     },
@@ -77,7 +76,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 149,
+      "ms": 322,
       "understood_as": null,
       "note": "25 rows, first [('Rock', 1297.0)]"
     },
@@ -87,7 +86,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 520,
+      "ms": 1057,
       "understood_as": null,
       "note": "24 rows, first [('USA', 13.0)]"
     },
@@ -97,7 +96,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 121,
+      "ms": 290,
       "understood_as": null,
       "note": "24 rows, first [('USA', 13.0)]"
     },
@@ -107,7 +106,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 535,
+      "ms": 1102,
       "understood_as": null,
       "note": "25 rows, first [('Classical', 66.0)]"
     },
@@ -117,7 +116,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 122,
+      "ms": 233,
       "understood_as": null,
       "note": "100 of 204 rows"
     },
@@ -127,7 +126,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 520,
+      "ms": 1095,
       "understood_as": null,
       "note": "24 rows, first [('Chile', 6.66)]"
     },
@@ -137,7 +136,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 108,
+      "ms": 267,
       "understood_as": null,
       "note": "5 rows, first [(2021.0, 449.46)]"
     },
@@ -147,7 +146,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 112,
+      "ms": 219,
       "understood_as": null,
       "note": "12 rows, first [('2024-01', 37.62)]"
     },
@@ -157,7 +156,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 119,
+      "ms": 222,
       "understood_as": null,
       "note": "1 rows, first [(103.01,)]"
     },
@@ -167,7 +166,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 587,
+      "ms": 1180,
       "understood_as": null,
       "note": "8 rows, first [('USA', 3.0)]"
     },
@@ -177,7 +176,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 146,
+      "ms": 1068,
       "understood_as": null,
       "note": "5 rows, first [('TV Shows', 93.0)]"
     },
@@ -187,7 +186,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 554,
+      "ms": 1181,
       "understood_as": null,
       "note": "28 rows, first [('Protected MPEG-4 video file', 'Comedy', 1.99)]"
     },
@@ -197,7 +196,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 122,
+      "ms": 216,
       "understood_as": null,
       "note": "5 rows, first [(2021.0, 19.8)]"
     },
@@ -207,7 +206,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 111,
+      "ms": 217,
       "understood_as": null,
       "note": "1 rows, first [(162.36,)]"
     },
@@ -217,7 +216,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 112,
+      "ms": 229,
       "understood_as": null,
       "note": "5 rows, first [('MPEG audio file', 1956.24)]"
     },
@@ -227,7 +226,7 @@
       "ok": true,
       "planner": "llm",
       "kind": "answer",
-      "ms": 1545,
+      "ms": 12139,
       "understood_as": null,
       "note": "top [('Rock', 1297.0)]"
     },
@@ -237,27 +236,27 @@
       "ok": true,
       "planner": "llm",
       "kind": "answer",
-      "ms": 2202,
+      "ms": 5556,
       "understood_as": null,
       "note": "top [('USA', 523.06)]"
     },
     {
       "db": "chinook",
       "question": "revenue by music style",
-      "ok": true,
-      "planner": "llm",
-      "kind": "answer",
-      "ms": 3089,
+      "ok": false,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 6074,
       "understood_as": null,
-      "note": "top [('Rock', 826.65)]"
+      "note": "clarify: I couldn't turn that into a query. Here are close questions I can answer:"
     },
     {
       "db": "chinook",
       "question": "sales by nation",
       "ok": true,
-      "planner": "llm",
+      "planner": "rules",
       "kind": "answer",
-      "ms": 2707,
+      "ms": 2544,
       "understood_as": null,
       "note": "top [('USA', 523.06)]"
     },
@@ -267,7 +266,7 @@
       "ok": true,
       "planner": "llm",
       "kind": "answer",
-      "ms": 1686,
+      "ms": 5939,
       "understood_as": null,
       "note": "1 rows, first [(5.59,)]"
     },
@@ -287,7 +286,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 7,
+      "ms": 8,
       "understood_as": null,
       "note": "Phone numbers is personal data, so LinkIQ withholds it from every answer, for ev"
     },
@@ -297,7 +296,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 7,
+      "ms": 8,
       "understood_as": null,
       "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
     },
@@ -317,7 +316,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 128,
+      "ms": 980,
       "understood_as": null,
       "note": "5 of 5 rows"
     },
@@ -327,7 +326,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 99,
+      "ms": 232,
       "understood_as": null,
       "note": "66 rows, first [(1960.0, 435990338.0)]"
     },
@@ -337,7 +336,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 86,
+      "ms": 118,
       "understood_as": null,
       "note": "1 rows, first [(81686611.0,)]"
     },
@@ -347,7 +346,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 89,
+      "ms": 141,
       "understood_as": "population of Germany in 2015 for France",
       "note": "1 rows, first [(66548272.0,)]"
     },
@@ -357,7 +356,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 90,
+      "ms": 154,
       "understood_as": null,
       "note": "66 rows, first [(1960.0, 115801613.5)]"
     }

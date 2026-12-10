@@ -16,19 +16,33 @@ from .sie import SIE
 from .store import Store
 from .workspaces import Workspaces
 
-SEARCH_MAX_ROWS = 20000  # rows per table embedded for semantic search
-SEARCH_BATCH = 256
 
 
 class Service:
     def __init__(self, store: Store, workspaces: Workspaces, sie: SIE):
         self.store, self.ws, self.sie = store, workspaces, sie
-        self.planner = Planner(sie)
+        from .memory import Memory
+        self.memory = Memory(store, sie)
+        self.planner = Planner(sie, self.memory)
+        from .search import SearchIndex
+        self.index = SearchIndex(store, workspaces, sie, mask=getattr(workspaces, "mask_values", None))
         self._search: dict[str, dict] = {}
         self._search_lock = threading.Lock()
 
     # --- ask ------------------------------------------------------------------------------------------------------
-    def ask(self, who: Who, ws: str, question: str, conversation: str | None = None) -> dict:
+    def _mask(self, ws: str, meta: dict, result: dict) -> dict:
+        """Mask personal spans in columns LinkIQ found to carry them (F7), whatever path produced the rows."""
+        masked = meta.get("mask", {})
+        for label, origin in (result.pop("origins", None) or {}).items():
+            if origin and origin[1] in masked.get(origin[0], []):
+                vals = self.ws.mask_values(ws, origin[0], origin[1], [r.get(label) for r in result["rows"]])
+                for r, v in zip(result["rows"], vals):
+                    r[label] = v
+                result.setdefault("masked", []).append(label)
+        return result
+
+    def ask(self, who: Who, ws: str, question: str, conversation: str | None = None,
+            choice: dict | None = None) -> dict:
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
         question = (question or "").strip()
         require(0 < len(question) <= 500, 422, "invalid_question", "Ask a question of up to 500 characters.")
@@ -45,7 +59,35 @@ class Service:
             history.append({"question": r.get("interpreted") or t["question"], "plan": r.get("plan"),
                             "status": "success" if r.get("kind") == "answer" else r.get("kind")})
         unlockable = self.ws.unlockable(ws) if who.role(ws) else []
-        res = self.planner.plan(ws, w["meta"], question, history, unlockable)
+        translated = None
+        from .planner import PERSONAL_ASK, WRITE
+        if not choice and not WRITE.search(question) and not PERSONAL_ASK.search(question):  # F13: other languages
+            from .extras import translate
+            names = sorted({v for cols in w["meta"].get("values", {}).values() for vals in cols.values() for v in vals})[:400]
+            words = sorted({x.replace("_", " ") for t in w["meta"]["shared"] for x in [t.split(".")[-1]] +
+                            [c["name"] for c in w["meta"]["tables"][t] if c["name"] not in w["meta"]["pii"].get(t, [])
+                             and not c["name"].endswith("_id")]})
+            values = [v for cols in w["meta"].get("values", {}).values() for vals in cols.values() for v in vals]
+            known = {re.sub(r"\W", "", x.lower()) for v in values for x in v.split()} - {""}
+            translated = self.sie.safe(translate, self.sie, question, names, words, known)
+        if choice:  # F10: the person picked one of the offered readings: run exactly that plan, remember it
+            from .planner import Result
+            compile_plan(choice, w["meta"])
+            res = Result(question=question, plan=choice, planner="choice",
+                         trace=[{"step": "plan", "how": "your choice (remembered for next time)"}])
+            self.memory.remember(ws, w["meta"], question, choice, verified=True, source="choice")
+        else:
+            if translated and not translated["english"]:
+                from .planner import Result
+                res = Result(question=question, clarify="I couldn't read that question reliably. Could you ask it in English, "
+                             "or name the measure and grouping (for example “revenue by year”)?",
+                             trace=[{"step": "translate", "how": translated["how"]}])
+            else:
+                res = self.planner.plan(ws, w["meta"], translated["english"] if translated else question, history, unlockable)
+            if translated and translated["english"]:
+                res.interpreted = res.interpreted or translated["english"]
+                res.trace.insert(0, {"step": "translate", "how": translated["how"], "understood_as": translated["english"],
+                                     "tables": translated["names"]})
         out = {"question": question, "interpreted": res.interpreted, "trace": res.trace, "planner": res.planner,
                "workspace": ws, "workspace_label": w["label"]}
         if res.refusal:
@@ -56,7 +98,9 @@ class Service:
             out |= {"kind": "clarify", "message": res.clarify, "choices": res.choices}
         else:
             try:
-                result = run(self.ws.url(ws), compile_plan(res.plan, w["meta"]))
+                result = self._mask(ws, w["meta"], run(self.ws.url(ws), compile_plan(res.plan, w["meta"])))
+                if res.planner not in ("memory", "choice") and not translated:
+                    self.memory.remember(ws, w["meta"], res.interpreted or question, res.plan)
                 out |= {"kind": "answer", "plan": res.plan, **result,
                         "sources": [{"table": t, "rows": w["meta"]["rows"].get(t)} for t in result["tables"]],
                         "withheld": {t: c for t, c in w["meta"]["pii"].items() if t in result["tables"]}}
@@ -88,7 +132,7 @@ class Service:
         """Run a plan directly (saved tools, MCP `query`): the same checks as any question."""
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
         meta = self.ws.get(ws)["meta"]
-        result = run(self.ws.url(ws), compile_plan(plan, meta))
+        result = self._mask(ws, meta, run(self.ws.url(ws), compile_plan(plan, meta)))
         self.store.audit(ws, who.id, "query", rows=len(result["rows"]), via=who.via)
         return result
 
@@ -139,63 +183,16 @@ class Service:
         tables = sorted({s["table"] for t in conv["turns"] for s in t.get("sources", [])})
         return {"title": conv["title"], "questions": len(conv["turns"]), "points": points, "tables": tables}
 
-    # --- semantic search over data (SIE encode) --------------------------------------------------------------------
-    def _search_index(self, ws: str) -> dict | None:
-        w = self.ws.get(ws)
-        meta = w["meta"]
-        key = json.dumps([meta["shared"], meta["pii"]])
-        with self._search_lock:
-            hit = self._search.get(ws)
-            if hit and hit["key"] == key:
-                return hit
-        import psycopg
-        from psycopg import sql as S
-        docs, refs = [], []
-        with psycopg.connect(self.ws.url(ws), connect_timeout=8) as conn:
-            conn.execute("SET TRANSACTION READ ONLY")
-            conn.execute("SET LOCAL statement_timeout = 15000")
-            for t in meta["shared"]:
-                cols = [c["name"] for c in meta["tables"][t] if c["type"] in ("text", "character varying")
-                        and c["name"] not in meta["pii"].get(t, [])]
-                if not cols:
-                    continue
-                key_col = meta["tables"][t][0]["name"]
-                schema, name = t.split(".", 1)
-                q = S.SQL("SELECT {}, {} FROM {}.{} LIMIT {}").format(
-                    S.Identifier(key_col), S.SQL(", ").join(S.Identifier(c) for c in cols),
-                    S.Identifier(schema), S.Identifier(name), S.Literal(SEARCH_MAX_ROWS))
-                for row in conn.execute(q):
-                    text = " · ".join(str(v) for v in row[1:] if v)
-                    if text:
-                        docs.append(f"{name.replace('_', ' ')}: {text}")
-                        refs.append({"table": t, "key": key_col, "id": row[0], **{c: row[i + 1] for i, c in enumerate(cols)}})
-        if not docs:
-            return None
-        vecs = [self.sie.encode(docs[i:i + SEARCH_BATCH]) for i in range(0, len(docs), SEARCH_BATCH)]
-        index = {"key": key, "docs": docs, "refs": refs, "vecs": np.vstack(vecs), "built": time.time()}
-        with self._search_lock:
-            self._search[ws] = index
-        return index
-
-    def search(self, who: Who, ws: str, query: str, limit: int = 10) -> dict:
+    # --- search by meaning and exact words (search.py) ------------------------------------------------------------
+    def search(self, who: Who, ws: str, query: str, limit: int = 10, mode: str = "hybrid") -> dict:
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
         query = (query or "").strip()
         require(0 < len(query) <= 200, 422, "invalid_query", "Search for up to 200 characters.")
-        require(self.sie.ready(), 503, "sie_down", "Semantic search needs the SIE server (make sie).")
-        started = time.perf_counter()
-        index = self._search_index(ws)
-        if not index:
-            return {"hits": [], "ms": 0}
-        qv = self.sie.encode([query])[0]
-        sims = index["vecs"] @ qv
-        top = np.argsort(-sims)[:max(limit * 3, 30)]
-        docs = [index["docs"][i] for i in top]
-        scores = self.sie.safe(self.sie.rerank, query, docs) or [float(sims[i]) for i in top]
-        order = sorted(range(len(top)), key=lambda k: -scores[k])[:limit]
-        hits = [{**index["refs"][top[k]], "score": round(float(scores[k]), 3), "text": docs[k]} for k in order]
-        self.store.audit(ws, who.id, "search", query=query[:120], hits=len(hits), via=who.via)
-        return {"hits": hits, "indexed": len(index["docs"]), "ms": round((time.perf_counter() - started) * 1000),
-                "how": "MiniLM vectors over every non-personal text column, reranked by the cross-encoder"}
+        require(mode in ("hybrid", "dense", "sparse"), 422, "invalid_mode", "Mode is hybrid, dense or sparse.")
+        require(self.sie.ready(), 503, "sie_down", "Search needs the SIE server (make sie).")
+        out = self.index.search(ws, query, limit, mode)
+        self.store.audit(ws, who.id, "search", query=query[:120], hits=len(out["hits"]), via=who.via)
+        return out
 
     # --- suggestions (SIE rerank) --------------------------------------------------------------------------------
     def suggestions(self, who: Who, ws: str, context: str = "") -> list[str]:
@@ -260,6 +257,89 @@ class Service:
         return out
 
     # --- saved tools -----------------------------------------------------------------------------------------------
+    # --- Tier 3 features (extras.py) -------------------------------------------------------------------------------
+    def feedback(self, who: Who, ws: str, question: str, plan: dict, helpful: bool) -> dict:
+        """F6: a thumbs-up makes the plan a verified example (and reusable at once by the plan memory)."""
+        require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+        meta = self.ws.get(ws)["meta"]
+        compile_plan(plan, meta)
+        if helpful:
+            self.memory.remember(ws, meta, question, plan, verified=True, source="helpful")
+        self.store.audit(ws, who.id, "feedback", helpful=helpful, question=question[:120])
+        return {"ok": True, "verified": helpful}
+
+    def insight(self, who: Who, ws: str, question: str, plan: dict) -> dict:
+        """F12: one sentence from the small LLM, only if every number in it is in the rows."""
+        from .extras import verified_insight
+        result = self.run_plan(who, ws, plan)
+        out = self.sie.safe(verified_insight, self.sie, question, result["rows"])
+        return out or {"text": None, "verified": False, "dropped": "the generation model isn't running"}
+
+    def insights(self, who: Who, ws: str) -> dict:
+        """F11: what people ask in this workspace, grouped by meaning. Owners only (it shows everyone's questions)."""
+        from .extras import insights
+        require(who.owns(ws), 403, "owner_only", "Only the owner sees what the team asks.")
+        rows = self.store.all("SELECT t.question, t.response FROM turns t JOIN conversations c ON c.id = t.conversation "
+                              "WHERE c.workspace=? ORDER BY t.created DESC LIMIT 2000", (ws,))
+        turns = [{"question": r["question"], "kind": json.loads(r["response"]).get("kind")} for r in rows]
+        require(self.sie.ready(), 503, "sie_down", "Grouping questions needs the SIE server (make sie).")
+        return insights(self.sie, turns)
+
+    def columns(self, who: Who, ws: str, text: str) -> list[dict]:
+        from .extras import find_columns
+        require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+        require(self.sie.ready(), 503, "sie_down", "Needs the SIE server (make sie).")
+        return find_columns(self.sie, self.ws.get(ws)["meta"], text)
+
+    def values(self, who: Who, ws: str, text: str) -> list[dict]:
+        from .extras import match_values
+        require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+        require(self.sie.ready(), 503, "sie_down", "Needs the SIE server (make sie).")
+        return match_values(self.sie, self.ws.get(ws)["meta"], text)
+
+    def joins(self, who: Who, left: dict, right: dict) -> list[dict]:
+        """F9: which columns of two shared tables line up, and value pairs that match by meaning."""
+        from .extras import join_suggestions
+        sides = []
+        for side in (left, right):
+            ws, table = side.get("ws"), side.get("table")
+            require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+            meta = self.ws.get(ws)["meta"]
+            require(table in meta["shared"], 404, "no_table", f"{table} isn't shared in {ws}.")
+            sides.append({"url": self.ws.url(ws), "table": table, "pii": meta["pii"].get(table, []),
+                          "columns": [(c["name"], c["type"]) for c in meta["tables"][table]]})
+        return join_suggestions(self.sie, *sides)
+
+    def models(self) -> dict:
+        """F14: what SIE serves and what LinkIQ uses it for."""
+        from .sie import ROLES
+        st = self.sie.status()
+        try:
+            catalogue = self.sie.catalogue()
+        except Exception:
+            catalogue = []
+        return {**st, "roles": [{"role": r, "model": st["models"].get(r), "use": ROLES.get(r, "")} for r in st["models"]],
+                "latency": self.sie.latency(), "available": len(catalogue),
+                "loaded": [m["name"] for m in catalogue if m.get("loaded")]}
+
+    def warm(self) -> dict:
+        """F14: load every model LinkIQ uses now, so the first question isn't the slow one."""
+        import time as _t
+        done = {}
+        for role, call in (("embed", lambda: self.sie.encode(["warm up"], is_query=True)),
+                           ("sparse", lambda: self.sie.sparse(["warm up"], is_query=True)),
+                           ("rerank", lambda: self.sie.rerank("warm", ["up"])),
+                           ("entities", lambda: self.sie.entities("warm up in Brazil", ["country"])),
+                           ("classify", lambda: self.sie.classify("warm up", ["a", "b"])),
+                           ("slots", lambda: self.sie.structured("total revenue by genre", self.planner.SLOTS))):
+            t = _t.perf_counter()
+            try:
+                call()
+                done[role] = round((_t.perf_counter() - t) * 1000)
+            except Exception as exc:
+                done[role] = f"failed: {str(exc)[:80]}"
+        return done
+
     def save_tool(self, who: Who, ws: str, name: str, question: str, plan: dict) -> dict:
         require(who.owns(ws), 403, "owner_only", "Only owners can save tools for the team.")
         require(re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{1,48}", name or ""), 422, "invalid_name", "Name it with 2–49 letters, digits or spaces.")
@@ -270,6 +350,7 @@ class Service:
         with self.store.tx() as db:
             db.execute("INSERT INTO saved_tools VALUES (?,?,?,?,?,?,?)", (ws, slug, name, question, json.dumps(plan), who.id, time.time()))
         self.store.audit(ws, who.id, "tool.save", name=name)
+        self.memory.remember(ws, self.ws.get(ws)["meta"], question, plan, verified=True, source="saved tool")
         return {"slug": slug, "name": name}
 
     def saved_tools(self, who: Who, ws: str) -> list[dict]:

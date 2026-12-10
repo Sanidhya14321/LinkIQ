@@ -85,6 +85,9 @@ class DatasetError(Exception):
 MISSING = {"", "na", "n/a", "#n/a", "null", "none", "nan", "-", "?", "missing"}
 
 
+TEXT_DIMS = 8
+
+
 class Datasets:
     def __init__(self, sources, store, catalog, url: str | None = None, reader_url: str | None = None):
         self.sources, self.store, self.catalog = sources, store, catalog
@@ -704,6 +707,10 @@ class Datasets:
                 columns.append({"name": n, "action": "category", "categories": [str(v).strip().lower() for v in top],
                                 "why": f"Category with {distinct} values: one 0/1 column for each of the top {len(top)}"
                                        f"{', the rest as “other”' if distinct > len(top) else ''}; missing becomes “unknown”."})
+            elif key:
+                columns.append({"name": n, "action": "text", "dims": TEXT_DIMS,
+                                "why": f"Free text with {distinct} different values: embedded with Superlinked SIE and reduced "
+                                       f"to {TEXT_DIMS} numeric features (PCA), so similar texts get similar numbers."})
             else:
                 columns.append({"name": n, "action": "drop", "why": f"Free text with {distinct} different values: not usable as is."})
         steps.append("Remove exact duplicate rows (ignoring the key).")
@@ -712,6 +719,31 @@ class Datasets:
         steps.append(f"Add a split column: about {100 - test_share}% train, {test_share}% test, fixed by a hash of the key so it never changes between runs.")
         return {"table": profile["table"], "key": key, "target": target, "test_share": test_share, "columns": columns, "steps": steps,
                 "rows_before": profile["rows"]}
+
+    def _text_features(self, conn, out, key: str, c: dict) -> list[str]:
+        import numpy as np
+        sie = getattr(self, "sie", None)
+        require(sie is not None and sie.ready(), 503, "sie_down", "Turning text into features needs the SIE server (make sie).")
+        rows = conn.execute(S.SQL("SELECT {}, COALESCE({}::text, '') FROM _work").format(
+            S.Identifier(key), S.Identifier(c["name"]))).fetchall()
+        texts = [r[1] for r in rows]
+        vecs = np.vstack([sie.encode(texts[i:i + 256], is_query=False) for i in range(0, len(texts), 256)])
+        centred = vecs - vecs.mean(axis=0)
+        dims = min(int(c.get("dims", TEXT_DIMS)), len(rows) - 1, centred.shape[1])
+        _, _, vt = np.linalg.svd(centred, full_matrices=False)
+        feats = np.round(centred @ vt[:dims].T, 6)
+        cols = [f"{c['name']}_e{i + 1}"[:60] for i in range(dims)]
+        for col in cols:
+            conn.execute(S.SQL("ALTER TABLE {} ADD COLUMN {} double precision").format(out, S.Identifier(col)))
+        conn.execute("CREATE TEMP TABLE _textfeat (k text, v double precision[])")
+        with conn.cursor().copy("COPY _textfeat (k, v) FROM STDIN") as cp:
+            for r, f in zip(rows, feats):
+                cp.write_row((str(r[0]), [float(x) for x in f]))
+        conn.execute(S.SQL("UPDATE {} o SET {} FROM _textfeat t WHERE o.{}::text = t.k").format(
+            out, S.SQL(", ").join(S.SQL("{} = t.v[{}]").format(S.Identifier(col), S.Literal(i + 1)) for i, col in enumerate(cols)),
+            S.Identifier(key)))
+        conn.execute("DROP TABLE _textfeat")
+        return cols
 
     def apply_recipe(self, workspace, recipe: dict, actor, correlation) -> dict:
         table = recipe["table"]
@@ -797,6 +829,8 @@ class Datasets:
             conn.execute(S.SQL("CREATE TABLE {} AS SELECT {} FROM _work").format(out, S.SQL(", ").join(select)))
             if key:
                 conn.execute(S.SQL("ALTER TABLE {} ADD PRIMARY KEY ({})").format(out, a(key)))
+            for c in [c for c in features if c["action"] == "text"]:  # F15: text -> SIE embeddings -> PCA
+                names += self._text_features(conn, out, key, c)
             train, test = conn.execute(S.SQL("SELECT count(*) FILTER (WHERE split = 'train'), count(*) FILTER (WHERE split = 'test') FROM {}").format(out)).fetchone()
             conn.execute(S.SQL("COMMENT ON TABLE {} IS {}").format(out, S.Literal(f"ML-ready copy of {table}, prepared by LinkIQ.")))
             self._grant(conn, schema)
@@ -849,6 +883,9 @@ def python_recipe(recipe: dict) -> str:
             lines.append(f"    d = pd.to_datetime(df[{n!r}]).fillna(pd.Timestamp({f.get(n, {}).get('median')!r}))")
             lines += [f"    out[{n + '_year'!r}] = d.dt.year", f"    out[{n + '_month'!r}] = d.dt.month",
                       f"    out[{n + '_dow'!r}] = (d.dt.dayofweek + 1) % 7  # PostgreSQL dow: Sunday = 0"]
+        elif c["action"] == "text":
+            lines.append(f"    # {n}: embedded by Superlinked SIE ({c.get('dims', TEXT_DIMS)} PCA features {n}_e1..). "
+                         "Copy them from the prepared table; they need the SIE server to recompute.")
         elif c["action"] == "category":
             lines.append(f"    s = df[{n!r}].fillna('unknown').astype(str).str.strip().str.lower()")
             for v in c["categories"]:

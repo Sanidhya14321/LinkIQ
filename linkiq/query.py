@@ -93,11 +93,16 @@ class Schema:
 
 
 class Compiled:
-    def __init__(self, query: S.Composed, columns: list[str], tables: list[str], limit: int):
+    def __init__(self, query: S.Composed, columns: list[str], tables: list[str], limit: int, origins: dict | None = None):
         self.query, self.columns, self.tables, self.limit = query, columns, tables, limit
+        self.origins = origins or {}  # output column -> (table, column), for masking personal spans (F7)
 
 
 def compile_plan(plan: dict, meta: dict) -> Compiled:
+    for f in plan.get("filters") or []:  # a model may hand back nested objects: refuse, don't crash
+        v = f.get("value") if isinstance(f, dict) else None
+        if not isinstance(f, dict) or isinstance(v, dict) or (isinstance(v, list) and any(isinstance(x, (dict, list)) for x in v)):
+            raise Denied(422, "invalid_plan", "A filter value must be a plain value or a list of values.")
     sch = Schema(meta)
     base = sch.table(str(plan.get("table") or ""))
     joined: dict[str, str] = {base: "t0"}  # table -> alias
@@ -117,6 +122,9 @@ def compile_plan(plan: dict, meta: dict) -> Compiled:
                     S.Identifier(joined[frm]), S.Identifier(fc), S.Identifier(joined[to]), S.Identifier(tc)))
         return joined[table]
 
+    origins: dict[str, tuple[str, str]] = {}
+    last: list = [None]
+
     def col(ref: str, allow_pii=False) -> tuple[S.Composable, str, str]:
         ref = str(ref).strip()
         parts = ref.split(".")
@@ -133,6 +141,7 @@ def compile_plan(plan: dict, meta: dict) -> Compiled:
         require(name in sch.tables[table], 422, "unknown_column", f"{table} has no column {name!r}.")
         require(allow_pii or name not in sch.pii.get(table, set()), 403, "personal_data",
                 f"{name.replace('_', ' ').capitalize()} ({table}.{name}) is personal data, so LinkIQ withholds it from every answer.")
+        last[0] = (table, name)
         return S.SQL("{}.{}").format(S.Identifier(alias_for(table)), S.Identifier(name)), sch.tables[table][name], name
 
     select: list[S.Composable] = []
@@ -162,6 +171,7 @@ def compile_plan(plan: dict, meta: dict) -> Compiled:
         if owner and name in ("name", "title", "label") and sch.table(owner) != base:
             name = sch.table(owner).split(".", 1)[1]  # genre.name -> "genre"
         label = name if name not in names else str(ref).replace(".", "_")
+        origins[label] = last[0]
         select.append(S.SQL("{} AS {}").format(expr, S.Identifier(label)))
         group.append(expr)
         names.append(label)
@@ -197,6 +207,7 @@ def compile_plan(plan: dict, meta: dict) -> Compiled:
                 if exc.code == "personal_data" and not plan.get("columns"):
                     continue  # listing a whole table: personal columns are simply left out
                 raise
+            origins[name] = last[0]
             select.append(S.SQL("{} AS {}").format(expr, S.Identifier(name)))
             names.append(name)
         require(select, 403, "personal_data", "Every column asked for is personal data.")
@@ -243,7 +254,7 @@ def compile_plan(plan: dict, meta: dict) -> Compiled:
             S.Identifier(names[len(group)]), direction)
         query = S.SQL("{} ORDER BY {}").format(query, order)
     query = S.SQL("{} LIMIT {}").format(query, S.Literal(limit + 1))
-    return Compiled(query, names, sorted(joined), limit)
+    return Compiled(query, names, sorted(joined), limit, origins)
 
 
 def run(url: str, compiled: Compiled) -> dict:
@@ -254,5 +265,5 @@ def run(url: str, compiled: Compiled) -> dict:
         cur = conn.execute(compiled.query)
         rows = [dict(zip(compiled.columns, map(_plain, r))) for r in cur.fetchall()]
     capped = len(rows) > compiled.limit
-    return {"rows": rows[:compiled.limit], "columns": compiled.columns, "sql": sql_text.replace(f" LIMIT {compiled.limit + 1}", f" LIMIT {compiled.limit}"),
+    return {"rows": rows[:compiled.limit], "columns": compiled.columns, "origins": compiled.origins, "sql": sql_text.replace(f" LIMIT {compiled.limit + 1}", f" LIMIT {compiled.limit}"),
             "capped": capped, "tables": compiled.tables}

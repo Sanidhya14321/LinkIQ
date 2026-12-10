@@ -90,7 +90,11 @@ const ok = (cond, what) => { checks++; if (cond) console.log("  ✓", what); els
   await page.waitForSelector(".hit", { timeout: 180000 });
   const hits = await page.locator(".hit b").allInnerTexts();
   ok(hits.slice(0, 5).filter(h => /love/i.test(h)).length >= 3, `search finds love songs (${hits.slice(0, 3).join(" | ")})`);
+  ok((await page.locator(".hit .pill").first().innerText()).length > 0, "each hit says how it matched (meaning / exact words / both)");
   await shot("08-search");
+  await page.fill("#sq", "AC/DC"); await page.click("#sf button");
+  await page.waitForFunction(() => /AC\/DC/.test(document.querySelector(".hit b")?.textContent || ""), null, { timeout: 60000 });
+  ok(true, "exact name AC/DC is the top hit (sparse + dense)");
 
   console.log("World Bank");
   await pickWs("World Bank");
@@ -106,6 +110,23 @@ const ok = (cond, what) => { checks++; if (cond) console.log("  ✓", what); els
   await page.locator(".thread .a").last().locator("summary").first().click().catch(() => {});
   ok((await lastAnswer().innerText()).replace(/,/g, "").includes(String(india)), `India 2020 = ${india.toLocaleString("en-US")}`);
   await shot("09-worldbank");
+
+  console.log("Superlinked features in Ask");
+  await pickWs("Chinook");
+  await page.click('[data-view="ask"]'); await page.click("[data-newconv]");
+  await ask("how many tracks per media type");
+  t = await ask("How many tracks per media type?");
+  ok(/reused a plan/.test(t), "asking again reuses the plan (plan memory)");
+  await lastAnswer().locator("[data-good]").click(); await page.waitForSelector("text=Marked helpful");
+  ok(true, "answer marked helpful");
+  await lastAnswer().locator("[data-insight]").click();
+  await page.waitForFunction(() => !document.querySelector(".thread .a:last-child [data-insight] .spin"), null, { timeout: 120000 });
+  ok(true, "takeaway requested (shown only when its numbers check out)");
+  t = await ask("¿cuántos clientes hay por país?");
+  ok(/Understood as/.test(t) && /USA/.test(t), "a Spanish question is translated and answered");
+  await shot("08b-features");
+  await page.click('[data-view="models"]'); await page.waitForSelector("text=Models on Superlinked SIE");
+  ok((await page.locator("#view tbody tr").count()) >= 8, "models page lists every SIE role"); await shot("11b-models");
 
   console.log("Team, tokens, how it works");
   await pickWs("Chinook");

@@ -35,6 +35,7 @@ auth = Auth(store)
 workspaces = Workspaces(store, STATE, sie)
 service = Service(store, workspaces, sie)
 datasets = Datasets(Sources(workspaces), Ledger(store), None, url=os.environ.get("LINKIQ_DATASETS_URL", ""))
+datasets.sie = sie
 
 app = FastAPI(title="LinkIQ", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
@@ -122,7 +123,9 @@ def drop_token(token_id: str, w: Who = Depends(who)):
 @app.post("/api/workspaces")
 async def connect(request: Request, w: Who = Depends(who)):
     label, url = body_of(await request.json(), "label", "url")
-    return workspaces.connect(w, label or "", (url or "").strip())
+    out = workspaces.connect(w, label or "", (url or "").strip())
+    service.index.build_async(out["id"])  # F3: search index builds in the background
+    return out
 
 
 @app.get("/api/workspaces/{ws}")
@@ -146,12 +149,15 @@ def remove_workspace(ws: str, w: Who = Depends(who)):
         datasets.remove(ws, w.id, uuid.uuid4().hex)
     else:
         workspaces.remove(w, ws)
+    service.index.forget(ws)  # stored vectors go with the workspace
     return {"ok": True}
 
 
 @app.post("/api/workspaces/{ws}/unlock")
 async def unlock(ws: str, request: Request, w: Who = Depends(who)):
-    return workspaces.unlock(w, ws, (await request.json()).get("table", ""))
+    out = workspaces.unlock(w, ws, (await request.json()).get("table", ""))
+    service.index.build_async(ws)
+    return out
 
 
 @app.post("/api/workspaces/{ws}/members")
@@ -178,8 +184,8 @@ def activity(ws: str, w: Who = Depends(who)):
 # --- ask ----------------------------------------------------------------------------------------------------------------
 @app.post("/api/workspaces/{ws}/ask")
 async def ask(ws: str, request: Request, w: Who = Depends(who)):
-    question, conversation = body_of(await request.json(), "question", "conversation")
-    return service.ask(w, ws, question or "", conversation)
+    question, conversation, choice = body_of(await request.json(), "question", "conversation", "choice")
+    return service.ask(w, ws, question or "", conversation, choice if isinstance(choice, dict) else None)
 
 
 @app.post("/api/workspaces/{ws}/query")
@@ -188,8 +194,64 @@ async def query(ws: str, request: Request, w: Who = Depends(who)):
 
 
 @app.get("/api/workspaces/{ws}/search")
-def search(ws: str, q: str, w: Who = Depends(who)):
-    return service.search(w, ws, q)
+def search(ws: str, q: str, mode: str = "hybrid", w: Who = Depends(who)):
+    return service.search(w, ws, q, mode=mode)
+
+
+@app.get("/api/workspaces/{ws}/search/status")
+def search_status(ws: str, w: Who = Depends(who)):
+    require(w.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+    return service.index.status.get(ws) or {"state": "not built"}
+
+
+@app.post("/api/workspaces/{ws}/search/build")
+def search_build(ws: str, w: Who = Depends(who)):
+    require(w.owns(ws), 403, "owner_only", "Only the owner can rebuild the index.")
+    service.index.build_async(ws)
+    return {"started": True}
+
+
+@app.post("/api/workspaces/{ws}/feedback")
+async def feedback(ws: str, request: Request, w: Who = Depends(who)):
+    question, plan, helpful = body_of(await request.json(), "question", "plan", "helpful")
+    return service.feedback(w, ws, question or "", plan or {}, bool(helpful))
+
+
+@app.post("/api/workspaces/{ws}/insight")
+async def insight(ws: str, request: Request, w: Who = Depends(who)):
+    question, plan = body_of(await request.json(), "question", "plan")
+    return service.insight(w, ws, question or "", plan or {})
+
+
+@app.get("/api/workspaces/{ws}/insights")
+def insights(ws: str, w: Who = Depends(who)):
+    return service.insights(w, ws)
+
+
+@app.get("/api/workspaces/{ws}/columns")
+def find_columns(ws: str, q: str, w: Who = Depends(who)):
+    return service.columns(w, ws, q)
+
+
+@app.get("/api/workspaces/{ws}/values")
+def match_values(ws: str, q: str, w: Who = Depends(who)):
+    return service.values(w, ws, q)
+
+
+@app.post("/api/datasets/joins")
+async def joins(request: Request, w: Who = Depends(who)):
+    left, right = body_of(await request.json(), "left", "right")
+    return service.joins(w, left or {}, right or {})
+
+
+@app.get("/api/models")
+def models(w: Who = Depends(who)):
+    return service.models()
+
+
+@app.post("/api/models/warm")
+def warm(w: Who = Depends(who)):
+    return service.warm()
 
 
 @app.get("/api/workspaces/{ws}/suggestions")

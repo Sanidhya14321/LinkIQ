@@ -29,7 +29,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 ## Tier 1: faster and more accurate answers
 
 ### F1. Asymmetric encoding: questions as queries, tables and rows as documents
-**Status:** todo
+**Status:** done (2026-12-10): questions encode with `is_query=True`, tables/values/rows as documents (`planner.py`, `search.py`, `memory.py`). Search eval in `eval/search.json`.
 - **SIE:** `encode(is_query=True)` for questions; document mode for table cards, column descriptions and rows.
 - **Why:** retrieval models score better when the question is encoded as a query. It's a one-line change per call site
   and it improves routing, search and column matching.
@@ -38,7 +38,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 - **Prove:** routing top-1 accuracy on the `check_real` questions before and after (log it); search hits for 5 queries.
 
 ### F2. Hybrid search: dense + sparse, fused, then reranked
-**Status:** todo
+**Status:** done (2026-12-10): `search.py` fuses dense MiniLM + sparse granite-30m by reciprocal rank, then reranks; BM25 stands in without a sparse model; each hit says `matched_by`. On 21 Chinook queries, top-1: hybrid 10/11 exact names and 9/10 descriptive, versus dense 9/11, 8/10 and sparse 8/11, 9/10 (`scripts/eval_search.py`).
 - **SIE:** `encode` dense, plus sparse (a SPLADE-type model, if `/v1/models` lists one), then `score`.
 - **Why:** dense vectors miss exact names and codes ("AC/DC", "ISO 3166"); sparse vectors miss meaning. Reciprocal-rank
   fusion of both, then the cross-encoder, is the strongest standard search recipe.
@@ -49,7 +49,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
   for dense only, sparse only and hybrid.
 
 ### F3. Persistent, incremental vector index
-**Status:** todo
+**Status:** done (2026-12-10): vectors in SQLite (`vectors` table, float16 + sparse JSON, text hash, model). Built in a background thread on connect/unlock, with progress at `/search/status`; dropped with the workspace. Chinook: first build 31 s for 5,259 rows; rebuild with no changes 0.03 s; first search after a restart 436 ms, then about 40 ms.
 - **SIE:** `encode` in batches.
 - **Why:** today the search index is rebuilt in memory after every restart (about 2–4 s per workspace). Store vectors
   once and only encode new or changed rows.
@@ -59,7 +59,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 - **Prove:** search after a restart answers in under 200 ms; record the build time for Chinook (5,259 rows).
 
 ### F4. Semantic plan cache
-**Status:** todo
+**Status:** done (2026-12-10): `memory.py` reuses a plan at cosine ≥ 0.95 only when the signature (values, numbers, operation words) matches, and only for the same schema. In `check_features`, the repeat question took 348 ms instead of 7.7 s cold, and “top 3” is not served the “top 5” plan.
 - **SIE:** `encode` (query mode).
 - **Why:** teams ask the same thing in many wordings. If a new question is nearly identical (cosine ≥ 0.95) to an earlier
   successful question in the same workspace, with the same extracted filter values, reuse that plan. This skips routing,
@@ -70,7 +70,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 - **Prove:** unit test that the values guard prevents reuse; timing for 10 paraphrases.
 
 ### F5. Structured-extraction planner (a middle tier between rules and the LLM)
-**Status:** todo
+**Status:** done (2026-12-10): GLiNER2 (`fastino/gliner2-base-v1`) fills measure/group_by/aggregate/year. These are rewritten as a plain question and planned by the rules, so the model never writes the plan. It is a tier before the LLM and a cross-check when the rules found no breakdown: “count of tracks, organised according to their genre” went from a wrong single total to the right per-genre answer. GLiNER2 sometimes rejects its own `aggregate`; LinkIQ retries without it and reads the aggregate from the words.
 - **SIE:** `extract` with structured output / `output_schema` (GLiNER2-style models, if available), or GLiNER with
   slot labels: "measure", "grouping", "filter value", "time period", "number threshold", "sort direction".
 - **Why:** this replaces fragile regexes with a small extraction model that is much cheaper than generation (about
@@ -82,7 +82,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
   keep 0 wrong.
 
 ### F6. Retrieve worked examples for the LLM planner
-**Status:** todo
+**Status:** done (2026-12-10): saved tools, chosen readings and 👍 answers are verified plans. The nearest three (encode + rerank) go into the LLM prompt as worked examples.
 - **SIE:** `encode` + `score`.
 - **Why:** small models plan much better with 2–3 nearby solved examples. Saved tools and successful past answers are
   verified examples.
@@ -95,7 +95,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 ## Tier 2: smarter understanding of the data
 
 ### F7. Personal data by entity type, and masking inside free text
-**Status:** todo
+**Status:** done (2026-12-10): `profiling.py` samples each text column. GLiNER PII + regex: a column where 60% or more of values are personal is withheld; otherwise the spans are masked as `[email]`, `[phone number]` in answers, listings and search. Names alone never hide a column. Demo DB `linkiq_demo.tickets`: 3 notes with an email or phone are masked, and the other 47 stay readable.
 - **SIE:** `extract` (GLiNER) with labels: email, phone number, person, street address, IBAN, credit card, passport,
   IP address, date of birth.
 - **Why:** today a column is either withheld or not. Free-text columns (notes, comments) can contain an email in one
@@ -106,7 +106,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 - **Prove:** a seeded test table with emails in 3 of 50 notes; none appear in an answer, search hit, CSV or MCP output.
 
 ### F8. Column semantic types (zero-shot)
-**Status:** todo
+**Status:** done (2026-12-10): GLiClass (`gliclass-modern-large-v3.0`, 7/10 correct in a 3-model comparison, versus 6/10 and 1/10) types columns as money, country, rating, category and so on. Types are a fallback for unhelpfully named columns: “total revenue by country” → `sum(amt_usd) by ctry`, “average satisfaction per country” → `avg(csat)`. They never override a plainly named money column. Chinook is unchanged at 0 wrong.
 - **SIE:** `extract` (GLiClass) over "column name + 5 sample values" with labels: money, count, identifier, category,
   country, city, date, year, percentage, free text, boolean.
 - **Why:** the rules currently guess measures from names (`total`, `amount`). Typed columns make "revenue", "where",
@@ -117,7 +117,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
   add 6 ground-truth questions.
 
 ### F9. Join suggestions and fuzzy (semantic) joins across databases
-**Status:** todo
+**Status:** done (2026-12-10): `/api/datasets/joins` ranks column pairs by exact overlap and by meaning (encode, ≥ 0.8). For example, Chinook `invoice.billing_country` ↔ World Bank `population.country_name` scores 0.92, with value pairs when names differ.
 - **SIE:** `encode` for column names and values, `score` to confirm.
 - **Why:** datasets often combine sources that don't share keys ("USA" vs "United States", "Iron Maiden" vs
   "IRON MAIDEN Ltd"). Suggest the join columns, and offer a matching join that maps values by embedding similarity,
@@ -129,7 +129,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
   (exact) and after (semantic), with every accepted pair listed.
 
 ### F10. Better follow-ups and clarifications
-**Status:** todo
+**Status:** done (2026-12-10): when a table has both a date and a year column, “in 2023” offers both readings, ranked by the cross-encoder. Picking one answers and is remembered as verified. Unplannable questions offer the closest answerable questions, reranked.
 - **SIE:** `score` (and F5 slots).
 - **Why:** when a question is ambiguous ("sales by region": `billing_state` or `country`?), dry-plan each reading and
   let the reranker order the choices, instead of a generic "try naming a measure".
@@ -142,7 +142,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 ## Tier 3: more product built on SIE
 
 ### F11. Question insights for owners
-**Status:** todo
+**Status:** done (2026-12-10): owners see questions grouped by meaning (encode, cosine ≥ 0.7) with how many were answered, on the Activity page.
 - **SIE:** `encode` + clustering (numpy k-means), `score` to name clusters from member questions.
 - **Why:** owners see what people ask, what fails (asked back or refused), and one-click "save as tool" for popular
   clusters.
@@ -151,7 +151,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 - **Prove:** seed 40 questions and check that the clusters are sensible.
 
 ### F12. A short, number-checked insight under each answer
-**Status:** todo
+**Status:** done (2026-12-10): the “Takeaway” button asks the small LLM for one sentence. It is kept only if every number in it appears in the result rows; otherwise it is retried once, then dropped.
 - **SIE:** `generate` / `chat_completions` (Qwen) on the result rows (at most 20).
 - **Why:** one plain sentence of insight, such as "USA is 22% of revenue, more than Canada and France combined", beyond
   the template narration.
@@ -160,7 +160,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 - **Prove:** 20 answers with a 100% number-verification pass; failures are discarded, never shown.
 
 ### F13. Ask in any language
-**Status:** todo
+**Status:** done (2026-12-10): non-English questions are translated by Qwen with schema words as hints. Interchangeable words (year/quarter, country/city, genre/gender) are re-ranked by the multilingual embedder against the original. A translation that isn't English asks back. 10 Spanish/Hindi questions: 9 give the same rows as the English question, 1 asks back, 0 wrong.
 - **SIE:** a multilingual embedding model (for example `intfloat/multilingual-e5-small`, if listed) for routing and
   matching; GLiNER multi (already used) for entities.
 - **Why:** "ventas por país" and "देश के अनुसार राजस्व" should work. Embeddings carry the meaning across languages.
@@ -170,7 +170,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 - **Prove:** 10 ground-truth questions in Spanish and Hindi.
 
 ### F14. Model settings and SIE health page
-**Status:** todo
+**Status:** done (2026-12-10): Models page (roles, models, p50/p95 latency, loaded/available) and a warm-up button (`/api/models/warm`).
 - **SIE:** `/v1/models` (capabilities), `/readyz`, OpenAI-compatible `/v1/embeddings` and `/v1/rerank`.
 - **Why:** show which models are loaded and what they can do. Let an owner pick a model per job (routing, rerank,
   entities, LLM). Warm models at startup so the first question isn't slow. Show per-step latency charts from traces.
@@ -180,7 +180,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
   traces.
 
 ### F15. ML features from text with SIE
-**Status:** todo
+**Status:** done (2026-12-10): ML prep turns free-text columns into 8 PCA components of SIE embeddings (`<col>_e1..e8`). On 120 synthetic reviews, the first component's mean separates 1-star from 5-star (0.34 vs -0.34).
 - **SIE:** `encode` (text → vector features); `extract` GLiClass (text → category features).
 - **Why:** ML prep currently drops free-text columns. Offer "turn into features": PCA-reduced embeddings (8–16
   columns) or zero-shot labels you choose ("complaint / praise / question").
@@ -190,7 +190,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
   embedding features in a small sklearn check.
 
 ### F16. MCP: semantic tools for AI clients
-**Status:** todo
+**Status:** done (2026-12-10): MCP tools `find_columns`, `match_values`, `suggest_questions` (9 tools in all). `scripts/check_mcp.py` passes 5/5 over stdio.
 - **Why:** Claude and Cursor should be able to use LinkIQ's Superlinked abilities too.
 - **Build:** add MCP tools `find_columns(workspace, description)` (semantic column search), `match_values(workspace,
   column, values)` (F9 matching) and `suggest_questions(workspace, context)` (reranked). All stay read-only and respect

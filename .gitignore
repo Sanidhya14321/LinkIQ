@@ -1,5 +1,5 @@
 .venv*/
-.linkiq/
+.linkiq*/
 __pycache__/
 *.pyc
 .env

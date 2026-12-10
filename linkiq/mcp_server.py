@@ -55,9 +55,29 @@ def ask(workspace: str, question: str, conversation: str | None = None) -> dict:
 
 @mcp.tool()
 def search(workspace: str, query: str) -> dict:
-    """Find rows by meaning rather than exact words (e.g. "songs about love", "heavy guitar bands")."""
+    """Find rows by meaning and by exact words, fused (e.g. "songs about love", "AC/DC"). Each hit says how it matched."""
     out = _call("GET", f"/api/workspaces/{workspace}/search", params={"q": query})
     return {"hits": out["hits"], "indexed": out.get("indexed")}
+
+
+@mcp.tool()
+def find_columns(workspace: str, text: str) -> list[dict]:
+    """Columns whose meaning matches the text (e.g. "money", "where the customer lives"), with LinkIQ's column type.
+    Personal-data columns are never listed. Use before asking, to learn the right names."""
+    return _call("GET", f"/api/workspaces/{workspace}/columns", params={"q": text})
+
+
+@mcp.tool()
+def match_values(workspace: str, text: str) -> list[dict]:
+    """Stored values close to the text, by meaning or spelling (e.g. "Deutschland" -> Germany, "rock music" -> Rock).
+    Use to turn a user's wording into the exact value before asking."""
+    return _call("GET", f"/api/workspaces/{workspace}/values", params={"q": text})
+
+
+@mcp.tool()
+def suggest_questions(workspace: str, context: str = "") -> list[str]:
+    """Questions this workspace is known to answer, ranked by relevance to the context (e.g. the user's last question)."""
+    return _call("GET", f"/api/workspaces/{workspace}/suggestions", params={"context": context})
 
 
 @mcp.tool()

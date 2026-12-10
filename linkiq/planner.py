@@ -31,13 +31,14 @@ WRITE = re.compile(r"^\s*(?:please\s+)?(?:delete|remove|drop|truncate|update|ins
 PERSONAL_ASK = re.compile(r"\b(e-?mails?|email addresses|phone(?: numbers?)?|mobile numbers?|home address(?:es)?|"
                           r"street address(?:es)?|date of birth|birth ?dates?|passwords?|ssn|social security)\b", re.I)
 COUNT = re.compile(r"\b(how many|number of|count(?: of)?|counts?)\b", re.I)
-AVG = re.compile(r"\b(average|avg|mean|typical)\b", re.I)
+AVG = re.compile(r"\b(average|avg|mean|typical(?:ly)?)\b", re.I)
 MAX = re.compile(r"\b(max(?:imum)?|highest single|largest single|biggest single)\b", re.I)
 MIN = re.compile(r"\b(min(?:imum)?|smallest single|lowest single)\b", re.I)
+RANKING = re.compile(r"\b(most|least|highest|lowest|top|best|worst|biggest|largest|smallest|leading)\b", re.I)
 TOP = re.compile(r"\b(top|best|highest|most|largest|biggest)\s+(\d{1,3})\b", re.I)
 BOTTOM = re.compile(r"\b(bottom|worst|lowest|least|smallest)\s+(\d{1,3})\b", re.I)
 GRAIN = re.compile(r"\b(?:by|per|each|every|over)\s+(year|quarter|month|week|day)s?\b|\b(yearly|annual(?:ly)?|quarterly|monthly|weekly|daily)\b|\bover time\b", re.I)
-BY = re.compile(r"\b(?:by|per|for each|for every|across|split by|broken down by|grouped by|in each)\s+(.+?)(?=\s+(?:for|in|where|with|during|since|from|top|limit|only|ordered|sorted)\b|[?.!,]|$)", re.I)
+BY = re.compile(r"\b(?:by|per|for each|for every|across|split by|broken down by|grouped by|in each|each|every)\s+(.+?)(?=\s+(?:for|in|where|with|during|since|from|top|limit|only|ordered|sorted)\b|[?.!,]|$)", re.I)
 COMPARE = re.compile(r"\b([a-z_ ]{2,40}?)\s+(?:is\s+|are\s+|was\s+)?(above|over|more than|greater than|at least|below|under|less than|at most|=|>=|<=|>|<)\s+\$?(-?\d[\d,]*(?:\.\d+)?)", re.I)
 CMP_OPS = {"above": ">", "over": ">", "more than": ">", "greater than": ">", "at least": ">=", "below": "<", "under": "<",
            "less than": "<", "at most": "<=", "=": "=", ">=": ">=", "<=": "<=", ">": ">", "<": "<"}
@@ -52,6 +53,9 @@ STOP = {"the", "a", "an", "of", "in", "for", "by", "per", "and", "or", "to", "wh
 SYN = {w: {"total", "amount", "revenue", "sale", "sales"} for w in ("revenue", "sale", "spend", "income", "turnover", "earning", "billing", "money")}
 SYN.update({"payout": {"payout", "paid", "amount"}, "paid": {"payout", "paid", "amount"}, "cost": {"cost", "price", "amount"},
             "price": {"price", "unit_price"}, "gdp": {"gdp"}, "population": {"population", "pop"}})
+MONEY_STEMS = {"revenue", "sale", "spend", "spent", "income", "turnover", "earning", "money", "amount", "billing", "value", "cost", "paid"}
+TYPE_WORDS = {"nation": "country", "countri": "country", "town": "city", "kind": "category", "type": "category",
+              "categori": "category", "segment": "category", "satisfaction": "rating"}
 GRAIN_WORDS = {"yearly": "year", "annual": "year", "annually": "year", "quarterly": "quarter", "monthly": "month",
                "weekly": "week", "daily": "day"}
 
@@ -84,8 +88,9 @@ class Result:
 
 
 class Planner:
-    def __init__(self, sie):
-        self.sie = sie
+    def __init__(self, sie, memory=None):
+        self.sie, self.memory = sie, memory
+        self._slots: dict[str, str | None] = {}
         self._index: dict[str, tuple[str, list[str], np.ndarray]] = {}
         self._values: dict[str, np.ndarray] = {}
 
@@ -103,7 +108,7 @@ class Planner:
         hit = self._index.get(ws)
         if hit and hit[0] == key:
             return hit[1], hit[2]
-        vecs = self.sie.safe(self.sie.encode, [self.card(t, meta) for t in tables])
+        vecs = self.sie.safe(self.sie.encode, [self.card(t, meta) for t in tables], is_query=False)
         if vecs is not None:
             self._index[ws] = (key, tables, vecs)
         return tables, vecs
@@ -122,7 +127,7 @@ class Planner:
             trace.append({"step": "route", "how": "keywords (SIE unavailable)", "tables": ranked[:3]})
             return ranked[:4]
         started = time.perf_counter()
-        q = self.sie.safe(self.sie.encode, [question])
+        q = self.sie.safe(self.sie.encode, [question], is_query=True)
         sims = (vecs @ q[0]) if q is not None else np.zeros(len(tables))
         short = [tables[i] for i in np.argsort(-sims)[:6]]
         scores = self.sie.safe(self.sie.rerank, question, [self.card(t, meta) for t in short])
@@ -138,7 +143,7 @@ class Planner:
         hit = self._values.get(key)
         if hit is None:
             texts = [v for _, _, v in cand]
-            parts = [self.sie.safe(self.sie.encode, texts[i:i + 256]) for i in range(0, len(texts), 256)]
+            parts = [self.sie.safe(self.sie.encode, texts[i:i + 256], is_query=False) for i in range(0, len(texts), 256)]
             if any(p is None for p in parts):
                 return None
             hit = self._values[key] = np.vstack(parts)
@@ -168,7 +173,7 @@ class Planner:
         if loose and pool:
             cand = pool[:6000]
             vv = self._value_vectors(cand)
-            lv = self.sie.safe(self.sie.encode, loose)
+            lv = self.sie.safe(self.sie.encode, loose, is_query=True)
             if vv is not None and lv is not None:
                 for span, vec in zip(loose, lv):
                     sims = vv @ vec
@@ -247,6 +252,12 @@ class Planner:
         def numeric_cols(t: str) -> list[str]:
             return [c for c, k in sch.tables[t].items() if k in NUMERIC and not c.endswith("_id") and c not in sch.pii.get(t, set())]
 
+        named_money = any({stem(w) for w in c.split("_")} & {"price", "total", "amount", "revenue", "sale"}
+                          for t in meta["shared"] for c in sch.tables.get(t, {}))
+
+        def ctypes(t: str) -> dict:
+            return {c: v["type"] for c, v in meta.get("types", {}).get(t, {}).items()}
+
         def measure_for(t: str) -> tuple[str, int] | None:
             """Best measure column in table t for the measure words, with a score."""
             nums = numeric_cols(t)
@@ -257,6 +268,15 @@ class Planner:
                 for w in mwords:
                     if cw & SYN.get(w, set()):
                         s += 3
+                ctype = ctypes(t).get(c)
+                if s:
+                    pass  # the name already matched: types only help columns with unhelpful names
+                elif cw & {"price", "total", "amount", "cost", "revenue", "sale"}:
+                    pass  # a plainly named money column: name rules already handle it (sales tables win)
+                elif ctype == "money" and set(mwords) & MONEY_STEMS and not named_money:
+                    s += 4  # F8: GLiClass says this column holds money ("amt_usd")
+                elif ctype == "rating" and set(mwords) & {"rating", "score", "satisfaction", "csat"}:
+                    s += 4
                 if s and (best is None or s > best[1]):
                     best = (c, s)
             cols = sch.tables[t]
@@ -284,6 +304,8 @@ class Planner:
                         s += 4  # "genre" -> genre.name, not track.genre_id
                     if s and t == base:
                         s += 1  # prefer the base table's own column (billing_country over customer.country)
+                    if ctypes(t).get(c) in set(dw) | {TYPE_WORDS.get(w) for w in dw}:
+                        s += 3 + (1 if t == base else 0)  # F8: "per country" -> ctry (typed as country)
                     if s and c.endswith("_id"):
                         s -= 3  # a readable name beats a key: media_type.name over track.media_type_id
                     if s > score:
@@ -306,7 +328,8 @@ class Planner:
                     if d and t != base and not any(h[4] for h in sch.path(base, t)):
                         date_col = f"{t}.{d}"
                         break
-            year_col = next((c for c, k in sch.tables[base].items() if c.lower() in ("year", "yr", "fiscal_year") and k in NUMERIC), None)
+            year_col = next((c for c, k in sch.tables[base].items() if (c.lower() in ("year", "yr", "fiscal_year")
+                             or ctypes(base).get(c) == "year") and k in NUMERIC), None)
             if grain and not date_col and not (grain == "year" and year_col):
                 continue
             bonus = max(0, 3 - ranked.index(base))
@@ -347,12 +370,26 @@ class Planner:
             plan = self._build(cand, op, top, grain, filters, q, reachable, key, compares)
             if plan is None:
                 continue
+            if BY.search(q) and not plan.get("group_by") and not plan.get("time_grain") and not WHICH.search(q):
+                continue  # the question asks for a breakdown we couldn't place: never answer it as one total
             try:
                 compile_plan(plan, meta)
-                return plan
             except Denied as exc:
                 if exc.code == "personal_data":
                     return plan  # let the caller explain the refusal
+                continue
+            _, base, _, _, date_col, year_col = cand
+            if date_col and year_col and "." not in date_col and (grain == "year" or any(f["op"] == "year" for f in filters)):
+                # F10: "in 2023" could mean the opened date's year or the yr column: offer both, don't guess
+                alt = self._build(cand[:4] + (None, year_col), op, top, grain, filters, q, reachable, key, compares)
+                if alt:
+                    try:
+                        compile_plan(alt, meta)
+                        plan["_choices"] = [{"label": f"Use the year of {date_col.replace('_', ' ')}", "plan": dict(plan)},
+                                            {"label": f"Use the {year_col.replace('_', ' ')} column", "plan": alt}]
+                    except Denied:
+                        pass
+            return plan
         return None
 
     @staticmethod
@@ -363,7 +400,8 @@ class Planner:
         label = {"sum": "total", "avg": "average", "max": "max", "min": "min", "count": "count", "count_distinct": "distinct"}[op]
         mname = "count" if mcol == "*" else f"{noun_key.split('.')[-1][:-3]}s" if noun_key else ("revenue" if mcol == "unit_price*quantity" else mcol.split(".")[-1])
         plan = {"table": base, "metrics": [{"op": op, "column": mcol, "as": "count" if op == "count" else f"distinct_{mname}" if op == "count_distinct" else f"{label}_{mname}".replace("total_total", "total")}],
-                "group_by": dims, "filters": [], "limit": int(top.group(2)) if top else 5 if q.lstrip().startswith(("which", "what")) and dims else 100}
+                "group_by": dims, "filters": [], "limit": int(top.group(2)) if top else 5 if q.lstrip().startswith(("which", "what")) and dims
+                and RANKING.search(q) else 100}
         if grain and date_col:
             plan["time_grain"] = {"column": date_col, "grain": grain}
         elif grain == "year" and year_col:
@@ -398,11 +436,11 @@ class Planner:
         key = hashlib.sha1(json.dumps(docs).encode()).hexdigest()
         vecs = self._values.get(key)
         if vecs is None:
-            vecs = self.sie.safe(self.sie.encode, docs)
+            vecs = self.sie.safe(self.sie.encode, docs, is_query=False)
             if vecs is None:
                 return None
             self._values[key] = vecs
-        q = self.sie.safe(self.sie.encode, [text])
+        q = self.sie.safe(self.sie.encode, [text], is_query=True)
         if q is None:
             return None
         sims = vecs @ q[0]
@@ -419,12 +457,14 @@ class Planner:
             "op": {"type": "string", "enum": ["sum", "avg", "min", "max", "count", "count_distinct"]},
             "column": {"type": "string"}, "as": {"type": "string"}}, "required": ["op", "column"]}},
         "group_by": {"type": "array", "items": {"type": "string"}},
+        "columns": {"type": "array", "items": {"type": "string"}},
         "filters": {"type": "array", "items": {"type": "object", "properties": {
             "column": {"type": "string"}, "op": {"type": "string"}, "value": {}}, "required": ["column", "op", "value"]}},
         "time_grain": {"type": ["object", "null"], "properties": {"column": {"type": "string"}, "grain": {"type": "string"}}},
         "limit": {"type": "integer"}}, "required": ["table", "metrics", "group_by", "filters"]}
 
-    def llm(self, meta: dict, tables: list[str], question: str, filters: list[dict], problem: str | None) -> dict | None:
+    def llm(self, meta: dict, tables: list[str], question: str, filters: list[dict], problem: str | None,
+            ws: str | None = None, trace: list | None = None) -> dict | None:
         lines = []
         sch = Schema(meta)
         context = list(tables[:3])
@@ -443,11 +483,51 @@ class Planner:
                   "in, contains, year. Revenue, sales or money means the sum of price*quantity on the most detailed sales "
                   "table when it has both, else its total/amount column. \"above/over/more than\" is >, \"below/under/less than\" is <. Group by readable "
                   "names (genre.name, media_type.name), never by *_id columns. time_grain is {column, grain} with grain "
-                  "year|quarter|month|week|day, or null.\n"
+                  "year|quarter|month|week|day, or null. To list rows instead of measuring, give columns and leave metrics empty.\n"
                   "Tables:\n" + "\n".join(lines) + ("\nKeys:\n" + "\n".join(fks[:12]) if fks else "")
                   + ("\nKnown filter values: " + "; ".join(f"{f.get('column')}={f['value']}" for f in filters) if filters else ""))
+        examples = self.memory.examples(ws, meta, question) if self.memory and ws else []
+        if examples:  # F6: verified plans for nearby questions, nearest first
+            system += "\nWorked examples (verified):\n" + "\n".join(
+                f"Q: {e['question']}\nPlan: {json.dumps(e['plan'], separators=(',', ':'))}" for e in examples)
+            if trace is not None:
+                trace.append({"step": "examples", "how": "SIE encode + rerank", "tables": [e["question"] for e in examples]})
         user = question + (f"\n(Previous plan failed: {problem})" if problem else "")
         return self.sie.chat_json(system, user, self.PLAN_SCHEMA)
+
+    SLOTS = {"type": "object", "properties": {
+        "measure": {"type": "array", "items": {"type": "string"}, "description": "what is measured or counted, e.g. revenue, tracks, population"},
+        "group_by": {"type": "array", "items": {"type": "string"}, "description": "what results are broken down by, after 'by' or 'per'"},
+        "aggregate": {"type": "string", "enum": ["sum", "average", "count", "maximum", "minimum"]},
+        "year": {"type": "array", "items": {"type": "string"}, "description": "a year like 2023"}}}
+    AGG_WORDS = {"sum": "total", "average": "average", "count": "how many", "maximum": "highest", "minimum": "lowest"}
+
+    def slots(self, text: str) -> str | None:
+        """Structured extraction (GLiNER2 on SIE) of measure / grouping / aggregate, rewritten as a plain question."""
+        key = text.strip().lower()
+        if key not in self._slots:
+            if len(self._slots) > 2000:
+                self._slots.clear()
+            self._slots[key] = self._slots_uncached(text)
+        return self._slots[key]
+
+    def _slots_uncached(self, text: str) -> str | None:
+        out = self.sie.safe(self.sie.structured, text, self.SLOTS)
+        data = (out or {}).get("data") or {}
+        if not data:  # GLiNER2 sometimes rejects its own aggregate: retry without it, read it from the words
+            lean = {"type": "object", "properties": {k: v for k, v in self.SLOTS["properties"].items() if k != "aggregate"}}
+            data = ((self.sie.safe(self.sie.structured, text, lean) or {}).get("data") or {})
+            if data:
+                data["aggregate"] = ("average" if AVG.search(text) else "count" if COUNT.search(text) else
+                                     "maximum" if MAX.search(text) else "minimum" if MIN.search(text) else "sum")
+        measure, group = (data.get("measure") or [None])[0], (data.get("group_by") or [None])[0]
+        if not measure:
+            return None
+        agg = self.AGG_WORDS.get(data.get("aggregate") or "sum", "total")
+        q = f"{agg} {measure}" + (f" by {group}" if group and group.lower() != measure.lower() else "")
+        if data.get("year"):
+            q += f" in {data['year'][0]}"
+        return q
 
     # --- the whole thing ------------------------------------------------------------------------------------------
     def plan(self, ws: str, meta: dict, question: str, history: list[dict], unlockable: list[str]) -> Result:
@@ -482,10 +562,47 @@ class Planner:
                                "An owner can add it with one click.")
                 res.trace.append({"step": "unlock", "table": t})
                 return res
+        if self.memory:  # F4: the same question asked before, with the same values
+            started = time.perf_counter()
+            hit = self.memory.recall(ws, meta, text)
+            if hit:
+                try:
+                    compile_plan(hit["plan"], meta)
+                    res.plan, res.planner = hit["plan"], "memory"
+                    res.trace.append({"step": "plan", "how": f"reused from “{hit['question']}” (similarity {hit['similarity']}, SIE encode)",
+                                      "ms": round((time.perf_counter() - started) * 1000)})
+                    return res
+                except Denied:
+                    pass
         tables = self.route(ws, meta, text, res.trace)
         filters = self.filters(meta, tables, text, res.trace, question if res.interpreted else "")
         plan = self.rules(meta, tables, text, filters)
         problem = None
+        if plan and plan.get("_choices"):
+            options = plan.pop("_choices")
+            for o in options:
+                o["plan"].pop("_choices", None)
+            scores = self.sie.safe(self.sie.rerank, text, [o["label"] for o in options])
+            if scores:  # F10: the reading the cross-encoder finds closest to the question first
+                options = [o for _, o in sorted(zip(scores, options), key=lambda x: -x[0])]
+            res.clarify = "This could mean two different things. Which one?"
+            res.choices = options
+            res.trace.append({"step": "clarify", "how": "two valid plans, ranked by SIE score", "tables": [o["label"] for o in options]})
+            return res
+        if plan and not plan.get("group_by") and not plan.get("time_grain") and not plan.get("limit") == 1 \
+                and len(words(text)) >= 6 and not BY.search(text):
+            # F5 cross-check: the slots model hears a breakdown ("organised according to genre") the rules missed
+            canon = self.slots(text)
+            if canon and " by " in canon:
+                grouped = self.rules(meta, tables, canon, filters)
+                if grouped and grouped.get("group_by") and not grouped.get("_choices"):
+                    try:
+                        compile_plan(grouped, meta)
+                        res.plan, res.planner = grouped, "slots"
+                        res.trace.append({"step": "plan", "how": f"GLiNER2 slots on SIE heard a breakdown: “{canon}”, then rules"})
+                        return res
+                    except Denied:
+                        pass
         if plan:
             try:
                 compile_plan(plan, meta)
@@ -497,9 +614,24 @@ class Planner:
                     res.refusal = exc.message
                     return res
                 problem = exc.message
+        started = time.perf_counter()
+        canon = self.slots(text)
+        if canon and canon.lower() != text.lower():  # F5: GLiNER2 slots -> a plain question the rules can plan
+            plan = self.rules(meta, tables, canon, filters)
+            if plan and not plan.get("_choices"):
+                try:
+                    compile_plan(plan, meta)
+                    res.plan, res.planner = plan, "slots"
+                    res.trace.append({"step": "plan", "how": f"GLiNER2 slots on SIE, read as “{canon}”, then rules",
+                                      "ms": round((time.perf_counter() - started) * 1000)})
+                    return res
+                except Denied:
+                    pass
         for attempt in range(2):
             started = time.perf_counter()
-            plan = self.llm(meta, tables, text, filters, problem)
+            # second try without the value hints: a common word matching a stored value ("music" -> playlist
+            # "Music") can mislead the model, and the first try's error explains what went wrong
+            plan = self.llm(meta, tables, text, filters if attempt == 0 else [], problem, ws, res.trace if attempt == 0 else None)
             if plan is None:
                 break
             try:
@@ -513,8 +645,12 @@ class Planner:
                     res.refusal = exc.message
                     return res
                 problem = exc.message
-        res.clarify = "I couldn't turn that into a query. Try naming a measure and a grouping, for example “total revenue by country”."
-        res.choices = self.suggest(meta, tables)
+        res.clarify = "I couldn't turn that into a query. Here are close questions I can answer:"
+        options = self.suggest(meta, tables)
+        scores = self.sie.safe(self.sie.rerank, text, options) if options else None
+        if scores:  # F10: closest answerable questions first
+            options = [o for _, o in sorted(zip(scores, options), key=lambda x: -x[0])]
+        res.choices = options[:4]
         return res
 
     @staticmethod

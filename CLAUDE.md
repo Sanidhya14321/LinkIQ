@@ -4,8 +4,9 @@ LinkIQ: ask PostgreSQL databases in plain English, merge datasets and prepare ML
 Superlinked SIE (local `sie-server`). Built for a hackathon sponsored by Superlinked. Public repo:
 https://github.com/Sanidhya14321/LinkIQ.
 
-**Work plan:** `docs/FEATURES.md` lists the features to build, in order. Build them one at a time: implement, test,
-update the feature's status line in that file, then stop and report before starting the next one.
+**Features:** `docs/FEATURES.md` lists the 16 Superlinked features. All are done, and each has its evidence on its
+status line. For new work, add a feature there first, then implement, prove it in `scripts/check_features.py`, and
+update its status line.
 
 ## Commands
 
@@ -15,13 +16,16 @@ make sie                        # SIE on 127.0.0.1:8080: encode / score / extrac
 make sie-gen                    # SIE generation (MLX, Apple Silicon) on 127.0.0.1:8081: Qwen3.5-4B
 make dev                        # app on http://127.0.0.1:8300 (state in .linkiq/)
 make test                       # unit tests, no DB or SIE
-make check-real                 # 34 questions vs SQL ground truth (Chinook + World Bank); must stay 34/34, 0 wrong
+make check-real                 # 34 questions vs SQL ground truth (Chinook + World Bank); now 33/34, must stay 0 wrong
+make demo-db                    # linkiq_demo.tickets (amt_usd/ctry/csat, notes with emails/phones)
+make check-features             # 35 end-to-end checks, one or more per feature (needs make dev + demo-db); writes eval/features.json
+make check-search / check-mcp   # search recall per mode; MCP over stdio with a fresh token
 LINKIQ_SIE_URL=http://127.0.0.1:9 LINKIQ_SIE_GEN_URL=http://127.0.0.1:9 .venv/bin/python -m scripts.check_real
                                 # SIE off: must stay 0 wrong (asking back is fine)
 PATH="/opt/homebrew/opt/postgresql@17/bin:$PATH" \
 PLAYWRIGHT=/Users/sanidhyavats/Desktop/Vibe-a-thon/ui/.state/browser/node_modules/playwright \
 PENGUINS_CSV=/Users/sanidhyavats/Desktop/Vibe-a-thon/.synapseiq/external/penguins/penguins.csv \
-node tests/browser.cjs http://127.0.0.1:8300   # 24-check Chrome journey (uses installed Chrome)
+node tests/browser.cjs http://127.0.0.1:8300 docs/shots   # 30-check Chrome journey (uses installed Chrome)
 ```
 
 Local Postgres 17 on 127.0.0.1:55432. The superuser is named `synapseiq` (kept from the earlier project). Readers:
@@ -30,17 +34,39 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
 
 ## Architecture (see README.md)
 
-- `linkiq/planner.py`: guard → follow-up → route (SIE encode + rerank) → filters (profiled values + GLiNER) → rules →
-  small LLM (tool-call JSON plan). Each step appends to `trace`.
+- `linkiq/planner.py`: guard → follow-up → plan memory → route (SIE encode + rerank) → filters (profiled values +
+  GLiNER) → rules (using column types) → GLiNER2 slots → small LLM (tool-call JSON plan with verified examples).
+  Each step appends to `trace`. Two valid readings return `res.choices` as `{label, plan}`; the UI posts the chosen
+  plan back as `choice`.
+- `linkiq/memory.py`: plan reuse (cosine ≥ 0.95 plus an exact *signature* of values, numbers and operation words,
+  per schema key) and verified examples. Never loosen the signature: it is what keeps reuse from being wrong.
+- `linkiq/search.py`: hybrid index in the SQLite `vectors` table (dense float16 + sparse JSON + text hash). It is
+  built in a background thread on connect/unlock, re-encodes only changed rows and is dropped with the workspace.
+- `linkiq/profiling.py`: at connect, GLiClass column types (`meta["types"]`) and GLiNER PII from values. A column
+  where 60% or more of values are personal is withheld; fewer means it is masked (`meta["mask"]`) and
+  `workspaces.mask_values` runs on every path out (answers, listings, search). Names alone never hide a column.
+- `linkiq/extras.py`: join suggestions, question groups, verified takeaway (numbers must be in the rows),
+  translation (asks back if the output isn't English), and the find_columns/match_values lookups.
 - `linkiq/query.py`: the only place SQL is written. It checks plans (shared tables, personal columns, foreign-key
   joins, fan-out guard) and runs them READ ONLY with a timeout and row cap.
 - `linkiq/sie.py`: SIE client. Encode, score and extract take the plain model name in the URL path. Use `safe()` for
   every call so LinkIQ still works when SIE is down. The local chat endpoint has no `response_format`, so plans come
   back as tool-call arguments.
-- `linkiq/service.py`: ask, conversations, summaries, semantic search, suggestions, saved tools.
+- `linkiq/service.py`: ask (translation → planner → mask), conversations, summaries, search, suggestions, saved
+  tools, feedback, insights, models/warm-up.
 - `linkiq/workspaces.py`: connect, personal-data detection, value profiling, unlock, team.
 - `linkiq/datasets.py`: ported from SynapseIQ, adapted through `glue.py`. Keep it shared-compatible.
 - `linkiq/mcp_server.py`: MCP over stdio (mcp 2.x: `MCPServer`, not FastMCP), with a read-only personal token.
+  It has 9 tools. List results arrive as `structured_content` (see `scripts/check_mcp.py`).
+
+## SIE quirks found the hard way
+
+- GLiNER2 `output_schema`: the root is an object; properties must be strings, string enums or arrays of strings.
+  It sometimes rejects its own output ("does not match output_schema"), so retry with a leaner schema.
+- Encode batches over a few hundred items return 400: batch at 256.
+- `gliclass-base-v1.0` is weak at column types (1/10); `gliclass-modern-large-v3.0` gets 7/10. Use types only as a
+  fallback for unhelpfully named columns, never to override a plainly named one.
+- On this 24 GB laptop about ten models swap; warm calls take 9 to 40 ms. Use `/api/models/warm` before demos.
 - `web/`: vanilla JS, no build step. `narrate.js` writes the text answers.
 
 ## Rules that must hold

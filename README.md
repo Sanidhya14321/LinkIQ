@@ -13,13 +13,16 @@ machine. LinkIQ only reads your data. It withholds personal columns from everyon
 
 | | |
 |---|---|
-| **Connect** | Paste a read-only `postgresql://` URL. LinkIQ reads the schema and foreign keys and withholds personal columns, recognising them by name and by what their values look like (GLiNER). It profiles short text columns so that "Brazil" finds `billing_country`, and stores the URL encrypted. |
+| **Connect** | Paste a read-only `postgresql://` URL. LinkIQ reads the schema and foreign keys and withholds personal columns, recognising them by name and by what their values look like (GLiNER PII). Emails and phone numbers *inside* free text are masked rather than the whole column being hidden. Columns are typed by meaning (GLiClass), so "revenue by country" finds `amt_usd` and `ctry`. The URL is stored encrypted. |
 | **Ask** | Plain English, follow-ups ("only Brazil", "by year instead", "top 5"), conversations, summaries, answers as text or tables, CSV download. |
-| **Search** | Find rows by meaning ("songs about love") with MiniLM embeddings over every non-personal text column, reranked by a cross-encoder. |
-| **Datasets** | Combine tables, even across databases; upload a CSV; prepare for ML with an explained recipe (impute, clip, scale, one-hot, date parts, train/test split) and a matching Python recipe. |
-| **Team** | Owners and analysts per workspace. Invites, activity log, and tables added later can be shared with one click. |
+| **Search** | Find rows by meaning ("songs about love") *and* by exact words ("AC/DC", "Op. 27"). Dense and sparse SIE vectors are fused, then reranked by a cross-encoder. The index is stored and updated incrementally, and each hit says how it matched. |
+| **Learns** | Plans that worked are reused by meaning (same values only), and answers you mark helpful become worked examples for the small LLM. |
+| **Any language** | Ask in Spanish, Hindi and other languages: Qwen translates, and the multilingual embedder checks the wording against your question. |
+| **Datasets** | Combine tables, even across databases, with join suggestions matched by meaning; upload a CSV; prepare for ML with an explained recipe (impute, clip, scale, one-hot, date parts, **text → SIE embedding features**, train/test split) and a matching Python recipe. |
+| **Team** | Owners and analysts per workspace. Invites, activity log, "what people ask" grouped by meaning, and tables added later can be shared with one click. |
+| **Models** | Every SIE model LinkIQ uses, with its role, p50/p95 latency and a warm-up button. |
 | **Saved tools** | Turn any answer into a fixed, checked query the team can rerun. |
-| **Claude / Cursor** | An MCP server with six tools (`workspaces`, `describe`, `ask`, `search`, `saved_tools`, `run_saved_tool`). It uses a personal, read-only token, so the AI sees exactly what you see. |
+| **Claude / Cursor** | An MCP server with nine tools (`workspaces`, `describe`, `ask`, `search`, `find_columns`, `match_values`, `suggest_questions`, `saved_tools`, `run_saved_tool`). It uses a personal, read-only token, so the AI sees exactly what you see. |
 
 ## How a question is answered
 
@@ -31,11 +34,15 @@ flowchart LR
   Q[Question] --> G{Guard}
   G -- change data / personal data --> R[Refuse, explain]
   G --> F[Follow-up expansion]
-  F --> RT[Route: SIE encode + rerank]
+  F --> M{Plan memory}
+  M -- same question, same values --> C[Check + compile]
+  M --> RT[Route: SIE encode + rerank]
   RT --> V[Filters: profiled values + GLiNER]
   V --> RU{Rules}
-  RU -- plan --> C[Check + compile]
-  RU -- can't --> L[Small LLM on SIE: JSON plan]
+  RU -- plan --> C
+  RU -- can't --> SL[GLiNER2 slots → rules]
+  SL --> C
+  SL -- can't --> L[Small LLM on SIE: JSON plan + worked examples]
   L --> C
   C -- fails --> L
   C --> X[(READ ONLY transaction)]
@@ -48,10 +55,14 @@ flowchart LR
 | Route | `encode` · all-MiniLM-L6-v2, `score` · ms-marco-MiniLM cross-encoder | Shortlist the tables that fit the question |
 | Filters | `extract` · GLiNER, `encode` | "United States" → `country = 'USA'`, even when the wording differs |
 | Columns | `encode` | "media format" → `media_type.name` when no column has that name |
-| Plan | `chat` · Qwen3.5-4B (tool calling) | Only when the rules can't plan; sees only the shortlisted tables |
-| Search | `encode` + `score` | Semantic search over rows |
+| Memory | `encode` | Reuse a plan for nearly the same question, but only with the same values, numbers and operation |
+| Slots | `extract` · GLiNER2 | Measure / grouping / aggregate from wordy questions, replanned by the rules |
+| Plan | `chat` · Qwen3.5-4B (tool calling) | Only when nothing cheaper can plan; sees only the shortlisted tables plus verified examples |
+| Language | `chat` + `encode` · granite-97m-multilingual | Translate, then check easily-swapped words against the original |
+| Search | `encode` dense + sparse · granite-30m-sparse, `score` | Hybrid search over rows, fused by rank |
+| Takeaway | `chat` | One sentence, kept only if every number is in the rows |
 | Suggestions | `score` | Rerank questions known to work against what you just asked |
-| Connect | `extract` · GLiNER | Spot personal data hiding behind vague column names |
+| Connect | `extract` · GLiNER PII, GLiClass large | Withhold or mask personal data from values; type every column |
 
 The compiler (`linkiq/query.py`) enforces these rules for every plan:
 - Only shared tables can be used, and personal columns are refused everywhere (select, group, filter).
@@ -67,11 +78,27 @@ data (17,000 rows), including follow-ups and refusals.
 
 | | Correct | Wrong | Asked back | Median |
 |---|---|---|---|---|
-| With SIE (rules 25, small LLM 5) | **34 / 34** | 0 | 0 | 122 ms |
-| SIE switched off (rules only) | 29 / 34 | **0** | 5 | 38 ms |
+| With SIE (rules 26, small LLM 3) | **33 / 34** | **0** | 1 | 279 ms |
+| SIE switched off (rules only) | 29 / 34 | **0** | 5 | 42 ms |
+
+The with-SIE run is 33/34. The column-type and slots features made the rules stricter, and "revenue by music style" now
+asks back rather than reaching a wrong plan. The median includes models paging back in on a 24 GB laptop that runs about
+ten SIE models; warm SIE calls take 9 to 40 ms (see the Models page).
+
+`make check-features` proves each Superlinked feature end to end (35 checks, `eval/features.json`), including:
+- hybrid search
+- plan reuse
+- masking inside notes
+- typed columns on a schema with `amt_usd`/`ctry`/`csat`
+- ranked choices
+- 10 Spanish/Hindi questions (9 equal to the English answer, 1 asked back, 0 wrong)
+- join suggestions
+- text → ML features
+- the new MCP tools
 
 Without SIE, LinkIQ never guesses. It asks back instead. Results are in `eval/real_data.json` and
-`eval/real_data_no_sie.json`. The browser journey (`make browser`) runs 24 checks, also against SQL.
+`eval/real_data_no_sie.json`. The browser journey (`make browser`) runs 30 checks, also against SQL. Each
+Superlinked feature's status and evidence is in [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Run it
 
@@ -106,9 +133,13 @@ In the app, open **Use in Claude / Cursor** and create a token, then add this:
 ## Tests
 
 ```sh
-make test         # 34 unit tests: compiler guarantees, planner rules, follow-ups, accounts (no DB, no SIE)
-make check-real   # 34 questions vs SQL ground truth on real data
-make browser      # 24-check Chrome journey (sign up → connect → ask → search → team → MCP → datasets → ML)
+make test           # 40 unit tests: compiler guarantees, planner rules, follow-ups, memory, masking (no DB, no SIE)
+make check-real     # 34 questions vs SQL ground truth on real data
+make demo-db        # the linkiq_demo tickets database (odd column names, notes with emails/phones)
+make check-features # 35 end-to-end checks, one or more per Superlinked feature (needs make dev + make demo-db)
+make check-search   # search recall: dense vs sparse vs hybrid
+make check-mcp      # drives the MCP server over stdio with a fresh token
+make browser        # 30-check Chrome journey (sign up → connect → ask → search → features → team → MCP → datasets → ML)
 ```
 
 ## Layout
@@ -116,10 +147,14 @@ make browser      # 24-check Chrome journey (sign up → connect → ask → sea
 ```
 linkiq/
   app.py          HTTP API + web app (FastAPI, one process)
-  service.py      ask, conversations, summaries, semantic search, suggestions, saved tools
-  planner.py      guard → follow-up → route → filters → rules → small LLM
+  service.py      ask, conversations, summaries, search, suggestions, saved tools, feedback, models
+  planner.py      guard → follow-up → memory → route → filters → rules → GLiNER2 slots → small LLM
+  memory.py       plan reuse by meaning, verified examples
+  search.py       hybrid dense + sparse index, stored in SQLite, incremental
+  profiling.py    column types (GLiClass) and personal data inside values (GLiNER PII), masking
+  extras.py       join suggestions, question groups, verified takeaway, translation, MCP lookups
   query.py        plan → checked SQL (the only place SQL is written), read-only execution
-  sie.py          Superlinked SIE client: encode, score, extract, chat; health + fallbacks
+  sie.py          Superlinked SIE client: encode (dense/sparse), score, extract, structured, chat; health, latency
   workspaces.py   connect, personal-data detection, profiling, unlock, team
   auth.py         accounts (scrypt), sessions, read-only personal tokens
   datasets.py     merge / CSV / ML prep (shared with SynapseIQ), glue.py adapts it
@@ -135,11 +170,19 @@ LinkIQ is a from-scratch rebuild of SynapseIQ's core on Superlinked's small mode
 
 | | SynapseIQ | LinkIQ |
 |---|---|---|
-| Runtime code | 16,545 lines in 64 modules | 3,920 lines in 13 modules |
+| Runtime code | 16,545 lines in 64 modules | 4,281 lines in 16 modules |
 | Processes | backend, curator, chat UI, plus one generated MCP server per database | one app, plus the SIE servers |
 | Virtual environments | 4 | 1 (+1 for SIE) |
 | Models | hosted LLM APIs (Gemini/Groq keys) | small local models, no API keys |
 | Typical answer | an LLM call per question | rules in about 0.1 s; LLM only when needed (about 2 s) |
 
-It drops the Curator, protected-view release, jobs and the Teams/Power BI/ServiceNow integrations. It adds semantic
-search, semantic column matching, personal-data detection from values, and reranked suggestions.
+It drops the Curator, protected-view release, jobs and the Teams/Power BI/ServiceNow integrations. It adds the 16
+Superlinked features in [docs/FEATURES.md](docs/FEATURES.md):
+- hybrid search
+- plan memory
+- structured-extraction planning
+- masking
+- column types
+- multilingual questions
+- ML text features
+- and more

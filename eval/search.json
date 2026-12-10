@@ -1,0 +1,42 @@
+{
+  "build": {
+    "state": "ready",
+    "rows": 5259,
+    "encoded": 5259,
+    "removed": 0,
+    "seconds": 29.5,
+    "sparse": true
+  },
+  "first_build_s": 9,
+  "rebuild_unchanged_s": 0.04,
+  "rebuild": {
+    "state": "ready",
+    "rows": 5259,
+    "encoded": 0,
+    "removed": 0,
+    "seconds": 0.0,
+    "sparse": true
+  },
+  "first_search_after_restart_ms": 174,
+  "hybrid_search_ms": 41,
+  "recall_at_5": {
+    "dense": {
+      "exact": "9/11",
+      "exact_top1": "9/11",
+      "meaning": "10/10",
+      "meaning_top1": "8/10"
+    },
+    "sparse": {
+      "exact": "10/11",
+      "exact_top1": "8/11",
+      "meaning": "10/10",
+      "meaning_top1": "9/10"
+    },
+    "hybrid": {
+      "exact": "10/11",
+      "exact_top1": "10/11",
+      "meaning": "10/10",
+      "meaning_top1": "9/10"
+    }
+  }
+}

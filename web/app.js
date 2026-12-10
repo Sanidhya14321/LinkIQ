@@ -65,7 +65,7 @@ async function loadWorkspace() {
 
 // ---------------------------------------------------------------- shell
 const VIEWS = [["ask", "Ask"], ["search", "Search"], ["data", "Data"], ["datasets", "Datasets"], ["tools", "Saved tools"],
-               ["team", "Team"], ["activity", "Activity"], ["ai", "Use in Claude / Cursor"], ["how", "How it works"]];
+               ["team", "Team"], ["activity", "Activity"], ["models", "Models"], ["ai", "Use in Claude / Cursor"], ["how", "How it works"]];
 
 function render() {
   const me = S.me, ws = me.workspaces.find(w => w.id === S.ws);
@@ -99,9 +99,9 @@ function render() {
   document.querySelectorAll("[data-view]").forEach(b => b.onclick = () => { S.view = b.dataset.view; render(); });
   document.querySelectorAll("[data-conv]").forEach(b => b.onclick = () => openConv(b.dataset.conv));
   $("[data-newconv]")?.addEventListener("click", () => { S.conv = null; S.thread = []; S.view = "ask"; render(); });
-  if (!S.ws && S.view !== "how" && S.view !== "ai") return welcome();
+  if (!S.ws && !["how", "ai", "models"].includes(S.view)) return welcome();
   ({ask: viewAsk, search: viewSearch, data: viewData, datasets: viewDatasets, tools: viewTools, team: viewTeam,
-    activity: viewActivity, ai: viewAI, how: viewHow})[S.view]();
+    activity: viewActivity, models: viewModels, ai: viewAI, how: viewHow})[S.view]();
 }
 
 function welcome() {
@@ -171,7 +171,8 @@ function turnHtml(t, i) {
       ${asTable || t.rows.length > 1 ? `<details ${asTable ? "open" : ""}><summary>${t.rows.length} row${t.rows.length === 1 ? "" : "s"}</summary>${tableHtml(t.columns, t.rows)}</details>` : ""}
       <div class="meta">
         ${t.sources.map(s => `<span class="pill">${esc(s.table)}${s.rows != null ? ` · ${fmtNum(s.rows)} rows` : ""}</span>`).join("")}
-        <span class="pill">${t.planner === "llm" ? "planned by small LLM" : "planned by rules"} · ${t.ms} ms</span>
+        <span class="pill">${PLANNED[t.planner] || "planned by rules"} · ${t.ms} ms</span>
+        ${t.masked?.length ? `<span class="pill" title="Emails, phone numbers and similar spans inside these columns are masked">${t.masked.length} column${t.masked.length === 1 ? "" : "s"} masked</span>` : ""}
         ${withheld.length ? `<span class="pill" title="${esc(withheld.join(", "))}">${withheld.length} personal column${withheld.length === 1 ? "" : "s"} withheld</span>` : ""}
       </div>
       <details><summary>SQL that ran (read-only)</summary><pre>${esc(t.sql)}</pre></details>
@@ -179,11 +180,15 @@ function turnHtml(t, i) {
       <div class="row" style="margin-top:8px">
         ${S.wsInfo?.role === "owner" ? `<button class="small" data-save="${i}">Save as a tool</button>` : ""}
         <button class="small" data-csv="${i}">Download CSV</button>
-      </div>`;
+        <button class="small" data-good="${i}" title="Mark as right: reused for this question and given to the small LLM as an example">${t.helpful ? "✓ Marked helpful" : "👍 Helpful"}</button>
+        <button class="small" data-insight="${i}" title="One sentence from the small LLM, shown only if every number in it is in these rows">Takeaway</button>
+      </div>
+      ${t.insight ? `<div class="okbox small" style="margin-top:8px">${esc(t.insight)} <span class="muted">· numbers checked against the rows</span></div>` : ""}`;
   } else {
     body = `${t.interpreted ? `<div class="understood">Understood as: “${esc(t.interpreted)}”</div>` : ""}<div class="answer">${esc(t.message)}</div>
       ${t.kind === "unlock" ? (t.can_unlock ? `<div class="row" style="margin-top:10px"><button class="primary" data-unlock="${esc(t.table)}">Share ${esc(t.table)} and ask again</button></div>` : `<p class="small muted">Ask an owner of this workspace to share it.</p>`) : ""}
-      ${t.choices?.length ? `<div class="chips" style="margin-top:10px">${t.choices.map(c => `<button data-ask="${esc(c)}">${esc(c)}</button>`).join("")}</div>` : ""}
+      ${t.choices?.length ? `<div class="chips" style="margin-top:10px">${t.choices.map((c, k) => typeof c === "string"
+        ? `<button data-ask="${esc(c)}">${esc(c)}</button>` : `<button data-choice="${i}:${k}">${esc(c.label)}</button>`).join("")}</div>` : ""}
       ${t.trace?.length ? `<details><summary>How LinkIQ decided</summary>${traceHtml(t.trace)}</details>` : ""}`;
   }
   return `<div class="q">${esc(t.question)}</div><div class="a ${kind}">${body}</div>`;
@@ -207,6 +212,21 @@ function viewAsk() {
   document.querySelectorAll("[data-ask]").forEach(b => b.onclick = () => ask(b.dataset.ask));
   document.querySelectorAll("[data-save]").forEach(b => b.onclick = () => saveTool(S.thread[+b.dataset.save]));
   document.querySelectorAll("[data-csv]").forEach(b => b.onclick = () => downloadRows(S.thread[+b.dataset.csv]));
+  document.querySelectorAll("[data-choice]").forEach(b => b.onclick = () => {
+    const [ti, k] = b.dataset.choice.split(":").map(Number); const t = S.thread[ti];
+    ask(t.question, t.choices[k].plan);
+  });
+  document.querySelectorAll("[data-good]").forEach(b => b.onclick = () => guard(async () => {
+    const t = S.thread[+b.dataset.good];
+    await api("POST", `/api/workspaces/${S.ws}/feedback`, {question: t.interpreted || t.question, plan: t.plan, helpful: true});
+    t.helpful = true; toast("Thanks: LinkIQ will reuse this plan and learn from it."); viewAsk();
+  }));
+  document.querySelectorAll("[data-insight]").forEach(b => b.onclick = () => guard(async () => {
+    const t = S.thread[+b.dataset.insight]; b.disabled = true; b.innerHTML = `<span class="spin"></span>`;
+    const r = await api("POST", `/api/workspaces/${S.ws}/insight`, {question: t.interpreted || t.question, plan: t.plan});
+    if (r.verified) t.insight = r.text; else toast(r.dropped ? `No takeaway: ${r.dropped}` : "No takeaway this time.");
+    viewAsk();
+  }));
   document.querySelectorAll("[data-unlock]").forEach(b => b.onclick = () => guard(async () => {
     const turn = S.thread.find(t => t.table === b.dataset.unlock);
     const r = await api("POST", `/api/workspaces/${S.ws}/unlock`, {table: b.dataset.unlock});
@@ -223,12 +243,15 @@ function viewAsk() {
   $("#qi").focus();
 }
 
-async function ask(question) {
+const PLANNED = {llm: "planned by small LLM", rules: "planned by rules", memory: "reused a plan (SIE encode)",
+  slots: "planned from GLiNER2 slots", choice: "your choice"};
+
+async function ask(question, choice) {
   if (S.busy) return;
   S.busy = true; S.thread.push({question, kind: "pending", message: "Thinking…"}); viewAsk();
   $(".thread .a:last-child").innerHTML = `<span class="spin"></span> <span class="muted">Routing with SIE, planning, running read-only…</span>`;
   try {
-    const r = await api("POST", `/api/workspaces/${S.ws}/ask`, {question, conversation: S.conv});
+    const r = await api("POST", `/api/workspaces/${S.ws}/ask`, {question, conversation: S.conv, choice: choice || null});
     S.thread[S.thread.length - 1] = r;
     const fresh = !S.conv; S.conv = r.conversation;
     if (fresh) S.convs = await api("GET", `/api/conversations?ws=${S.ws}`);
@@ -268,16 +291,21 @@ function summarize() {
 
 // ---------------------------------------------------------------- search
 function viewSearch() {
-  $("#view").innerHTML = `<div class="card"><h2>Search by meaning</h2>
-    <p class="muted small">Every non-personal text column is embedded with MiniLM on Superlinked SIE, then the best matches are reranked by a cross-encoder. Try “songs about love” or “heavy guitar bands”.</p>
-    <form id="sf" class="row"><input id="sq" class="grow" placeholder="What are you looking for?" style="width:auto"><button class="primary" type="submit">Search</button></form></div>
+  $("#view").innerHTML = `<div class="card"><h2>Search by meaning and exact words</h2>
+    <p class="muted small">Every non-personal text column is embedded twice on Superlinked SIE: dense vectors for meaning, sparse vectors for exact words and names. The two rankings are fused, then a cross-encoder reranks the best. Try “songs about love”, “AC/DC” or “Op. 27”.</p>
+    <form id="sf" class="row"><input id="sq" class="grow" placeholder="What are you looking for?" style="width:auto">
+    <select id="smode" style="width:auto"><option value="hybrid">Both (hybrid)</option><option value="dense">Meaning only</option><option value="sparse">Exact words only</option></select>
+    <button class="primary" type="submit">Search</button></form><p id="sst" class="small muted" style="margin-top:8px"></p></div>
     <div id="hits"></div>`;
+  api("GET", `/api/workspaces/${S.ws}/search/status`).then(st => { const el = $("#sst"); if (!el) return;
+    el.textContent = st.state === "ready" ? `Index ready: ${fmtNum(st.rows)} rows (stored, so restarts are instant).`
+      : st.state === "encoding" ? `Building the index in the background: ${fmtNum(st.done)} of ${fmtNum(st.total)} rows…` : ""; }).catch(() => {});
   $("#sf").onsubmit = e => { e.preventDefault(); const q = $("#sq").value.trim(); if (!q) return;
-    $("#hits").innerHTML = `<p class="muted"><span class="spin"></span> Searching (the first search in a workspace builds its index)…</p>`;
+    $("#hits").innerHTML = `<p class="muted"><span class="spin"></span> Searching…</p>`;
     guard(async () => {
-      const r = await api("GET", `/api/workspaces/${S.ws}/search?q=${encodeURIComponent(q)}`);
-      $("#hits").innerHTML = `<div class="card"><p class="small muted">${r.hits.length} matches from ${fmtNum(r.indexed || 0)} indexed rows · ${r.ms} ms</p>
-        ${r.hits.map(h => `<div class="hit"><div class="row"><b class="grow">${esc(h.text)}</b><span class="score">${h.score}</span></div>
+      const r = await api("GET", `/api/workspaces/${S.ws}/search?q=${encodeURIComponent(q)}&mode=${$("#smode").value}`);
+      $("#hits").innerHTML = `<div class="card"><p class="small muted">${r.hits.length} matches from ${fmtNum(r.indexed || 0)} indexed rows · ${r.ms} ms · exact words by ${esc(r.lexical || "")}</p>
+        ${r.hits.map(h => `<div class="hit"><div class="row"><b class="grow">${esc(h.text)}</b><span class="pill small">${esc(h.matched_by)}</span><span class="score">${h.score}</span></div>
         <span class="small muted">${esc(h.table)} · ${esc(h.key)} ${esc(h.id)}</span></div>`).join("") || "<p>No matches.</p>"}</div>`;
     }).catch(() => { $("#hits").innerHTML = ""; });
   };
@@ -454,11 +482,32 @@ function viewTeam() {
 
 async function viewActivity() {
   const rows = await guard(() => api("GET", `/api/workspaces/${S.ws}/activity`)); if (!rows) return;
-  $("#view").innerHTML = `<div class="card"><h2>Activity</h2><p class="small muted">${S.wsInfo.role === "owner" ? "Everything anyone did in this workspace." : "What you did in this workspace."} Questions from Claude or Cursor show “via token”.</p>
+  const groups = S.wsInfo.role === "owner" ? await api("GET", `/api/workspaces/${S.ws}/insights`).catch(() => null) : null;
+  $("#view").innerHTML = `${groups?.groups?.length ? `<div class="card"><h2>What people ask</h2>
+    <p class="small muted">${groups.questions} questions grouped by meaning (SIE encode). Low “answered” means people need something LinkIQ can't plan yet: share a table or save a tool.</p>
+    <table><thead><tr><th>Group</th><th>Asked</th><th>Answered</th><th>Examples</th></tr></thead><tbody>
+    ${groups.groups.map(g => `<tr><td>${esc(g.label)}</td><td>${g.count}</td><td>${g.answered}/${g.count}</td><td class="small muted">${g.examples.map(esc).join(" · ")}</td></tr>`).join("")}
+    </tbody></table></div>` : ""}<div class="card"><h2>Activity</h2><p class="small muted">${S.wsInfo.role === "owner" ? "Everything anyone did in this workspace." : "What you did in this workspace."} Questions from Claude or Cursor show “via token”.</p>
     <table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr></thead><tbody>
     ${rows.map(r => { const d = JSON.parse(r.detail || "{}"); return `<tr><td class="small">${new Date(r.created * 1000).toLocaleString()}</td><td>${esc(r.actor || "–")}</td>
       <td>${esc(r.action)} <span class="muted small">${r.outcome !== "ok" ? esc(r.outcome) : ""}</span></td>
       <td class="small muted">${esc(d.question || d.query || d.table || d.email || d.name || "")}${d.via === "token" ? " · via token" : ""}${d.ms ? ` · ${d.ms} ms` : ""}</td></tr>`; }).join("")}</tbody></table></div>`;
+}
+
+// ---------------------------------------------------------------- models (Superlinked SIE)
+async function viewModels() {
+  const m = await guard(() => api("GET", "/api/models")); if (!m) return;
+  const lat = m.latency || {};
+  $("#view").innerHTML = `<div class="card"><h2>Models on Superlinked SIE</h2>
+    <p class="small muted">Server ${esc(m.server)} ${m.up ? "is up" : "is down"} · generation ${esc(m.generation)} ${m.generation_up ? "is up" : "is down"} · ${m.available} models available, ${m.loaded.length} loaded.</p>
+    <table><thead><tr><th>Role</th><th>Model</th><th>Used for</th></tr></thead><tbody>
+    ${m.roles.map(r => `<tr><td>${esc(r.role)}</td><td class="mono small">${esc(r.model)}</td><td class="small">${esc(r.use)}</td></tr>`).join("")}</tbody></table>
+    <h3 style="margin-top:16px">Latency since start</h3><table><thead><tr><th>Call</th><th>Count</th><th>p50</th><th>p95</th></tr></thead><tbody>
+    ${Object.entries(lat).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.calls}</td><td>${v.p50} ms</td><td>${v.p95} ms</td></tr>`).join("") || `<tr><td colspan="4" class="muted">No calls yet.</td></tr>`}</tbody></table>
+    <div class="row" style="margin-top:12px"><button class="primary" id="warm">Warm up every model</button><span id="wres" class="small muted"></span></div></div>`;
+  $("#warm").onclick = () => guard(async () => { $("#warm").disabled = true; $("#wres").textContent = "Loading…";
+    const r = await api("POST", "/api/models/warm");
+    $("#wres").textContent = Object.entries(r).map(([k, v]) => `${k} ${typeof v === "number" ? v + " ms" : v}`).join(" · "); });
 }
 
 // ---------------------------------------------------------------- AI clients, how it works
@@ -467,7 +516,7 @@ async function viewAI() {
   const cfg = tok => JSON.stringify({mcpServers: {linkiq: {command: "/ABSOLUTE/PATH/TO/LinkIQ/.venv/bin/python", args: ["-m", "linkiq.mcp_server"],
     env: {LINKIQ_URL: location.origin, LINKIQ_TOKEN: tok}}}}, null, 2);
   $("#view").innerHTML = `<div class="card"><h2>Use LinkIQ from Claude or Cursor</h2>
-    <p class="muted small">LinkIQ runs an MCP server with six tools: <span class="mono">workspaces, describe, ask, search, saved_tools, run_saved_tool</span>. It uses a personal token that can only read: the AI sees exactly what you can see, and every question is in Activity.</p>
+    <p class="muted small">LinkIQ runs an MCP server with nine tools: <span class="mono">workspaces, describe, ask, search, find_columns, match_values, suggest_questions, saved_tools, run_saved_tool</span>. It uses a personal token that can only read: the AI sees exactly what you can see, and every question is in Activity.</p>
     <button class="primary" id="mk">Create a token</button><div id="tk"></div></div>
     <div class="card"><h3>Your tokens</h3>${toks.length ? `<table><tbody>${toks.map(t => `<tr><td>${esc(t.label)}</td><td class="small muted">${new Date(t.created * 1000).toLocaleDateString()}</td><td><button class="small danger" data-rv="${t.id}">Revoke</button></td></tr>`).join("")}</tbody></table>` : `<p class="muted small">None yet.</p>`}</div>`;
   $("#mk").onclick = () => guard(async () => {

@@ -113,10 +113,28 @@ Open **Use in Claude / Cursor** and click **Create token**. Copy the config.
 > "This token can only read. In Claude, 'ask LinkIQ for the top 3 artists by revenue' gets the same governed answer,
 > and it shows up in Activity as 'via token'."
 
+## 7b. What the small models add (90 s)
+
+Before you start, open **Models** and click **Warm up every model**.
+
+| Say | Do | Expected |
+|---|---|---|
+| “Ask the same thing twice.” | Ask “how many tracks per media type”, then “How many tracks per media type?” | Second answer pill: *reused a plan (SIE encode)*, a few hundred ms. Ask “top 3 genres by revenue” after “top 5”: it is **not** reused (different number). |
+| “Exact names and meaning in one search.” | Search “AC/DC”, then “songs about love” | AC/DC is the top hit, marked *both*; love songs are marked by how they matched. |
+| “Messy schemas.” | Workspace **Tickets** (`make demo-db`): “total revenue by country” | `sum(amt_usd) by ctry`: GLiClass typed `amt_usd` as money and `ctry` as country. |
+| “Personal data inside text.” | Tickets: Data → notes, or ask to list notes | `[email]` and `[phone number]` replace the contact details; the rest of each note stays. |
+| “It asks when it could mean two things.” | Tickets: “total revenue in 2023” | Two buttons (year of `opened` vs the `yr` column), ranked; pick one, and next time it's remembered. |
+| “Any language.” | Chinook: “¿cuántos clientes hay por país?” | *Understood as: How many customers are there per country?*, with the same rows as in English. |
+| “A takeaway you can trust.” | Click **Takeaway** under an answer | One sentence, shown only because every number in it is in the rows. |
+| “And for Claude.” | Use in Claude / Cursor | 9 tools, including `find_columns`, `match_values` and `suggest_questions`. |
+
+Where it's stored: plans and examples in `plan_memory`, vectors in `vectors` (both in `.linkiq/linkiq.db`), column
+types and masks in the workspace `meta`. Evidence for every feature: `docs/FEATURES.md`, `eval/features.json`.
+
 ## 8. Close (20 s)
 
-> "34 out of 34 answers match hand-written SQL on real data. Most take about 100 ms with no LLM call; the small model
-> only steps in when needed. Switch SIE off and it still never gives a wrong answer: it asks you instead.
+> "33 out of 34 answers match hand-written SQL on real data, and the 34th asks you back: zero wrong. Most need no
+> LLM call; the small model only steps in when needed. Sixteen Superlinked features, each proven end to end. Switch SIE off and it still never gives a wrong answer: it asks you instead.
 > All of it is local, with no keys, on Superlinked SIE."
 
 ---
@@ -154,11 +172,15 @@ Everything runs locally through `sie-server`; there are no API keys.
 - Withheld columns are refused in select, group-by, filter and export, for every role, and over MCP.
 
 **How does this compare with SynapseIQ?**
-Same core, rebuilt in a quarter of the code (3.9k vs 16.5k lines): one process instead of three services plus a
+Same core, rebuilt in about a quarter of the code (4.3k vs 16.5k lines): one process instead of three services plus a
 generated MCP server per database, and small local models instead of hosted LLM APIs.
 
 **What's verified?**
-- `make test`: 34 unit tests.
-- `make check-real`: 34 questions against SQL ground truth, with and without SIE.
-- `make browser`: a 24-check Chrome journey covering connect, ask, refusals, summary, saved tool, search, World Bank,
-  team, MCP token, activity, merge preview and build, ML prep and CSV upload.
+- `make test`: 40 unit tests.
+- `make check-real`: 34 questions against SQL ground truth: 33 right and 1 asked back with SIE; 29 right and 5 asked
+  back without it; 0 wrong either way.
+- `make check-features`: 35 end-to-end checks, one or more per Superlinked feature.
+- `make check-mcp`: the 9 MCP tools over stdio.
+- `make browser`: a 30-check Chrome journey covering connect, ask, refusals, summary, saved tool, hybrid search, plan
+  reuse, helpful, takeaway, Spanish, models page, World Bank, team, MCP token, activity, merge preview and build, ML
+  prep and CSV upload.
