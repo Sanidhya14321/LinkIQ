@@ -2,7 +2,7 @@
 PY      ?= .venv/bin/python
 PORT    ?= 8300
 STATE   ?= .linkiq
-PG      ?= postgresql://synapseiq@127.0.0.1:55432
+PG      ?= postgresql://linkiq@127.0.0.1:55432
 export DO_NOT_TRACK := 1
 export SIE_TELEMETRY_DISABLED := 1
 

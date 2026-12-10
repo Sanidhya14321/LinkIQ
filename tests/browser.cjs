@@ -9,7 +9,7 @@ const { chromium } = require(process.env.PLAYWRIGHT || "playwright");
 
 const base = (process.argv[2] || "http://127.0.0.1:8300").replace(/\/$/, "");
 const shots = path.resolve(process.argv[3] || "docs/shots"); fs.mkdirSync(shots, { recursive: true });
-const PG = process.env.LINKIQ_PG || "postgresql://synapseiq@127.0.0.1:55432/";
+const PG = process.env.LINKIQ_PG || "postgresql://linkiq@127.0.0.1:55432/";
 const PENGUINS = process.env.PENGUINS_CSV || "";
 const run = Date.now().toString(36).slice(-5);
 const sql = (db, q) => execFileSync("psql", [PG + db, "-Atc", q]).toString().trim();

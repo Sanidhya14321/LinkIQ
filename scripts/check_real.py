@@ -24,7 +24,7 @@ from linkiq.sie import SIE
 from linkiq.store import Store
 from linkiq.workspaces import Workspaces
 
-PG = os.environ.get("LINKIQ_PG", "postgresql://synapseiq@127.0.0.1:55432/")
+PG = os.environ.get("LINKIQ_PG", "postgresql://linkiq@127.0.0.1:55432/")
 CHINOOK = os.environ.get("CHINOOK_URL", "postgresql://chinook_reader@127.0.0.1:55432/chinook")
 WORLDBANK = os.environ.get("WORLDBANK_URL", "postgresql://worldbank_reader@127.0.0.1:55432/worldbank")
 

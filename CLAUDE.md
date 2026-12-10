@@ -28,7 +28,7 @@ PENGUINS_CSV=/Users/sanidhyavats/Desktop/Vibe-a-thon/.synapseiq/external/penguin
 node tests/browser.cjs http://127.0.0.1:8300 docs/shots   # 30-check Chrome journey (uses installed Chrome)
 ```
 
-Local Postgres 17 on 127.0.0.1:55432. The superuser is named `synapseiq` (kept from the earlier project). Readers:
+Local Postgres 17 on 127.0.0.1:55432. The superuser is named `linkiq`. Readers:
 `chinook_reader@…/chinook` and `worldbank_reader@…/worldbank`. Datasets are written to `…/linkiq_datasets`.
 Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `make dev`.
 
