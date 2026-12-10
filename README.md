@@ -20,9 +20,33 @@ machine. LinkIQ only reads your data. It withholds personal columns from everyon
 | **Any language** | Ask in Spanish, Hindi and other languages: Qwen translates, and the multilingual embedder checks the wording against your question. |
 | **Datasets** | Combine tables, even across databases, with join suggestions matched by meaning; upload a CSV; prepare for ML with an explained recipe (impute, clip, scale, one-hot, date parts, **text → SIE embedding features**, train/test split) and a matching Python recipe. |
 | **Team** | Owners and analysts per workspace. Invites, activity log, "what people ask" grouped by meaning, and tables added later can be shared with one click. |
-| **Models** | Every SIE model LinkIQ uses, with its role, p50/p95 latency and a warm-up button. |
+| **Models** | Every Superlinked SIE model LinkIQ uses, with its role, p50/p95 latency and a warm-up button. |
 | **Saved tools** | Turn any answer into a fixed, checked query the team can rerun. |
 | **Claude / Cursor** | An MCP server with nine tools (`workspaces`, `describe`, `ask`, `search`, `find_columns`, `match_values`, `suggest_questions`, `saved_tools`, `run_saved_tool`). It uses a personal, read-only token, so the AI sees exactly what you see. |
+
+## All 16 Superlinked SIE features
+
+Every feature runs on **Superlinked SIE** on your own machine, and each is proven end to end by `make check-features`.
+Status and evidence for each one: [docs/FEATURES.md](docs/FEATURES.md).
+
+| # | Feature | Superlinked SIE call · model | Evidence |
+|---|---|---|---|
+| F1 | Asymmetric encoding: questions as queries, tables and rows as documents | `encode` (`is_query`) · all-MiniLM-L6-v2 | search eval in `eval/search.json` |
+| F2 | Hybrid search: dense + sparse, fused by rank, then reranked; each hit says how it matched | `encode` dense + sparse · granite-30m-sparse, `score` · ms-marco cross-encoder | top-1 hybrid 10/11 exact names, 9/10 descriptive |
+| F3 | Persistent, incremental vector index in SQLite, built in the background | `encode` | Chinook 5,259 rows: 31 s first build, 0.03 s unchanged rebuild |
+| F4 | Semantic plan cache: reuse only with the same values, numbers and operation | `encode` | repeat question 348 ms instead of 7.7 s; "top 3" never gets the "top 5" plan |
+| F5 | Structured-extraction planner between the rules and the LLM | `extract` · GLiNER2 (`fastino/gliner2-base-v1`) | "count of tracks, organised according to their genre" now answered per genre |
+| F6 | Worked examples retrieved for the small LLM planner | `encode` + `score` | saved tools, chosen readings and 👍 answers become verified examples |
+| F7 | Personal data by entity type, masking inside free text | `extract` · GLiNER PII | demo DB: 3 notes masked, 47 stay readable |
+| F8 | Column semantic types (zero-shot) | `extract` · GLiClass `gliclass-modern-large-v3.0` | "total revenue by country" → `sum(amt_usd) by ctry` |
+| F9 | Join suggestions and semantic joins across databases | `encode` | `billing_country` ↔ `country_name` scores 0.92 |
+| F10 | Ranked readings and clarifications instead of guesses | `score` | "in 2023" offers date vs year readings, ranked |
+| F11 | Question insights for owners, grouped by meaning | `encode` | Activity page groups |
+| F12 | Number-checked takeaway under each answer | `chat` · Qwen3.5-4B | kept only if every number is in the rows |
+| F13 | Ask in any language | `chat` + `encode` · granite-97m-multilingual | 10 Spanish/Hindi questions: 9 equal to English, 1 asked back, 0 wrong |
+| F14 | Models page: Superlinked SIE roles, p50/p95 latency, warm-up | all | 10 roles, 211 models in the catalogue |
+| F15 | ML features from text: SIE embeddings → PCA columns | `encode` | first component separates 1-star from 5-star (0.34 vs -0.34) |
+| F16 | MCP semantic tools for Claude / Cursor (`find_columns`, `match_values`, `suggest_questions`; 9 tools) | `encode` + `score` | `make check-mcp` 5/5 over stdio |
 
 ## How a question is answered
 
@@ -78,8 +102,8 @@ data (17,000 rows), including follow-ups and refusals.
 
 | | Correct | Wrong | Asked back | Median |
 |---|---|---|---|---|
-| With SIE (rules 26, small LLM 3) | **33 / 34** | **0** | 1 | 279 ms |
-| SIE switched off (rules only) | 29 / 34 | **0** | 5 | 42 ms |
+| With Superlinked SIE (rules 26, small LLM 3) | **33 / 34** | **0** | 1 | 232 ms |
+| Superlinked SIE switched off (rules only) | 29 / 34 | **0** | 5 | 42 ms |
 
 The with-SIE run is 33/34. The column-type and slots features made the rules stricter, and "revenue by music style" now
 asks back rather than reaching a wrong plan. The median includes models paging back in on a 24 GB laptop that runs about
@@ -96,7 +120,7 @@ ten SIE models; warm SIE calls take 9 to 40 ms (see the Models page).
 - text → ML features
 - the new MCP tools
 
-Without SIE, LinkIQ never guesses. It asks back instead. Results are in `eval/real_data.json` and
+Without Superlinked SIE, LinkIQ never guesses. It asks back instead. Results are in `eval/real_data.json` and
 `eval/real_data_no_sie.json`. The browser journey (`make browser`) runs 30 checks, also against SQL. Each
 Superlinked feature's status and evidence is in [docs/FEATURES.md](docs/FEATURES.md).
 
@@ -105,21 +129,21 @@ Superlinked feature's status and evidence is in [docs/FEATURES.md](docs/FEATURES
 Needs Python 3.12, [uv](https://docs.astral.sh/uv/) and a PostgreSQL server. Apple Silicon or Linux.
 
 ```sh
-make setup        # .venv (app) and .venv-sie (SIE server)
-make sie          # terminal 1: SIE on 127.0.0.1:8080 (models download on first use)
-make sie-gen      # terminal 2: SIE generation for the small LLM on 127.0.0.1:8081 (Apple Silicon, MLX)
+make setup        # .venv (app) and .venv-sie (Superlinked SIE server)
+make sie          # terminal 1: Superlinked SIE on 127.0.0.1:8080 (models download on first use)
+make sie-gen      # terminal 2: Superlinked SIE generation for the small LLM on 127.0.0.1:8081 (Apple Silicon, MLX)
 make dev          # terminal 3: LinkIQ on http://127.0.0.1:8300
 ```
 
-SIE telemetry is off (`DO_NOT_TRACK=1`). Both SIE servers bind to localhost. LinkIQ works without SIE too; it says so,
+Superlinked SIE telemetry is off (`DO_NOT_TRACK=1`). Both Superlinked SIE servers bind to localhost. LinkIQ works without Superlinked SIE too; it says so,
 and uses keyword routing and rules only.
 
 | Variable | Default | |
 |---|---|---|
 | `LINKIQ_STATE` | `.linkiq` | SQLite store and the URL encryption key |
 | `LINKIQ_DATASETS_URL` | (off) | A Postgres URL LinkIQ may write to, to enable Datasets (`make dev` sets one) |
-| `LINKIQ_SIE_URL` / `LINKIQ_SIE_GEN_URL` | `:8080` / `:8081` | SIE servers |
-| `LINKIQ_LLM` | `Qwen/Qwen3.5-4B` | Any SIE generation model with tool calling |
+| `LINKIQ_SIE_URL` / `LINKIQ_SIE_GEN_URL` | `:8080` / `:8081` | Superlinked SIE servers |
+| `LINKIQ_LLM` | `Qwen/Qwen3.5-4B` | Any Superlinked SIE generation model with tool calling |
 
 ### Claude / Cursor
 
@@ -133,7 +157,7 @@ In the app, open **Use in Claude / Cursor** and create a token, then add this:
 ## Tests
 
 ```sh
-make test           # 40 unit tests: compiler guarantees, planner rules, follow-ups, memory, masking (no DB, no SIE)
+make test           # 40 unit tests: compiler guarantees, planner rules, follow-ups, memory, masking (no DB, no Superlinked SIE)
 make check-real     # 34 questions vs SQL ground truth on real data
 make demo-db        # the linkiq_demo tickets database (odd column names, notes with emails/phones)
 make check-features # 35 end-to-end checks, one or more per Superlinked feature (needs make dev + make demo-db)
@@ -171,18 +195,10 @@ LinkIQ is a from-scratch rebuild of SynapseIQ's core on Superlinked's small mode
 | | SynapseIQ | LinkIQ |
 |---|---|---|
 | Runtime code | 16,545 lines in 64 modules | 4,281 lines in 16 modules |
-| Processes | backend, curator, chat UI, plus one generated MCP server per database | one app, plus the SIE servers |
-| Virtual environments | 4 | 1 (+1 for SIE) |
-| Models | hosted LLM APIs (Gemini/Groq keys) | small local models, no API keys |
+| Processes | backend, curator, chat UI, plus one generated MCP server per database | one app, plus the Superlinked SIE servers |
+| Virtual environments | 4 | 1 (+1 for Superlinked SIE) |
+| Models | hosted LLM APIs (Gemini/Groq keys) | small local models on Superlinked SIE, no API keys |
 | Typical answer | an LLM call per question | rules in about 0.1 s; LLM only when needed (about 2 s) |
 
-It drops the Curator, protected-view release, jobs and the Teams/Power BI/ServiceNow integrations. It adds the 16
-Superlinked features in [docs/FEATURES.md](docs/FEATURES.md):
-- hybrid search
-- plan memory
-- structured-extraction planning
-- masking
-- column types
-- multilingual questions
-- ML text features
-- and more
+It drops the Curator, protected-view release, jobs and the Teams/Power BI/ServiceNow integrations. It adds all 16
+Superlinked SIE features listed [above](#all-16-superlinked-sie-features) (F1–F16).
