@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from .auth import Auth, Denied, Who, require
 from .datasets import Datasets, python_recipe
 from .glue import Ledger, Sources
+from .mcp_tools import McpTools
 from .service import Service
 from .sie import SIE
 from .store import Store
@@ -38,6 +39,7 @@ sie = SIE()
 auth = Auth(store)
 workspaces = Workspaces(store, STATE, sie)
 service = Service(store, workspaces, sie)
+mcp_tools = McpTools(store, workspaces, service, sie)
 datasets = Datasets(Sources(workspaces), Ledger(store), None, url=os.environ.get("LINKIQ_DATASETS_URL", ""))
 datasets.sie = sie
 
@@ -116,6 +118,21 @@ def logout(request: Request):
 def me(w: Who = Depends(who)):
     return {"name": w.name, "email": w.email, "via": w.via, "workspaces": workspaces.listing(w),
             "datasets_enabled": datasets.enabled(), "sie": sie.status()}
+
+
+@app.get("/api/mcp/manifest")
+def mcp_manifest(w: Who = Depends(who)):
+    """F18: MCP tools generated for this person (tables, saved tools, read-only system tools), with a version hash."""
+    out = mcp_tools.manifest(w)
+    out.pop("_targets", None)
+    return out
+
+
+@app.post("/api/mcp/tools/{name}/call")
+def mcp_call(name: str, data: dict = JSON, w: Who = Depends(who)):
+    args = data.get("arguments")
+    require(args is None or isinstance(args, dict), 422, "invalid_input", "Inputs must be an object.")
+    return mcp_tools.call(w, name, args)
 
 
 @app.get("/api/tokens")

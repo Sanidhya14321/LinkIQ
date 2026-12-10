@@ -212,6 +212,21 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 - **Prove:** discovery, defaults, direct calls vs the system's own data, questions answered by the right tool on both
   transports, refusals, token limits.
 
+### F18. MCP tools generated from what each person can see, rebuilt when it changes
+**Status:** done (2026-12-10): `make check-mcp-tools` 15/15 over stdio (`eval/mcp_tools.json`); 7 unit tests in `tests/test_mcp_tools.py`. Not yet measured: SIE-written descriptions (the SIE servers were off during the run, so the template was used).
+- **SIE:** `chat` (Qwen) writes a one-sentence description per table tool in the background, cached by schema; kept
+  only if it names no column the table lacks and has no numbers. The template description is used until then.
+- **Why:** an AI client picks tools far better when each table, saved question and system tool is its own named tool
+  with its own schema, instead of a generic `ask(workspace, question)`.
+- **Build:** `linkiq/mcp_tools.py` builds a per-person manifest (`GET /api/mcp/manifest`, with a version hash) and checks
+  every call (`POST /api/mcp/tools/{name}/call`): one tool per shared table (choose columns, filter, limit; a checked
+  plan, no model), one per saved question, one per enabled read-only system tool with that tool's input schema.
+  Personal columns are never offered; masked columns are returned masked and can't be filtered on; tools that change
+  data are not generated. `linkiq/mcp_server.py` re-reads the manifest on every tools/list and call, announces
+  `tools/list_changed`, and adds `refresh_tools`.
+- **Prove:** table tool rows equal SQL; a saved tool appears with a new version; refusals for personal columns,
+  data-changing tools and other people's tools.
+
 ---
 
 ## Order and rough size

@@ -9,7 +9,7 @@ export LINKIQ_SIE_API_KEY
 export DO_NOT_TRACK := 1
 export SIE_TELEMETRY_DISABLED := 1
 
-.PHONY: setup sie sie-gen dev test lint check-real check-features check-search check-mcp check-privacy check-systems check-northwind check-cloud demo-db demo-system real-data northwind-db tour browser mcp clean
+.PHONY: setup sie sie-gen dev test lint check-real check-features check-search check-mcp check-privacy check-systems check-northwind check-cloud check-mcp-tools demo-db demo-system real-data northwind-db tour browser mcp clean
 
 setup:            ## Python 3.12 venvs for the app (locked versions, uv.lock) and for the SIE server
 	uv sync -q --extra dev
@@ -23,6 +23,9 @@ sie-gen:          ## SIE generation (Apple Silicon, MLX) on 127.0.0.1:8081
 
 dev:              ## the app on :$(PORT) (datasets in $(PG)/linkiq_datasets; systems on localhost allowed for local dev)
 	LINKIQ_STATE=$(STATE) LINKIQ_DATASETS_URL=$(PG)/linkiq_datasets LINKIQ_SYSTEMS_PRIVATE=1 $(PY) -m uvicorn linkiq.app:app --host 127.0.0.1 --port $(PORT)
+
+check-mcp-tools:  ## F18: MCP tools generated per person, over stdio (needs make dev + make demo-system)
+	$(PY) -m scripts.check_mcp_tools
 
 check-cloud:      ## with LINKIQ_SIE_API_KEY set: which LinkIQ models SIE Cloud offers, one tiny call per role
 	$(PY) -m scripts.check_cloud

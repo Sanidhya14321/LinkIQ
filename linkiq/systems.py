@@ -56,6 +56,12 @@ def private_allowed() -> bool:
     return os.environ.get("LINKIQ_SYSTEMS_PRIVATE") == "1"
 
 
+def http_hosts() -> set[str]:
+    """Hosts an admin allows over plain http (LINKIQ_SYSTEMS_HTTP_HOSTS=intranet.local,10.0.0.5), e.g. inside a company
+    network. Exact host names only; every other host still needs https."""
+    return {h.strip().lower().rstrip(".") for h in os.environ.get("LINKIQ_SYSTEMS_HTTP_HOSTS", "").split(",") if h.strip()}
+
+
 def _addresses(host: str, port: int) -> set:
     infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
     out = set()
@@ -83,8 +89,10 @@ def check_url(url: str) -> str:
     require(not internal or private_allowed(), 422, "private_address",
             f"{parts.hostname} is a private or local address. LinkIQ calls these only when it runs inside your network "
             "(set LINKIQ_SYSTEMS_PRIVATE=1).")
-    require(parts.scheme == "https" or (private_allowed() and all(a.is_loopback for a in addrs)), 422, "https_only",
-            "Use https://. Plain http is allowed only for localhost during development.")
+    plain_ok = (private_allowed() and all(a.is_loopback for a in addrs)) or parts.hostname.lower().rstrip(".") in http_hosts()
+    require(parts.scheme == "https" or plain_ok, 422, "https_only",
+            "Use https://. Plain http is allowed only for localhost during development, or for hosts an admin lists in "
+            "LINKIQ_SYSTEMS_HTTP_HOSTS.")
     return url
 
 

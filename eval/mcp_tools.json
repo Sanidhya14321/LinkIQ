@@ -1,0 +1,184 @@
+{
+  "passed": 15,
+  "total": 15,
+  "checks": [
+    {
+      "check": "server announces that its tool list changes",
+      "ok": true,
+      "detail": "list_changed=True"
+    },
+    {
+      "check": "one tool per shared Chinook table",
+      "ok": true,
+      "detail": {
+        "tools": [
+          "chinook_album",
+          "chinook_artist",
+          "chinook_artist_payouts",
+          "chinook_customer",
+          "chinook_employee",
+          "chinook_genre",
+          "chinook_invoice",
+          "chinook_invoice_line",
+          "chinook_media_type",
+          "chinook_playlist",
+          "chinook_playlist_track",
+          "chinook_track"
+        ],
+        "tables": [
+          "album",
+          "artist",
+          "customer",
+          "employee",
+          "genre",
+          "invoice",
+          "invoice_line",
+          "media_type",
+          "playlist",
+          "playlist_track",
+          "track",
+          "artist_payouts"
+        ]
+      }
+    },
+    {
+      "check": "table tool describes its columns",
+      "ok": true,
+      "detail": "Rows of `invoice` in Chinook. Columns: invoice_id, customer_id, invoice_date, billing_city, billing_state, billing_country, total. About 412 rows. Filter, choose columns and limit; personal columns are withheld."
+    },
+    {
+      "check": "personal columns never offered (customer.email/phone)",
+      "ok": true,
+      "detail": [
+        "city",
+        "company",
+        "country",
+        "customer_id",
+        "state",
+        "support_rep_id"
+      ]
+    },
+    {
+      "check": "generated tools are marked read-only",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "table tool returns the same rows as SQL",
+      "ok": true,
+      "detail": {
+        "got": 35,
+        "want": 35
+      }
+    },
+    {
+      "check": "asking a table tool for a personal column is refused",
+      "ok": true,
+      "detail": "invalid_input: Choose columns from the tool's list."
+    },
+    {
+      "check": "owner saves a question as a tool",
+      "ok": true,
+      "detail": "{\"slug\":\"top_revenue_countries\",\"name\":\"Top revenue countries\"}"
+    },
+    {
+      "check": "refresh_tools picks it up with a new version",
+      "ok": true,
+      "detail": {
+        "version": "1fd9787d6f9d360e",
+        "generated": 16,
+        "by_source": {
+          "table": 12,
+          "saved": 1,
+          "system": 3
+        },
+        "tools": [
+          "chinook_album",
+          "chinook_artist",
+          "chinook_artist_payouts",
+          "chinook_customer",
+          "chinook_employee",
+          "chinook_genre",
+          "chinook_invoice",
+          "chinook_invoice_line",
+          "chinook_media_type",
+          "chinook_playlist",
+          "chinook_playlist_track",
+          "chinook_top_revenue_countries",
+          "chinook_track",
+          "helpdesk_get_ticket",
+          "helpdesk_list_tickets",
+          "helpdesk_ticket_counts_by_status"
+        ]
+      }
+    },
+    {
+      "check": "saved-question tool runs",
+      "ok": true,
+      "detail": [
+        {
+          "billing_country": "USA",
+          "revenue": 523.06
+        },
+        {
+          "billing_country": "Canada",
+          "revenue": 303.96
+        }
+      ]
+    },
+    {
+      "check": "read-only system tools generated, data-changing ones not",
+      "ok": true,
+      "detail": [
+        "helpdesk_get_ticket",
+        "helpdesk_list_tickets",
+        "helpdesk_ticket_counts_by_status"
+      ]
+    },
+    {
+      "check": "system tool runs with its own schema; personal data withheld or masked",
+      "ok": true,
+      "detail": {
+        "columns": [
+          "id",
+          "subject",
+          "status",
+          "priority",
+          "team",
+          "notes"
+        ],
+        "withheld_columns": [
+          "customer_email"
+        ]
+      }
+    },
+    {
+      "check": "a data-changing system tool can't be called from a token",
+      "ok": true,
+      "detail": "no_tool: No generated tool called 'helpdesk_close_ticket' for you. Call refresh_tools to see the list."
+    },
+    {
+      "check": "another person gets none of these tools",
+      "ok": true,
+      "detail": [
+        "workspaces",
+        "describe",
+        "ask",
+        "search",
+        "find_columns",
+        "match_values",
+        "suggest_questions",
+        "saved_tools",
+        "run_saved_tool",
+        "system_tools",
+        "call_system_tool",
+        "refresh_tools"
+      ]
+    },
+    {
+      "check": "\u2026and can't call them by name",
+      "ok": true,
+      "detail": "no_tool: No generated tool called 'chinook_invoice' for you. Call refresh_tools to see the list."
+    }
+  ]
+}

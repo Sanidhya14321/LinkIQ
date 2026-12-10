@@ -83,9 +83,9 @@ guidance and its deterministic detector. The product brief is [PRODUCT.md](PRODU
 | **Team** | Owners and analysts per workspace. Invites, activity log, "what people ask" grouped by meaning, and tables added later can be shared with one click. |
 | **Models** | Every Superlinked SIE model LinkIQ uses, with its role, p50/p95 latency and a warm-up button. |
 | **Saved tools** | Turn any answer into a fixed, checked query the team can rerun. |
-| **Claude / Cursor** | An MCP server with eleven tools (`workspaces`, `describe`, `ask`, `search`, `find_columns`, `match_values`, `suggest_questions`, `saved_tools`, `run_saved_tool`, `system_tools`, `call_system_tool`). It uses a personal, read-only token, so the AI sees exactly what you see and can run only read-only system tools. |
+| **Claude / Cursor** | An MCP server with eleven tools (`workspaces`, `describe`, `ask`, `search`, `find_columns`, `match_values`, `suggest_questions`, `saved_tools`, `run_saved_tool`, `system_tools`, `call_system_tool`). It uses a personal, read-only token, so the AI sees exactly what you see and can run only read-only system tools. **Plus tools generated for you**: one per shared table (`chinook_invoice`: columns, filters, limit), one per saved question and one per read-only system tool, rebuilt when you connect, unlock or save something. |
 
-## All 17 Superlinked SIE features
+## All 18 Superlinked SIE features
 
 Every feature runs on **Superlinked SIE** on your own machine, and each is proven end to end by `make check-features`.
 Status and evidence for each one: [docs/FEATURES.md](docs/FEATURES.md).
@@ -109,6 +109,7 @@ Status and evidence for each one: [docs/FEATURES.md](docs/FEATURES.md).
 | F15 | ML features from text: SIE embeddings → PCA columns | `encode` | first component separates 1-star from 5-star (0.34 vs -0.34) |
 | F16 | MCP semantic tools for Claude / Cursor (`find_columns`, `match_values`, `suggest_questions`; 11 tools) | `encode` + `score` | `make check-mcp` 5/5 over stdio |
 | F17 | Company systems over HTTPS: tool routing, argument filling with a grounding check, masking of results | `encode` + `score`, `chat` (tool calling), `extract` · GLiNER PII | `make check-systems` 26/26 (MCP and REST) |
+| F18 | MCP tools generated per person: one per table, saved question and read-only system tool; rebuilt on change | `chat` · Qwen3.5-4B (tool descriptions, checked against the columns) | `make check-mcp-tools` 15/15 over stdio |
 
 ## How a question is answered
 
@@ -276,6 +277,7 @@ and uses keyword routing and rules only.
 | `LINKIQ_SIE_API_KEY` | (off) | Superlinked SIE Cloud key (or `SIE_API_KEY`). Set: hosted models; the key is sent only to the SIE URL |
 | `LINKIQ_SIE_URL` / `LINKIQ_SIE_GEN_URL` | `:8080` / `:8081` (cloud: `https://api.superlinked.com`) | Superlinked SIE servers |
 | `LINKIQ_LLM` | `Qwen/Qwen3.5-4B` | Any Superlinked SIE generation model with tool calling |
+| `LINKIQ_SYSTEMS_HTTP_HOSTS` | (off) | Comma-separated hosts a company allows over plain `http://` (exact names; private addresses still need `LINKIQ_SYSTEMS_PRIVATE=1`) |
 | `LINKIQ_SYSTEMS_PRIVATE` | (off) | `1` lets systems live on private or loopback addresses (inside a company network; `make dev` sets it) |
 | `LINKIQ_SIGNUP_LIMIT` | `30` | New accounts per client address per 15 minutes (failed sign-ins: 10 per email and per address) |
 
@@ -288,15 +290,23 @@ In the app, open **Use in Claude / Cursor** and create a token, then add this:
   "env": {"LINKIQ_URL": "http://127.0.0.1:8300", "LINKIQ_TOKEN": "liq_pat_…"}}}}
 ```
 
+Besides the fixed tools, the client gets tools generated from what you can see: `<workspace>_<table>` (choose
+columns, filter, limit), `<workspace>_<saved tool>` and `<system>_<tool>` for each enabled read-only system tool, with
+its own input schema. They are rebuilt from LinkIQ whenever the client lists tools; the server announces
+`tools/list_changed`, and `refresh_tools` forces it. Personal columns are never offered and masked columns can't be
+filtered on. Plain-`http://` systems are refused except on localhost in development, or for hosts listed in
+`LINKIQ_SYSTEMS_HTTP_HOSTS`.
+
 ## Tests
 
 ```sh
-make test           # 67 unit tests: compiler, planner rules, follow-ups, memory, masking, invites, rate limits, migrations,
+make test           # 79 unit tests: compiler, planner rules, follow-ups, memory, masking, invites, rate limits, migrations,
                     #   systems (URL checks, MCP + OpenAPI with fake servers, grounding) (no DB, no SIE, no network)
 make lint           # ruff
 make check-real     # 34 questions vs SQL ground truth on real data
 make real-data      # download Northwind (GitHub) and Adult census income (Hugging Face) into .data/
 make northwind-db   # load Northwind into local Postgres with a read-only login
+make check-mcp-tools # generated MCP tools over stdio (needs make dev + make demo-system)
 make check-northwind # 41 held-out questions vs SQL on Northwind (eval/northwind.json)
 make tour           # the recorded tour on public data: docs/demo/tour.webm + docs/shots/real/ (needs internet)
 make demo-db        # the linkiq_demo tickets database (odd column names, notes with emails/phones)
@@ -327,7 +337,8 @@ linkiq/
   auth.py         accounts (scrypt), sessions, read-only personal tokens
   datasets.py     merge / CSV / ML prep; glue.py connects it to the store and workspaces
   followup.py     follow-up expansion
-  mcp_server.py   MCP over stdio for Claude / Cursor (11 tools)
+  mcp_server.py   MCP over stdio for Claude / Cursor (12 fixed tools + generated ones)
+  mcp_tools.py    tools generated per person: tables, saved questions, read-only system tools
   store.py        one SQLite file
 web/              vanilla JS modules, no build step: app.js (signed-in app), landing.js (signed-out page),
                   ui.js (helpers), icons.js (Lucide), narrate.js (answers in words), style.css (tokens + components)
@@ -346,7 +357,7 @@ web/              vanilla JS modules, no build step: app.js (signed-in app), lan
 ## Docs
 
 - [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md): who the product is for, and its visual system
-- [docs/FEATURES.md](docs/FEATURES.md): the 17 Superlinked SIE features, each with its status and evidence
+- [docs/FEATURES.md](docs/FEATURES.md): the 18 Superlinked SIE features, each with its status and evidence
 - [docs/presenter-script.md](docs/presenter-script.md): the demo script with expected results
 - `scripts/demo_db.sql`: the demo tickets database; `scripts/eval_search.py`: the search recall eval
 - `eval/`: results of every check (`real_data.json`, `real_data_no_sie.json`, `features.json`, `search.json`)

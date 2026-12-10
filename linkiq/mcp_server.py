@@ -3,24 +3,90 @@
 It calls the LinkIQ API with one person's read-only personal token, so an AI client gets exactly what that person can
 see: the same shared tables, the same withheld personal columns, the same audit trail. Nothing is cached here.
 
+Besides the eleven fixed tools, it serves tools generated for that person (F18, `linkiq/mcp_tools.py`): one per shared
+table, one per saved question and one per read-only system tool. The list is re-read from LinkIQ on every tools/list,
+and clients are told when it changed (after a connect, unlock, refresh or new saved tool). `refresh_tools` forces it.
+
     LINKIQ_URL=http://127.0.0.1:8300 LINKIQ_TOKEN=liq_pat_... python -m linkiq.mcp_server
 """
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
 import os
+from typing import Any
 
 import httpx
-from mcp.server.mcpserver import MCPServer
+import mcp.types as mt
+from mcp.server.lowlevel.server import NotificationOptions
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.stdio import stdio_server
+
+log = logging.getLogger("linkiq.mcp")
 
 URL = os.environ.get("LINKIQ_URL", "http://127.0.0.1:8300").rstrip("/")
 TOKEN = os.environ.get("LINKIQ_TOKEN") or (open(os.environ["LINKIQ_TOKEN_FILE"]).read().strip()
                                            if os.environ.get("LINKIQ_TOKEN_FILE") else "")
-mcp = MCPServer("linkiq", instructions=(
+
+
+class LinkIQServer(MCPServer):
+    """MCPServer plus tools generated per person, re-read from LinkIQ's manifest."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.generated: dict[str, dict] = {}
+        self.tools_version: str | None = None
+
+    def load_manifest(self) -> bool:
+        """Fetch the manifest; True when the generated tools changed since the last fetch."""
+        try:
+            data = _call("GET", "/api/mcp/manifest")
+        except Exception as exc:  # noqa: BLE001 - LinkIQ down or token revoked: keep the fixed tools working
+            log.warning("manifest unavailable: %s", exc)
+            return False
+        changed = self.tools_version is not None and data["version"] != self.tools_version
+        self.tools_version = data["version"]
+        self.generated = {t["name"]: t for t in data["tools"]}
+        return changed
+
+    async def list_tools(self) -> list[mt.Tool]:
+        await asyncio.to_thread(self.load_manifest)
+        fixed = await super().list_tools()
+        names = {t.name for t in fixed}
+        return fixed + [mt.Tool(name=t["name"], title=t["title"], description=t["description"],
+                                input_schema=t["input_schema"],
+                                annotations=mt.ToolAnnotations(read_only_hint=True, open_world_hint=t["source"] == "system"))
+                        for t in self.generated.values() if t["name"] not in names]
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], context: Context | None = None):
+        if name != "refresh_tools" and await asyncio.to_thread(self.load_manifest) and context is not None:
+            await _announce(context)  # something was connected, unlocked or saved since the client last listed
+        if name in self._tool_manager._tools:
+            return await super().call_tool(name, arguments, context)
+        try:
+            out = await asyncio.to_thread(_call, "POST", f"/api/mcp/tools/{name}/call", json={"arguments": arguments})
+        except ValueError as exc:
+            return mt.CallToolResult(content=[mt.TextContent(type="text", text=str(exc))], is_error=True)
+        keep = ("tool", "question", "columns", "rows", "sql", "capped", "call", "withheld_columns", "masked", "message")
+        out = {k: out[k] for k in keep if k in out}
+        return mt.CallToolResult(content=[mt.TextContent(type="text", text=json.dumps(out, default=str))],
+                                 structured_content=out)
+
+    async def run_stdio_async(self) -> None:
+        async with stdio_server() as (read_stream, write_stream):
+            await self._lowlevel_server.run(read_stream, write_stream, self._lowlevel_server.create_initialization_options(
+                NotificationOptions(tools_changed=True)))
+
+
+mcp = LinkIQServer("linkiq", instructions=(
     "LinkIQ answers questions about the user's connected databases and datasets, read-only. Call `workspaces` first, "
     "then `ask` with a plain-English question. Personal columns (emails, phones, addresses) are always withheld. "
     "`search` finds rows by meaning; `describe` lists tables and columns; `saved_tools`/`run_saved_tool` run the "
     "team's saved questions. Workspaces of kind `system` are company systems (MCP servers or REST APIs) connected over "
-    "HTTPS: `system_tools` lists their enabled tools and `call_system_tool` runs a read-only one."))
+    "HTTPS: `system_tools` lists their enabled tools and `call_system_tool` runs a read-only one. Tools named "
+    "`<workspace>_<table>`, `<workspace>_<saved tool>` and `<system>_<tool>` are generated for you from what you can "
+    "see; call `refresh_tools` after connecting or changing something."))
 
 
 def _call(method: str, path: str, **kw):
@@ -111,6 +177,26 @@ def call_system_tool(workspace: str, tool: str, arguments: dict | None = None) -
     personal columns are withheld and emails/phones inside text are masked."""
     out = _call("POST", f"/api/workspaces/{workspace}/system/call", json={"tool": tool, "arguments": arguments or {}})
     return {k: out[k] for k in ("columns", "rows", "capped", "call", "tool", "withheld_columns", "masked") if k in out}
+
+
+@mcp.tool()
+async def refresh_tools(ctx: Context) -> dict:
+    """Rebuild the generated tools now (after a connect, unlock, refresh or a new saved tool) and tell the client."""
+    await asyncio.to_thread(mcp.load_manifest)
+    await _announce(ctx)
+    by: dict[str, int] = {}
+    for t in mcp.generated.values():
+        by[t["source"]] = by.get(t["source"], 0) + 1
+    return {"version": mcp.tools_version, "generated": len(mcp.generated), "by_source": by,
+            "tools": sorted(mcp.generated)}
+
+
+async def _announce(ctx: Context) -> None:
+    for send in (lambda: ctx.session.send_tool_list_changed(), ctx.notify_tools_changed):
+        try:
+            await send()
+        except Exception:  # noqa: BLE001 - older or newer clients support one of the two
+            pass
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ LinkIQ: ask PostgreSQL databases in plain English, merge datasets and prepare ML
 Superlinked SIE (local `sie-server`). Built for a hackathon sponsored by Superlinked. Licence: Apache-2.0. Public repo:
 https://github.com/Sanidhya14321/LinkIQ.
 
-**Features:** `docs/FEATURES.md` lists the 16 Superlinked features. All are done, and each has its evidence on its
+**Features:** `docs/FEATURES.md` lists the 18 Superlinked features. All are done, and each has its evidence on its
 status line. For new work, add a feature there first, then implement, prove it in `scripts/check_features.py`, and
 update its status line.
 
@@ -20,6 +20,7 @@ make test                       # unit tests, no DB or SIE
 make check-real                 # 34 questions vs SQL ground truth (Chinook + World Bank); now 33/34, must stay 0 wrong
 make demo-db                    # linkiq_demo.tickets (amt_usd/ctry/csat, notes with emails/phones)
 make check-features             # 35 end-to-end checks, one or more per feature (needs make dev + demo-db); writes eval/features.json
+make check-mcp-tools           # F18: generated MCP tools over stdio (needs make dev + make demo-system), 15 checks
 make check-search / check-mcp   # search recall per mode; MCP over stdio with a fresh token
 make lint                       # ruff (also runs in CI with the unit tests: .github/workflows/ci.yml)
 make check-privacy              # masking in export/lookups/datasets/store, invites, concurrency, train-only ML fitting
@@ -73,7 +74,10 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
   non-read-only tool run without `confirmed` from a session.
 - `linkiq/store.py`: schema changes go in `MIGRATIONS` (numbered, `PRAGMA user_version`); never edit an old one.
 - `linkiq/mcp_server.py`: MCP over stdio (mcp 2.x: `MCPServer`, not FastMCP), with a read-only personal token.
-  It has 11 tools (`system_tools`, `call_system_tool` for systems). List results arrive as `structured_content` (see `scripts/check_mcp.py`).
+  It has 12 fixed tools (`system_tools`, `call_system_tool` for systems, `refresh_tools`) plus tools generated per person
+  by `linkiq/mcp_tools.py` (F18: one per shared table, saved question and read-only system tool; served from
+  `/api/mcp/manifest`, every call checked server-side by `/api/mcp/tools/{name}/call`). Never generate tools for
+  personal columns, filters on masked columns, or system tools that change data. List results arrive as `structured_content` (see `scripts/check_mcp.py`).
 
 ## SIE quirks found the hard way
 
