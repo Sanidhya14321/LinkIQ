@@ -48,12 +48,16 @@ def inspect(url: str, schemas: list[str] | None = None) -> dict:
         tables: dict[str, list[dict]] = {}
         for schema, table, column, kind in rows:
             tables.setdefault(f"{schema}.{table}", []).append({"name": column, "type": kind})
+        # pg_catalog, not information_schema: constraint_column_usage only lists tables the login *owns*, so a proper
+        # read-only login would see no keys at all
         fks = [list(r) for r in conn.execute(
-            "SELECT kcu.table_schema||'.'||kcu.table_name, kcu.column_name, ccu.table_schema||'.'||ccu.table_name, ccu.column_name "
-            "FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu "
-            "ON tc.constraint_name=kcu.constraint_name AND tc.table_schema=kcu.table_schema "
-            "JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name=tc.constraint_name "
-            "AND ccu.constraint_schema=tc.table_schema WHERE tc.constraint_type='FOREIGN KEY'").fetchall()]
+            "SELECT cn.nspname||'.'||cl.relname, a.attname, fn.nspname||'.'||fc.relname, fa.attname "
+            "FROM pg_constraint c JOIN pg_class cl ON cl.oid=c.conrelid JOIN pg_namespace cn ON cn.oid=cl.relnamespace "
+            "JOIN pg_class fc ON fc.oid=c.confrelid JOIN pg_namespace fn ON fn.oid=fc.relnamespace "
+            "CROSS JOIN LATERAL unnest(c.conkey, c.confkey) AS k(col, fcol) "
+            "JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=k.col "
+            "JOIN pg_attribute fa ON fa.attrelid=c.confrelid AND fa.attnum=k.fcol "
+            "WHERE c.contype='f' ORDER BY 1, 2").fetchall()]
         fks = [f for f in fks if f[0] in tables and f[2] in tables]
         if not fks:  # no declared keys: infer <name>_id -> <name>.<name>_id
             bykey = {cols[0]["name"]: t for t, cols in tables.items() if cols and cols[0]["name"].endswith("_id")}
@@ -65,8 +69,14 @@ def inspect(url: str, schemas: list[str] | None = None) -> dict:
     return {"tables": tables, "writable": writable, "fks": fks}
 
 
-def profile(url: str, tables: dict, pii: dict) -> dict:
-    """Row counts and, for short text columns, their distinct values (planner filter matching)."""
+def hidden(meta: dict, table: str) -> set[str]:
+    """Columns whose raw values never leave LinkIQ: withheld (personal) and masked (personal spans inside text)."""
+    return set(meta.get("pii", {}).get(table, [])) | set(meta.get("mask", {}).get(table, []))
+
+
+def profile(url: str, tables: dict, pii: dict, mask: dict | None = None) -> dict:
+    """Row counts and, for short text columns, their distinct values (planner filter matching). Withheld and masked
+    columns are never profiled: their values would otherwise sit in LinkIQ's store and reach value lookups."""
     out: dict = {"rows": {}, "values": {}}
     with psycopg.connect(url, connect_timeout=8) as conn:
         conn.execute("SET TRANSACTION READ ONLY")
@@ -76,7 +86,8 @@ def profile(url: str, tables: dict, pii: dict) -> dict:
             rel = psycopg.sql.SQL("{}.{}").format(psycopg.sql.Identifier(schema), psycopg.sql.Identifier(name))
             out["rows"][table] = conn.execute(psycopg.sql.SQL("SELECT count(*) FROM {}").format(rel)).fetchone()[0]
             for c in cols:
-                if c["name"] in pii.get(table, []) or c["type"] not in ("text", "character varying", "character"):
+                if c["name"] in pii.get(table, []) or c["name"] in (mask or {}).get(table, []) \
+                        or c["type"] not in ("text", "character varying", "character"):
                     continue
                 ident = psycopg.sql.Identifier(c["name"])
                 values = conn.execute(psycopg.sql.SQL("SELECT DISTINCT {} FROM {} WHERE {} IS NOT NULL LIMIT %s").format(
@@ -94,6 +105,15 @@ class Workspaces:
             key_file.write_bytes(Fernet.generate_key())
             key_file.chmod(0o600)
         self.fernet = Fernet(key_file.read_bytes())
+        self._purge_masked_values()
+
+    def _purge_masked_values(self) -> None:
+        """Older versions profiled masked columns: drop those stored values (once; a no-op afterwards)."""
+        for row in self.store.all("SELECT id, meta FROM workspaces"):
+            meta = json.loads(row["meta"])
+            if _strip_masked(meta):
+                with self.store.tx() as db:
+                    db.execute("UPDATE workspaces SET meta=? WHERE id=?", (json.dumps(meta), row["id"]))
 
     # --- reading -------------------------------------------------------------------------------------------
     def get(self, ws: str) -> dict:
@@ -102,14 +122,19 @@ class Workspaces:
         return {**row, "meta": json.loads(row["meta"])}
 
     def url(self, ws: str) -> str:
+        """The decrypted connection secret: a postgresql:// URL, or for a system the JSON of its URL and auth."""
         return self.fernet.decrypt(self.get(ws)["url"].encode()).decode()
+
+    def encrypt(self, secret: str) -> str:
+        return self.fernet.encrypt(secret.encode()).decode()
 
     def listing(self, who: Who) -> list[dict]:
         out = []
         for ws, role in who.roles.items():
             w = self.get(ws)
             out.append({"id": ws, "label": w["label"], "kind": w["kind"], "role": role,
-                        "tables": len(w["meta"]["shared"]), "owner": w["owner"] == who.id})
+                        "tables": len(w["meta"].get("shared", [])), "tools": sum(1 for t in w["meta"].get("tools", []) if t.get("enabled")),
+                        "owner": w["owner"] == who.id})
         return sorted(out, key=lambda w: (w["kind"] != "database", w["label"].lower()))
 
     def columns(self, ws: str) -> dict[str, list[tuple[str, str]]]:
@@ -121,19 +146,17 @@ class Workspaces:
         return self.get(ws)["meta"]["pii"]
 
     def members(self, ws: str) -> list[dict]:
-        return self.store.all("SELECT m.email, m.role, m.created, u.name, u.id AS user_id FROM members m "
+        return self.store.all("SELECT m.email, m.role, m.status, m.created, u.name, u.id AS user_id FROM members m "
                               "LEFT JOIN users u ON u.email=m.email WHERE m.workspace=? ORDER BY m.role DESC, m.email", (ws,))
 
     # --- connecting ------------------------------------------------------------------------------------------
     def connect(self, who: Who, label: str, url: str, kind: str = "database", lineage: dict | None = None,
                 schemas: list[str] | None = None, ws_id: str | None = None) -> dict:
         require(who.via == "session", 403, "session_only", "Connect databases from the web app.")
-        require(re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{1,39}", label.strip() or ""), 422, "invalid_name",
-                "Name it with 2–40 letters, digits, spaces or dashes.")
+        self.check_label(label)
         require(url.startswith(("postgresql://", "postgres://")), 422, "invalid_url", "Paste a postgresql:// URL.")
         if kind == "database":
-            mine = self.store.one("SELECT count(*) n FROM workspaces WHERE owner=? AND kind='database' AND removed=0", (who.id,))
-            require(mine["n"] < MAX_SOURCES, 409, "too_many", f"Up to {MAX_SOURCES} databases per person.")
+            require(self.count_owned(who, "database") < MAX_SOURCES, 409, "too_many", f"Up to {MAX_SOURCES} databases per person.")
         try:
             found = inspect(url, schemas)
         except psycopg.Error as exc:
@@ -144,20 +167,37 @@ class Workspaces:
         for t, cols in understood["withhold"].items():
             pii[t] = pii.get(t, []) + cols
         pii = {t: sorted(set(c)) for t, c in pii.items() if c}
-        prof = profile(url, found["tables"], pii)
-        ws = self._free_id(ws_id or slug(label))
+        prof = profile(url, found["tables"], pii, understood["mask"])
         meta = {"tables": found["tables"], "shared": sorted(found["tables"]), "pii": pii, "writable": found["writable"], "fks": found["fks"],
                 "rows": prof["rows"], "values": prof["values"], "lineage": lineage, "schemas": schemas,
                 "types": understood["types"], "mask": understood["mask"], "kinds": understood["kinds"]}
-        with self.store.tx() as db:
-            db.execute("INSERT INTO workspaces VALUES (?,?,?,?,?,?,?,0)", (ws, label.strip(), kind,
-                       self.fernet.encrypt(url.encode()).decode(), who.id, json.dumps(meta), time.time()))
-            db.execute("INSERT INTO members VALUES (?,?,?,?,?)", (ws, who.email, "owner", who.id, time.time()))
-        who.roles[ws] = "owner"
+        ws = self.create(who, label, kind, url, meta, ws_id)
         self.store.audit(ws, who.id, f"{kind}.connect", tables=len(meta["shared"]), withheld=sum(map(len, pii.values())),
                          writable=len(found["writable"]))
         return {"id": ws, "label": label.strip(), "tables": len(meta["shared"]), "withheld": pii, "masked": meta["mask"],
                 "warning": "This login can change data; LinkIQ only reads, but a read-only login is safer." if found["writable"] else None}
+
+    def check_label(self, label: str) -> None:
+        require(re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{1,39}", label.strip() or ""), 422, "invalid_name",
+                "Name it with 2–40 letters, digits, spaces or dashes.")
+
+    def count_owned(self, who: Who, kind: str) -> int:
+        return self.store.one("SELECT count(*) n FROM workspaces WHERE owner=? AND kind=? AND removed=0", (who.id, kind))["n"]
+
+    def create(self, who: Who, label: str, kind: str, secret: str, meta: dict, ws_id: str | None = None) -> str:
+        """Store a new workspace (secret encrypted) with its creator as the owner."""
+        ws = self._free_id(ws_id or slug(label))
+        with self.store.tx() as db:
+            db.execute("INSERT INTO workspaces VALUES (?,?,?,?,?,?,?,0)", (ws, label.strip(), kind, self.encrypt(secret), who.id,
+                                                                           json.dumps(meta), time.time()))
+            db.execute("INSERT INTO members (workspace, email, role, invited_by, created, status) VALUES (?,?,?,?,?,'active')",
+                       (ws, who.email, "owner", who.id, time.time()))
+        who.roles[ws] = "owner"
+        return ws
+
+    def save_meta(self, ws: str, meta: dict) -> None:
+        with self.store.tx() as db:
+            db.execute("UPDATE workspaces SET meta=? WHERE id=?", (json.dumps(meta), ws))
 
     def _understand(self, url: str, tables: dict, pii: dict) -> dict:
         """Column types (F8) and personal data inside values (F7), with SIE; rules only when SIE is down."""
@@ -241,7 +281,7 @@ class Workspaces:
         pii = meta["pii"].get(table, [])
         meta["fks"] = [f for f in inspect(url)["fks"] if f[0] in meta["shared"] + [table] and f[2] in meta["shared"] + [table]]
         meta["shared"] = sorted(meta["shared"] + [table])
-        prof = profile(url, {table: cols}, meta["pii"])
+        prof = profile(url, {table: cols}, meta["pii"], meta.get("mask"))
         meta["rows"].update(prof["rows"])
         meta["values"].update(prof["values"])
         with self.store.tx() as db:
@@ -264,7 +304,7 @@ class Workspaces:
             meta["tables"][t] = cols
         self._merge_understanding(meta, url, new)
         meta["shared"] = sorted(meta["shared"] + list(new))
-        prof = profile(url, new, meta["pii"])
+        prof = profile(url, new, meta["pii"], meta.get("mask"))
         meta["rows"].update(prof["rows"])
         meta["values"].update(prof["values"])
         with self.store.tx() as db:
@@ -272,15 +312,25 @@ class Workspaces:
 
     # --- team ------------------------------------------------------------------------------------------------
     def invite(self, who: Who, ws: str, email: str, role: str) -> dict:
+        """A pending membership plus a one-time link. A current member just gets the new role."""
+        from .auth import Auth
         require(who.owns(ws), 403, "owner_only", "Only owners can invite people.")
         require(role in ("analyst", "owner"), 422, "invalid_role", "Invite as analyst or owner.")
         email = email.strip().lower()
         require(re.match(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$", email), 422, "invalid_email", "Use a valid email.")
+        current = self.store.one("SELECT status FROM members WHERE workspace=? AND email=?", (ws, email))
+        if current and current["status"] == "active":
+            with self.store.tx() as db:
+                db.execute("UPDATE members SET role=? WHERE workspace=? AND email=?", (role, ws, email))
+            self.store.audit(ws, who.id, "member.role", email=email, role=role)
+            return {"email": email, "role": role, "status": "active"}
+        code, digest = Auth.new_invite_code()
         with self.store.tx() as db:
-            db.execute("INSERT INTO members VALUES (?,?,?,?,?) ON CONFLICT(workspace,email) DO UPDATE SET role=excluded.role",
-                       (ws, email, role, who.id, time.time()))
+            db.execute("INSERT INTO members (workspace, email, role, invited_by, created, status, code) VALUES (?,?,?,?,?,'pending',?) "
+                       "ON CONFLICT(workspace,email) DO UPDATE SET role=excluded.role, code=excluded.code, status='pending'",
+                       (ws, email, role, who.id, time.time(), digest))
         self.store.audit(ws, who.id, "member.invite", email=email, role=role)
-        return {"email": email, "role": role}
+        return {"email": email, "role": role, "status": "pending", "code": code}
 
     def remove_member(self, who: Who, ws: str, email: str) -> None:
         require(who.owns(ws), 403, "owner_only", "Only owners can remove people.")
@@ -288,6 +338,18 @@ class Workspaces:
         with self.store.tx() as db:
             db.execute("DELETE FROM members WHERE workspace=? AND email=?", (ws, email))
         self.store.audit(ws, who.id, "member.remove", email=email)
+
+
+def _strip_masked(meta: dict) -> bool:
+    """Remove stored values of masked columns from a workspace's metadata. True if anything changed."""
+    changed = False
+    for table, cols in meta.get("mask", {}).items():
+        stored = meta.get("values", {}).get(table, {})
+        for c in cols:
+            if c in stored:
+                del stored[c]
+                changed = True
+    return changed
 
 
 def raise_unreachable(exc: Exception):

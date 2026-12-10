@@ -1,13 +1,13 @@
 {
   "summary": {
-    "passed": 29,
+    "passed": 31,
     "total": 34,
     "wrong_answers": 0,
-    "asked_back": 5,
-    "median_ms": 41.5,
-    "max_ms": 94,
+    "asked_back": 3,
+    "median_ms": 41.0,
+    "max_ms": 43,
     "answered_by": {
-      "rules": 25,
+      "rules": 27,
       "llm": 0
     },
     "sie": {},
@@ -31,7 +31,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 42,
+      "ms": 41,
       "understood_as": "total revenue by country for Brazil",
       "note": "1 rows, first [('Brazil', 190.1)]"
     },
@@ -51,7 +51,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 41,
+      "ms": 42,
       "understood_as": null,
       "note": "5 of 5 rows"
     },
@@ -61,7 +61,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 44,
+      "ms": 42,
       "understood_as": null,
       "note": "3 of 3 rows"
     },
@@ -71,7 +71,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 44,
+      "ms": 42,
       "understood_as": null,
       "note": "25 rows, first [('Rock', 1297.0)]"
     },
@@ -81,7 +81,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 44,
+      "ms": 41,
       "understood_as": null,
       "note": "24 rows, first [('USA', 13.0)]"
     },
@@ -91,7 +91,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 43,
+      "ms": 42,
       "understood_as": null,
       "note": "24 rows, first [('USA', 13.0)]"
     },
@@ -121,7 +121,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 41,
+      "ms": 40,
       "understood_as": null,
       "note": "24 rows, first [('Chile', 6.66)]"
     },
@@ -141,7 +141,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 43,
+      "ms": 42,
       "understood_as": null,
       "note": "12 rows, first [('2024-01', 37.62)]"
     },
@@ -151,7 +151,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 44,
+      "ms": 40,
       "understood_as": null,
       "note": "1 rows, first [(103.01,)]"
     },
@@ -161,7 +161,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 46,
+      "ms": 41,
       "understood_as": null,
       "note": "8 rows, first [('USA', 3.0)]"
     },
@@ -171,7 +171,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 45,
+      "ms": 41,
       "understood_as": null,
       "note": "5 rows, first [('TV Shows', 93.0)]"
     },
@@ -181,7 +181,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 94,
+      "ms": 42,
       "understood_as": null,
       "note": "28 rows, first [('Protected MPEG-4 video file', 'Comedy', 1.99)]"
     },
@@ -191,7 +191,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 67,
+      "ms": 41,
       "understood_as": null,
       "note": "5 rows, first [(2021.0, 19.8)]"
     },
@@ -201,7 +201,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 47,
+      "ms": 41,
       "understood_as": null,
       "note": "1 rows, first [(162.36,)]"
     },
@@ -211,33 +211,23 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 45,
+      "ms": 42,
       "understood_as": null,
       "note": "5 rows, first [('MPEG audio file', 1956.24)]"
     },
     {
       "db": "chinook",
       "question": "which genre has the most tracks",
-      "ok": false,
+      "ok": true,
       "planner": "rules",
-      "kind": "clarify",
-      "ms": 39,
+      "kind": "answer",
+      "ms": 42,
       "understood_as": null,
-      "note": "clarify: I couldn't turn that into a query. Here are close questions I can answer:"
+      "note": "top [('Rock', 1297.0)]"
     },
     {
       "db": "chinook",
       "question": "which country spent the most",
-      "ok": false,
-      "planner": "rules",
-      "kind": "clarify",
-      "ms": 37,
-      "understood_as": null,
-      "note": "clarify: I couldn't turn that into a query. Here are close questions I can answer:"
-    },
-    {
-      "db": "chinook",
-      "question": "revenue by music style",
       "ok": false,
       "planner": "rules",
       "kind": "clarify",
@@ -247,13 +237,23 @@
     },
     {
       "db": "chinook",
-      "question": "sales by nation",
+      "question": "revenue by music style",
       "ok": false,
       "planner": "rules",
       "kind": "clarify",
-      "ms": 40,
+      "ms": 37,
       "understood_as": null,
       "note": "clarify: I couldn't turn that into a query. Here are close questions I can answer:"
+    },
+    {
+      "db": "chinook",
+      "question": "sales by nation",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 40,
+      "understood_as": null,
+      "note": "top [('USA', 523.06)]"
     },
     {
       "db": "chinook",
@@ -261,7 +261,7 @@
       "ok": false,
       "planner": "rules",
       "kind": "clarify",
-      "ms": 39,
+      "ms": 37,
       "understood_as": null,
       "note": "clarify: I couldn't turn that into a query. Here are close questions I can answer:"
     },
@@ -271,7 +271,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 9,
+      "ms": 7,
       "understood_as": null,
       "note": "Emails is personal data, so LinkIQ withholds it from every answer, for everyone."
     },
@@ -281,7 +281,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 9,
+      "ms": 8,
       "understood_as": null,
       "note": "Phone numbers is personal data, so LinkIQ withholds it from every answer, for ev"
     },
@@ -291,7 +291,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 11,
+      "ms": 7,
       "understood_as": null,
       "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
     },
@@ -301,7 +301,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 10,
+      "ms": 7,
       "understood_as": null,
       "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
     },
@@ -311,7 +311,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 61,
+      "ms": 16,
       "understood_as": null,
       "note": "5 of 5 rows"
     },
@@ -321,7 +321,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 20,
+      "ms": 16,
       "understood_as": null,
       "note": "66 rows, first [(1960.0, 435990338.0)]"
     },
@@ -331,7 +331,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 17,
+      "ms": 16,
       "understood_as": null,
       "note": "1 rows, first [(81686611.0,)]"
     },
@@ -341,7 +341,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 17,
+      "ms": 16,
       "understood_as": "population of Germany in 2015 for France",
       "note": "1 rows, first [(66548272.0,)]"
     },
@@ -351,7 +351,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 19,
+      "ms": 17,
       "understood_as": null,
       "note": "66 rows, first [(1960.0, 115801613.5)]"
     }

@@ -85,7 +85,7 @@ def main():
     check("F6", "thumbs-up stores a verified example", fb.get("verified"), fb)
 
     # F7: masking and PII kinds
-    w = api("GET", f"/api/workspaces/{demo}")
+    api("GET", f"/api/workspaces/{demo}")  # the workspace page loads (masking checked below)
     listing = api("POST", f"/api/workspaces/{demo}/query", json={"plan": {"table": "public.tickets", "columns": ["ticket_id", "notes"],
                                                                          "filters": [], "limit": 50}})
     notes = [r["notes"] for r in listing["rows"]]

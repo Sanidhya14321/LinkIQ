@@ -197,6 +197,21 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
   personal-data rules.
 - **Prove:** an MCP client test calls each tool.
 
+## Tier 4: the company's existing systems
+
+### F17. Company systems over HTTPS (MCP servers and OpenAPI services)
+**Status:** done (evidence: `make check-systems` 26/26 against the demo helpdesk as MCP and as REST, `eval/systems.json`; 13 unit tests in `tests/test_systems.py`).
+- **SIE:** `encode` + `score` rank a system's tools for a question; `chat` with tool calling picks one and fills its
+  inputs; `extract` (GLiNER PII) masks personal spans in results.
+- **Why:** companies already run tools (helpdesk, CRM, internal APIs) behind MCP servers or REST APIs. LinkIQ should
+  answer from them with the same guarantees as from databases.
+- **Build:** `linkiq/systems.py`. URL checks on every request (HTTPS, no link-local/metadata, private only with
+  `LINKIQ_SYSTEMS_PRIVATE=1`, no redirects, 2 MB cap), encrypted credentials, read-only tools on by default, tools that
+  change data need owner acknowledgement plus per-call confirmation and never run from tokens, arguments validated by
+  JSON schema and run directly only when every value comes from the question.
+- **Prove:** discovery, defaults, direct calls vs the system's own data, questions answered by the right tool on both
+  transports, refusals, token limits.
+
 ---
 
 ## Order and rough size
@@ -219,5 +234,6 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 | F14 | Models and health page | S | /v1/models |
 | F15 | Text → ML features | M | encode + extract |
 | F16 | Semantic MCP tools | S | all |
+| F17 | Company systems over HTTPS | L | encode + score + chat (tools) + extract |
 
 For a hackathon demo, the highest-impact order is F1 → F4 → F2 → F5 → F9 → F7 → F12.

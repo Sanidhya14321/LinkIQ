@@ -1,9 +1,13 @@
 """LinkIQ HTTP API and web app: one process, one port.
 
+Handlers are plain functions: FastAPI runs them in its thread pool, so a slow database, SIE or system call holds up
+only its own request, never the server.
+
     LINKIQ_STATE         state folder (default .linkiq)          SQLite store + URL encryption key
     LINKIQ_DATASETS_URL  a Postgres URL LinkIQ may write to      enables Datasets (merge, CSV, ML prep)
     LINKIQ_SIE_URL       SIE server (default :8080)              embeddings, rerank, GLiNER, GLiClass
     LINKIQ_SIE_GEN_URL   SIE generation server (default :8081)   small LLM planner fallback
+    LINKIQ_SYSTEMS_PRIVATE=1                                     allow systems on private/loopback addresses
 """
 from __future__ import annotations
 
@@ -12,7 +16,7 @@ import os
 import uuid
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Body, Depends, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -64,6 +68,13 @@ def body_of(data: dict, *keys: str) -> list:
     return [data.get(k) for k in keys]
 
 
+JSON = Body(default_factory=dict)
+
+
+def client_ip(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
 def owned(w: Who) -> set[str]:
     return {ws for ws, r in w.roles.items() if r == "owner"}
 
@@ -76,19 +87,24 @@ def signed_in(secret: str, status: int = 200) -> JSONResponse:
 
 # --- account ----------------------------------------------------------------------------------------------------------
 @app.post("/api/signup")
-async def signup(request: Request):
-    name, email, password = body_of(await request.json(), "name", "email", "password")
-    return signed_in(auth.signup(name or "", email or "", password or ""), 201)
+def signup(request: Request, data: dict = JSON):
+    name, email, password = body_of(data, "name", "email", "password")
+    return signed_in(auth.signup(name or "", email or "", password or "", client_ip(request)), 201)
 
 
 @app.post("/api/login")
-async def login(request: Request):
-    email, password = body_of(await request.json(), "email", "password")
-    return signed_in(auth.login(email or "", password or ""))
+def login(request: Request, data: dict = JSON):
+    email, password = body_of(data, "email", "password")
+    return signed_in(auth.login(email or "", password or "", client_ip(request)))
+
+
+@app.post("/api/invites/accept")
+def accept_invite(data: dict = JSON, w: Who = Depends(who)):
+    return auth.accept_invite(w, str(data.get("code") or ""))
 
 
 @app.post("/api/logout")
-async def logout(request: Request):
+def logout(request: Request):
     if request.cookies.get(COOKIE):
         auth.logout(request.cookies[COOKIE])
     resp = JSONResponse({"ok": True})
@@ -108,8 +124,8 @@ def tokens(w: Who = Depends(who)):
 
 
 @app.post("/api/tokens")
-async def make_token(request: Request, w: Who = Depends(who)):
-    label = (await request.json()).get("label") or "MCP client"
+def make_token(data: dict = JSON, w: Who = Depends(who)):
+    label = data.get("label") or "MCP client"
     return {"token": auth.create_token(w, label), "note": "Shown once. It can read and ask; it can't change anything."}
 
 
@@ -121,8 +137,8 @@ def drop_token(token_id: str, w: Who = Depends(who)):
 
 # --- workspaces -------------------------------------------------------------------------------------------------------
 @app.post("/api/workspaces")
-async def connect(request: Request, w: Who = Depends(who)):
-    label, url = body_of(await request.json(), "label", "url")
+def connect(data: dict = JSON, w: Who = Depends(who)):
+    label, url = body_of(data, "label", "url")
     out = workspaces.connect(w, label or "", (url or "").strip())
     service.index.build_async(out["id"])  # F3: search index builds in the background
     return out
@@ -133,6 +149,11 @@ def workspace(ws: str, w: Who = Depends(who)):
     require(w.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
     info = workspaces.get(ws)
     meta = info["meta"]
+    if info["kind"] == "system":
+        from .systems import public
+        return {"id": ws, "label": info["label"], "kind": "system", "role": w.role(ws), "system": meta["system"],
+                "tools": [public(t) for t in meta["tools"]], "tables": [], "fks": [], "writable": False, "lineage": None,
+                "unlockable": [], "members": workspaces.members(ws) if w.owns(ws) else None}
     tables = [{"table": t, "rows": meta["rows"].get(t), "columns": [
         {"name": c["name"], "type": c["type"], "withheld": c["name"] in meta["pii"].get(t, [])} for c in meta["tables"][t]]}
         for t in meta["shared"]]
@@ -140,6 +161,30 @@ def workspace(ws: str, w: Who = Depends(who)):
             "fks": meta.get("fks", []), "writable": bool(meta.get("writable")), "lineage": datasets.lineage(ws),
             "unlockable": workspaces.unlockable(ws) if w.owns(ws) else [],
             "members": workspaces.members(ws) if w.owns(ws) else None}
+
+
+@app.post("/api/systems")
+def connect_system(data: dict = JSON, w: Who = Depends(who)):
+    label, kind, url, base_url, auth_ = body_of(data, "label", "kind", "url", "base_url", "auth")
+    return service.systems.connect(w, label or "", kind or "", url or "", auth_, base_url or None)
+
+
+@app.post("/api/workspaces/{ws}/system/refresh")
+def refresh_system(ws: str, w: Who = Depends(who)):
+    return service.systems.refresh(w, ws)
+
+
+@app.patch("/api/workspaces/{ws}/system/tools")
+def set_system_tool(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    name, enabled, acknowledge = body_of(data, "name", "enabled", "acknowledge")
+    return service.systems.set_tool(w, ws, str(name or ""), bool(enabled), bool(acknowledge))
+
+
+@app.post("/api/workspaces/{ws}/system/call")
+def call_system_tool(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    name, arguments, question, conversation, confirmed = body_of(data, "tool", "arguments", "question", "conversation", "confirmed")
+    require(arguments is None or isinstance(arguments, dict), 422, "invalid_input", "Inputs must be an object.")
+    return service.call_tool(w, ws, str(name or ""), arguments, (question or "").strip()[:500], conversation, bool(confirmed))
 
 
 @app.delete("/api/workspaces/{ws}")
@@ -154,15 +199,15 @@ def remove_workspace(ws: str, w: Who = Depends(who)):
 
 
 @app.post("/api/workspaces/{ws}/unlock")
-async def unlock(ws: str, request: Request, w: Who = Depends(who)):
-    out = workspaces.unlock(w, ws, (await request.json()).get("table", ""))
+def unlock(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    out = workspaces.unlock(w, ws, data.get("table", ""))
     service.index.build_async(ws)
     return out
 
 
 @app.post("/api/workspaces/{ws}/members")
-async def invite(ws: str, request: Request, w: Who = Depends(who)):
-    email, role = body_of(await request.json(), "email", "role")
+def invite(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    email, role = body_of(data, "email", "role")
     return workspaces.invite(w, ws, email or "", role or "analyst")
 
 
@@ -183,14 +228,14 @@ def activity(ws: str, w: Who = Depends(who)):
 
 # --- ask ----------------------------------------------------------------------------------------------------------------
 @app.post("/api/workspaces/{ws}/ask")
-async def ask(ws: str, request: Request, w: Who = Depends(who)):
-    question, conversation, choice = body_of(await request.json(), "question", "conversation", "choice")
+def ask(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    question, conversation, choice = body_of(data, "question", "conversation", "choice")
     return service.ask(w, ws, question or "", conversation, choice if isinstance(choice, dict) else None)
 
 
 @app.post("/api/workspaces/{ws}/query")
-async def query(ws: str, request: Request, w: Who = Depends(who)):
-    return service.run_plan(w, ws, (await request.json()).get("plan") or {})
+def query(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    return service.run_plan(w, ws, data.get("plan") or {})
 
 
 @app.get("/api/workspaces/{ws}/search")
@@ -212,14 +257,14 @@ def search_build(ws: str, w: Who = Depends(who)):
 
 
 @app.post("/api/workspaces/{ws}/feedback")
-async def feedback(ws: str, request: Request, w: Who = Depends(who)):
-    question, plan, helpful = body_of(await request.json(), "question", "plan", "helpful")
+def feedback(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    question, plan, helpful = body_of(data, "question", "plan", "helpful")
     return service.feedback(w, ws, question or "", plan or {}, bool(helpful))
 
 
 @app.post("/api/workspaces/{ws}/insight")
-async def insight(ws: str, request: Request, w: Who = Depends(who)):
-    question, plan = body_of(await request.json(), "question", "plan")
+def insight(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    question, plan = body_of(data, "question", "plan")
     return service.insight(w, ws, question or "", plan or {})
 
 
@@ -239,8 +284,8 @@ def match_values(ws: str, q: str, w: Who = Depends(who)):
 
 
 @app.post("/api/datasets/joins")
-async def joins(request: Request, w: Who = Depends(who)):
-    left, right = body_of(await request.json(), "left", "right")
+def joins(data: dict = JSON, w: Who = Depends(who)):
+    left, right = body_of(data, "left", "right")
     return service.joins(w, left or {}, right or {})
 
 
@@ -270,8 +315,8 @@ def conversation(cid: str, w: Who = Depends(who)):
 
 
 @app.patch("/api/conversations/{cid}")
-async def update_conversation(cid: str, request: Request, w: Who = Depends(who)):
-    title, pinned = body_of(await request.json(), "title", "pinned")
+def update_conversation(cid: str, data: dict = JSON, w: Who = Depends(who)):
+    title, pinned = body_of(data, "title", "pinned")
     service.update_conversation(w, cid, title, pinned)
     return {"ok": True}
 
@@ -294,8 +339,8 @@ def tools(ws: str, w: Who = Depends(who)):
 
 
 @app.post("/api/workspaces/{ws}/tools")
-async def save_tool(ws: str, request: Request, w: Who = Depends(who)):
-    name, question, plan = body_of(await request.json(), "name", "question", "plan")
+def save_tool(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    name, question, plan = body_of(data, "name", "question", "plan")
     return service.save_tool(w, ws, name or "", question or "", plan or {})
 
 
@@ -324,23 +369,22 @@ def list_datasets(w: Who = Depends(who)):
 
 
 @app.post("/api/datasets/preview")
-async def preview_dataset(request: Request, w: Who = Depends(who)):
+def preview_dataset(data: dict = JSON, w: Who = Depends(who)):
     _datasets_on()
-    return datasets.preview(await request.json(), owned(w))
+    return datasets.preview(data, owned(w))
 
 
 @app.post("/api/datasets")
-async def create_dataset(request: Request, w: Who = Depends(who)):
+def create_dataset(data: dict = JSON, w: Who = Depends(who)):
     _datasets_on()
     require(w.via == "session", 403, "session_only", "Build datasets from the web app.")
-    return datasets.create(await request.json(), owned(w), w.id, w.email, uuid.uuid4().hex)
+    return datasets.create(data, owned(w), w.id, w.email, uuid.uuid4().hex)
 
 
 @app.post("/api/datasets/csv")
-async def upload_csv(request: Request, w: Who = Depends(who)):
+def upload_csv(data: dict = JSON, w: Who = Depends(who)):
     _datasets_on()
     require(w.via == "session", 403, "session_only", "Upload from the web app.")
-    data = await request.json()
     return datasets.import_csv(data.get("name") or "", data.get("text") or "", data.get("key"), w.id, w.email, uuid.uuid4().hex)
 
 
@@ -351,17 +395,16 @@ def profile(ws: str, table: str, w: Who = Depends(who)):
 
 
 @app.post("/api/datasets/{ws}/recipe")
-async def recipe(ws: str, request: Request, w: Who = Depends(who)):
+def recipe(ws: str, data: dict = JSON, w: Who = Depends(who)):
     require(w.owns(ws), 403, "owner_only", "Prepare datasets you own.")
-    data = await request.json()
     prof = datasets.profile(ws, data.get("table") or "")
     return datasets.recipe(prof, data.get("target"), data.get("exclude"), int(data.get("test_share") or 20))
 
 
 @app.post("/api/datasets/{ws}/prepare")
-async def prepare(ws: str, request: Request, w: Who = Depends(who)):
+def prepare(ws: str, data: dict = JSON, w: Who = Depends(who)):
     require(w.owns(ws), 403, "owner_only", "Prepare datasets you own.")
-    result = datasets.apply_recipe(ws, (await request.json()).get("recipe") or {}, w.id, uuid.uuid4().hex)
+    result = datasets.apply_recipe(ws, data.get("recipe") or {}, w.id, uuid.uuid4().hex)
     workspaces.refresh(ws)
     return result
 
@@ -370,7 +413,7 @@ async def prepare(ws: str, request: Request, w: Who = Depends(who)):
 def recipe_py(ws: str, table: str, w: Who = Depends(who)):
     require(w.can_read(ws), 403, "no_access", "You don't have access to that dataset.")
     found = datasets.lineage(ws) or {}
-    stored = found.get(f"recipe:{table}")
+    stored = found.get(f"recipe:{table}") or found.get(f"recipe:{table.split('.', 1)[-1]}")  # the UI links schema.table
     require(stored, 404, "no_recipe", "That table wasn't prepared by LinkIQ.")
     return python_recipe(stored)
 

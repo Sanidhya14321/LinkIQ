@@ -19,7 +19,6 @@ import csv
 import datetime as dt
 import decimal
 import io
-import json
 import os
 import re
 import time
@@ -40,6 +39,7 @@ def sql_name(value):
 SPACE = "_sources"
 MAX_ROWS = int(os.environ.get("LINKIQ_DATASET_MAX_ROWS", "200000"))
 PREVIEW_ROWS = int(os.environ.get("LINKIQ_DATASET_PREVIEW_ROWS", "50000"))
+MASK_BATCH = 256
 TIMEOUT_MS = int(os.environ.get("LINKIQ_DATASET_TIMEOUT_MS", "60000"))
 MAX_CSV_BYTES = int(os.environ.get("LINKIQ_DATASET_MAX_CSV_BYTES", str(20 * 1024 * 1024)))
 READER = "linkiq_dataset_reader"
@@ -332,20 +332,42 @@ class Datasets:
         cols = S.SQL(", ").join(S.SQL("{} {}").format(S.Identifier(c), S.SQL(p["kinds"][c])) for c in p["kinds"])
         conn.execute(S.SQL("CREATE {} TABLE {} ({})").format(S.SQL("TEMP") if temp else S.SQL(""), target, cols))
         query, params = self._source_sql(p, limit)
+        names = list(p["kinds"])
+        masked = [i for i, c in enumerate(names) if c in self._masked(p["workspace"], p["table"])]
         count = 0
         with psycopg.connect(self.sources.url(p["workspace"]), connect_timeout=8) as src:
             src.execute("SET TRANSACTION READ ONLY")
             src.execute(S.SQL("SET statement_timeout = {}").format(S.Literal(TIMEOUT_MS)))
             with src.cursor(name="siq_stage") as cur, conn.cursor().copy(
-                    S.SQL("COPY {} ({}) FROM STDIN").format(target, S.SQL(", ").join(S.Identifier(c) for c in p["kinds"]))) as copy:
+                    S.SQL("COPY {} ({}) FROM STDIN").format(target, S.SQL(", ").join(S.Identifier(c) for c in names))) as copy:
                 cur.itersize = 5000
                 cur.execute(query, params)
+                batch: list = []
                 for row in cur:
                     count += 1
                     if count > limit:
                         break
-                    copy.write_row(row)
+                    batch.append(row)
+                    if len(batch) >= MASK_BATCH:
+                        for r in self._mask_rows(p["workspace"], p["table"], names, masked, batch):
+                            copy.write_row(r)
+                        batch = []
+                for r in self._mask_rows(p["workspace"], p["table"], names, masked, batch):
+                    copy.write_row(r)
         return name, count
+
+    def _masked(self, workspace, table) -> set[str]:
+        return set(self.sources.settings.get(workspace, {}).get("mask", {}).get(table, []))
+
+    def _mask_rows(self, workspace, table, names, masked, rows):
+        """Rows with personal spans masked in the masked columns (emails or phone numbers inside notes)."""
+        if not masked or not rows:
+            return rows
+        rows = [list(r) for r in rows]
+        for i in masked:
+            for r, v in zip(rows, self.sources.mask(workspace, table, names[i], [r[i] for r in rows])):
+                r[i] = v
+        return rows
 
     def _select(self, plan, schema=None):
         def rel(p):
@@ -608,13 +630,15 @@ class Datasets:
         return self._register(name, schema, lineage, actor, email, correlation)
 
     def export_csv(self, workspace, table, withheld: set[str]):
-        """Stream every non-personal column of a table in a workspace the caller owns, as CSV."""
+        """Stream every non-personal column of a table as CSV, with personal spans masked in masked columns."""
         cols = [c for c, _ in self.sources.columns(workspace).get(table, []) if c not in withheld and not personal(c)]
         require(cols, 404, "unknown_table", "No such table, or nothing in it can be exported.")
         schema, name = table.split(".", 1)
         query = S.SQL("SELECT {} FROM {}.{} LIMIT {}").format(S.SQL(", ").join(S.Identifier(c) for c in cols),
                                                          S.Identifier(schema), S.Identifier(name), S.Literal(MAX_ROWS))
         url = self.sources.url(workspace)
+        masked = [i for i, c in enumerate(cols) if c in self._masked(workspace, table)]
+
         def rows():
             buf = io.StringIO()
             w = csv.writer(buf)
@@ -625,10 +649,11 @@ class Datasets:
                 with conn.cursor(name="siq_export") as cur:
                     cur.itersize = 5000
                     cur.execute(query)
-                    for r in cur:
+                    while batch := cur.fetchmany(MASK_BATCH):
                         buf.seek(0)
                         buf.truncate()
-                        w.writerow(["'" + v if isinstance(v, str) and v[:1] in "=+-@\t\r" else _plain(v) for v in r])
+                        for r in self._mask_rows(workspace, table, cols, masked, batch):
+                            w.writerow(["'" + v if isinstance(v, str) and v[:1] in "=+-@\t\r" else _plain(v) for v in r])
                         yield buf.getvalue()
         return rows()
 
@@ -724,14 +749,16 @@ class Datasets:
         import numpy as np
         sie = getattr(self, "sie", None)
         require(sie is not None and sie.ready(), 503, "sie_down", "Turning text into features needs the SIE server (make sie).")
-        rows = conn.execute(S.SQL("SELECT {}, COALESCE({}::text, '') FROM _work").format(
+        rows = conn.execute(S.SQL("SELECT {}, COALESCE({}::text, ''), _split = 'train' FROM _work").format(
             S.Identifier(key), S.Identifier(c["name"]))).fetchall()
         texts = [r[1] for r in rows]
         vecs = np.vstack([sie.encode(texts[i:i + 256], is_query=False) for i in range(0, len(texts), 256)])
-        centred = vecs - vecs.mean(axis=0)
-        dims = min(int(c.get("dims", TEXT_DIMS)), len(rows) - 1, centred.shape[1])
-        _, _, vt = np.linalg.svd(centred, full_matrices=False)
-        feats = np.round(centred @ vt[:dims].T, 6)
+        train = np.array([bool(r[2]) for r in rows])
+        fit = vecs[train] if train.sum() >= 2 else vecs  # the PCA is fitted on train rows, then applied to all
+        centre = fit.mean(axis=0)
+        dims = min(int(c.get("dims", TEXT_DIMS)), len(fit) - 1, vecs.shape[1])
+        _, _, vt = np.linalg.svd(fit - centre, full_matrices=False)
+        feats = np.round((vecs - centre) @ vt[:dims].T, 6)
         cols = [f"{c['name']}_e{i + 1}"[:60] for i in range(dims)]
         for col in cols:
             conn.execute(S.SQL("ALTER TABLE {} ADD COLUMN {} double precision").format(out, S.Identifier(col)))
@@ -755,8 +782,10 @@ class Datasets:
         src = S.SQL("{}.{}").format(S.Identifier(schema), S.Identifier(name))
         out = S.SQL("{}.{}").format(S.Identifier(schema), S.Identifier(out_name))
         key, target = recipe.get("key"), recipe.get("target")
-        cols = recipe["columns"]
+        cols = [dict(c) for c in recipe["columns"]]  # fitted values are written into this copy, not the caller's recipe
         features = [c for c in cols if c["action"] not in {"drop", "keep_key", "target"}]
+        share = int(recipe.get("test_share", 20))
+        require(0 <= share <= 50, 422, "invalid_recipe", "Keep the test share between 0 and 50%.")
         a = S.Identifier
         with self._write() as conn:
             # 1. de-duplicate (and drop missing targets) into a working table
@@ -767,19 +796,37 @@ class Datasets:
             conn.execute(S.SQL("CREATE TEMP TABLE _work AS SELECT * FROM (SELECT s.*, row_number() OVER (PARTITION BY {} ORDER BY {}) AS _rn "
                                "FROM {} s{}) d WHERE _rn = 1").format(part, order, src, where))
             after = conn.execute("SELECT count(*) FROM _work").fetchone()[0]
-            # 2. fit numeric scaling on the imputed, clipped values
+            # 2. split first, then fit every statistic (medians, outlier caps, scaling, categories, text PCA) on the
+            #    train rows only, so nothing about the test rows leaks into the features
+            conn.execute("ALTER TABLE _work ADD COLUMN _split text")
+            split_src = S.SQL("{}::text").format(a(key)) if key else S.SQL("w::text")  # no key: a hash of the row itself
+            conn.execute(S.SQL("UPDATE _work w SET _split = CASE WHEN abs(hashtext({})) % 100 < {} THEN 'test' ELSE 'train' END").format(
+                split_src, S.Literal(share)))
             fitted = {}
             for c in features:
                 n = a(c["name"])
                 if c["action"] == "numeric":
+                    med, lo, hi = conn.execute(S.SQL(
+                        "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY {0}), percentile_cont(0.01) WITHIN GROUP (ORDER BY {0}), "
+                        "percentile_cont(0.99) WITHIN GROUP (ORDER BY {0}) FROM _work WHERE _split = 'train'").format(n)).fetchone()
+                    if med is not None:
+                        c["impute"], c["clip"] = _plain(med), [_plain(lo), _plain(hi)]
                     lo, hi = c["clip"]
                     expr = S.SQL("LEAST(GREATEST(COALESCE({}::double precision, {}), {}), {})").format(
                         n, S.Literal(c["impute"]), S.Literal(lo), S.Literal(hi))
-                    mean, sd = conn.execute(S.SQL("SELECT avg({0}), stddev_pop({0}) FROM _work").format(expr)).fetchone()
-                    fitted[c["name"]] = {"mean": _plain(mean), "std": _plain(sd) or 1.0}
+                    mean, sd = conn.execute(S.SQL("SELECT avg({0}), stddev_pop({0}) FROM _work WHERE _split = 'train'").format(expr)).fetchone()
+                    fitted[c["name"]] = {"mean": _plain(mean), "std": _plain(sd) or 1.0, "median": c["impute"], "clip": c["clip"]}
                 elif c["action"] == "date":
-                    med = conn.execute(S.SQL("SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {0}::date) FROM _work").format(n)).fetchone()[0]
+                    med = conn.execute(S.SQL("SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY {0}::date) FROM _work "
+                                             "WHERE _split = 'train'").format(n)).fetchone()[0]
                     fitted[c["name"]] = {"median": _plain(med)}
+                elif c["action"] == "category":
+                    top = [r[0] for r in conn.execute(S.SQL(
+                        "SELECT lower(trim({0}::text)), count(*) FROM _work WHERE _split = 'train' AND {0} IS NOT NULL "
+                        "GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT {1}").format(n, S.Literal(max(1, len(c.get("categories") or []))))).fetchall()]
+                    if top:
+                        c["categories"] = top
+                    fitted[c["name"]] = {"categories": c["categories"]}
             # 3. write the prepared table
             select = []
             if key:
@@ -810,21 +857,13 @@ class Datasets:
                         names.append(col)
                 elif c["action"] == "category":
                     norm = S.SQL("lower(trim(COALESCE({}::text, 'unknown')))").format(n)
-                    used = set()
-                    for value in c["categories"]:
-                        col = (c["name"] + "__" + (re.sub(r"[^a-z0-9]+", "_", str(value).lower()).strip("_") or "blank"))[:60]
-                        if col in used:
-                            continue
-                        used.add(col)
-                        select.append(S.SQL("({} = {})::int AS {}").format(norm, S.Literal(value), a(col)))
-                        names.append(col)
-                    col = f"{c['name']}__other"[:60]
+                    onehot, col = onehot_names(c["name"], c["categories"])
+                    for value, vcol in onehot:
+                        select.append(S.SQL("({} = {})::int AS {}").format(norm, S.Literal(value), a(vcol)))
+                        names.append(vcol)
                     select.append(S.SQL("(NOT ({} = ANY({})))::int AS {}").format(norm, S.SQL("{}::text[]").format(S.Literal(c["categories"])), a(col)))
                     names.append(col)
-            share = int(recipe.get("test_share", 20))
-            split_key = a(key) if key else S.SQL("_rn")
-            select.append(S.SQL("CASE WHEN abs(hashtext({}::text)) % 100 < {} THEN 'test' ELSE 'train' END AS split").format(
-                split_key, S.Literal(share)))
+            select.append(S.SQL("_split AS split"))
             conn.execute(S.SQL("DROP TABLE IF EXISTS {}").format(out))
             conn.execute(S.SQL("CREATE TABLE {} AS SELECT {} FROM _work").format(out, S.SQL(", ").join(select)))
             if key:
@@ -838,7 +877,7 @@ class Datasets:
         result = {"table": f"{schema}.{out_name}", "source": table, "rows_before": recipe.get("rows_before"), "rows_after": after,
                   "train": train, "test": test, "features": names, "key": key, "target": target,
                   "dropped": [{"name": c["name"], "why": c["why"]} for c in cols if c["action"] == "drop"],
-                  "recipe": {**recipe, "fitted": fitted}, "prepared_at": time.time(), "by": actor}
+                  "recipe": {**recipe, "columns": cols, "fitted": fitted, "fitted_on": "train rows only"}, "prepared_at": time.time(), "by": actor}
         with self.store.transaction(SPACE) as conn:
             rec = self.store.record(conn, SPACE, "datasets", workspace)
             prepared = [p for p in (rec["data"].get("prepared") or []) if p["table"] != result["table"]] + [
@@ -847,6 +886,20 @@ class Datasets:
                            {**rec["data"], "prepared": prepared, f"recipe:{out_name}": result["recipe"]},
                            expected_version=rec["version"])
         return result
+
+
+def onehot_names(name: str, categories: list) -> tuple[list[tuple[object, str]], str]:
+    """([(category, column)], column for the rest). Unique even when a category is itself called "other"."""
+    cols, used = [], set()
+    for value in categories:
+        col = (name + "__" + (re.sub(r"[^a-z0-9]+", "_", str(value).lower()).strip("_") or "blank"))[:60]
+        if col not in used:
+            used.add(col)
+            cols.append((value, col))
+    rest, n = f"{name}__other"[:60], 2
+    while rest in used:  # Adult census: race has a category "Other"
+        rest, n = f"{name}__other_{n}"[:60], n + 1
+    return cols, rest
 
 
 def _fmt(v):
@@ -888,9 +941,9 @@ def python_recipe(recipe: dict) -> str:
                          "Copy them from the prepared table; they need the SIE server to recompute.")
         elif c["action"] == "category":
             lines.append(f"    s = df[{n!r}].fillna('unknown').astype(str).str.strip().str.lower()")
-            for v in c["categories"]:
-                col = (n + "__" + (re.sub(r"[^a-z0-9]+", "_", str(v).lower()).strip("_") or "blank"))[:60]
+            onehot, rest = onehot_names(n, c["categories"])
+            for v, col in onehot:
                 lines.append(f"    out[{col!r}] = (s == {v!r}).astype(int)")
-            lines.append(f"    out[{n + '__other'!r}] = (~s.isin({c['categories']!r})).astype(int)")
+            lines.append(f"    out[{rest!r}] = (~s.isin({c['categories']!r})).astype(int)")
     lines.append("    return out")
     return "\n".join(lines) + "\n"

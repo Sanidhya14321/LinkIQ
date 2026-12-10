@@ -190,7 +190,9 @@ def compile_plan(plan: dict, meta: dict) -> Compiled:
             parts = [col(f) for f in factors]
             if op not in ("count", "count_distinct"):
                 require(all(k in NUMERIC for _, k, _ in parts), 422, "not_numeric", f"{column} isn't a number.")
-            inner = S.SQL(" * ").join(p[0] for p in parts)
+            # real (float4) sums in float4 and casts to numeric with 6 significant digits (13771.28 -> 13771.3): use
+            # each value as stored in decimal (its shortest text form), so totals are exact
+            inner = S.SQL(" * ").join(S.SQL("{}::text::numeric").format(p[0]) if p[1] == "real" else p[0] for p in parts)
             expr = (S.SQL("count(DISTINCT {})").format(inner) if op == "count_distinct" else
                     S.SQL("round(({}({}))::numeric, 2)").format(S.SQL(op), inner) if op in ("sum", "avg") else
                     S.SQL("{}({})").format(S.SQL(op), inner))

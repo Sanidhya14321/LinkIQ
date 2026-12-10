@@ -25,8 +25,16 @@ function modal(html, onMount) {
 
 // ---------------------------------------------------------------- boot / auth
 async function boot() {
+  const invite = (location.hash.match(/^#invite=(liq_inv_[\w-]+)/) || [])[1];
+  if (invite) sessionStorage.setItem("linkiq:invite", invite);
   try { S.me = await api("GET", "/api/me"); } catch { S.me = null; }
   if (!S.me) return renderAuth(location.hash === "#login" ? "login" : "signup");
+  const code = sessionStorage.getItem("linkiq:invite");
+  if (code) {
+    sessionStorage.removeItem("linkiq:invite"); history.replaceState(null, "", location.pathname);
+    await guard(async () => { const r = await api("POST", "/api/invites/accept", {code}); toast(`You joined ${r.label} as ${r.role}.`);
+      S.ws = r.workspace; S.me = await api("GET", "/api/me"); });
+  }
   const ids = S.me.workspaces.map(w => w.id);
   if (!ids.includes(S.ws)) S.ws = ids[0] || null;
   await loadWorkspace();
@@ -73,7 +81,7 @@ function render() {
   $("#root").innerHTML = `<div class="shell">
     <aside class="side">
       <div class="brand"><span class="dot"></span>LinkIQ</div>
-      <button class="primary" id="newconn">+ Connect a database</button>
+      <button class="primary" id="newconn">+ Connect</button>
       <nav class="nav">${VIEWS.map(([k, l]) => `<button data-view="${k}" class="${S.view === k ? "on" : ""}">${l}</button>`).join("")}</nav>
       ${S.ws ? `<div><h4>Conversations</h4><div class="nav convs">
         <button data-newconv>+ New conversation</button>
@@ -86,9 +94,9 @@ function render() {
     </aside>
     <main>
       <div class="top">
-        ${me.workspaces.length ? `<select id="ws" aria-label="Workspace">${me.workspaces.map(w => `<option value="${w.id}" ${w.id === S.ws ? "selected" : ""}>${esc(w.label)}${w.kind === "dataset" ? " (dataset)" : ""} · ${w.role}</option>`).join("")}</select>` : ""}
+        ${me.workspaces.length ? `<select id="ws" aria-label="Workspace">${me.workspaces.map(w => `<option value="${w.id}" ${w.id === S.ws ? "selected" : ""}>${esc(w.label)}${w.kind === "dataset" ? " (dataset)" : w.kind === "system" ? " (system)" : ""} · ${w.role}</option>`).join("")}</select>` : ""}
         <div class="grow"></div>
-        ${ws ? `<span class="muted small">${ws.tables} shared table${ws.tables === 1 ? "" : "s"}</span>` : ""}
+        ${ws ? `<span class="muted small">${ws.kind === "system" ? `${ws.tools} tool${ws.tools === 1 ? "" : "s"} on` : `${ws.tables} shared table${ws.tables === 1 ? "" : "s"}`}</span>` : ""}
       </div>
       <div id="view"></div>
     </main>
@@ -106,9 +114,9 @@ function render() {
 
 function welcome() {
   $("#view").innerHTML = `<div class="card empty">
-    <h2>Connect your first database</h2>
-    <p>Paste a read-only PostgreSQL URL. LinkIQ reads the schema, withholds personal columns, and you can start asking.</p>
-    <button class="primary" id="go">Connect a database</button></div>
+    <h2>Connect your first database or system</h2>
+    <p>Paste a read-only PostgreSQL URL, or the HTTPS address of a system your company already runs (an MCP server or a REST API with an OpenAPI spec). LinkIQ withholds personal data, and you can start asking.</p>
+    <button class="primary" id="go">Connect</button></div>
     <div class="card"><h3>What happens when you connect</h3><ol class="steps">
       <li>LinkIQ lists the tables your login can read and the keys between them.</li>
       <li>Personal columns (emails, phones, addresses, names) are withheld, by name and by what their values look like (GLiNER on SIE).</li>
@@ -118,12 +126,18 @@ function welcome() {
 }
 
 function connectDialog() {
-  modal(`<h2>Connect a PostgreSQL database</h2>
+  modal(`<div class="tabs"><button class="on" data-tab="db">PostgreSQL database</button><button data-tab="sys">Company system (HTTPS)</button></div>
+    <div data-pane="sys" hidden>${systemForm()}</div>
+    <div data-pane="db"><h2>Connect a PostgreSQL database</h2>
     <form id="cf"><label for="cl">Name</label><input id="cl" name="label" placeholder="Sales warehouse" required>
     <label for="cu">Connection URL</label><input id="cu" name="url" placeholder="postgresql://reader@host:5432/db" required>
     <p class="small muted" style="margin-top:8px">Use a login that can only read. The URL is encrypted at rest and never shown again.</p>
-    <div class="row" style="margin-top:12px"><button class="primary" type="submit">Connect</button><button type="button" data-close>Cancel</button><span id="cs"></span></div></form>`,
-    bg => $("#cf", bg).onsubmit = e => {
+    <div class="row" style="margin-top:12px"><button class="primary" type="submit">Connect</button><button type="button" data-close>Cancel</button><span id="cs"></span></div></form></div>`,
+    bg => { bg.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
+      bg.querySelectorAll("[data-tab]").forEach(x => x.classList.toggle("on", x === b));
+      bg.querySelectorAll("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== b.dataset.tab); });
+    mountSystemForm(bg);
+    $("#cf", bg).onsubmit = e => {
       e.preventDefault();
       const f = Object.fromEntries(new FormData(e.target));
       $("#cs", bg).innerHTML = `<span class="spin"></span> <span class="small muted">Reading schema and checking for personal data…</span>`;
@@ -136,7 +150,130 @@ function connectDialog() {
         S.ws = r.id; S.conv = null; S.thread = []; S.view = "ask";
         S.me = await api("GET", "/api/me"); await loadWorkspace(); render();
       }).finally(() => { const s = $("#cs", bg); if (s) s.textContent = ""; });
-    });
+    }; });
+}
+
+// ---------------------------------------------------------------- company systems over HTTPS
+function systemForm() {
+  return `<h2>Connect a company system</h2>
+    <p class="small muted">Use the tools a system already has: an <b>MCP server</b> (Streamable HTTP) or a <b>REST API</b> with an OpenAPI 3 spec. Read-only tools are switched on; tools that change data stay off until an owner reviews them.</p>
+    <form id="sysf"><label for="sl">Name</label><input id="sl" name="label" placeholder="Helpdesk" required>
+    <label for="sk">Type</label><select id="sk" name="kind"><option value="mcp">MCP server</option><option value="openapi">REST API (OpenAPI spec)</option></select>
+    <label for="su" id="sul">MCP endpoint URL</label><input id="su" name="url" placeholder="https://tools.example.com/mcp" required>
+    <div id="sbase" hidden><label for="sb">API base URL (optional, if the spec doesn't say)</label><input id="sb" name="base_url" placeholder="https://api.example.com/v1"></div>
+    <label for="sa">Authentication</label><select id="sa" name="auth_type"><option value="bearer">Bearer token</option><option value="header">API key header</option><option value="basic">Username and password</option><option value="none">None</option></select>
+    <div id="sauth"></div>
+    <p class="small muted" style="margin-top:8px">HTTPS only. Credentials are encrypted at rest and never shown again. Use a key that can only read where possible.</p>
+    <div class="row" style="margin-top:12px"><button class="primary" type="submit">Connect system</button><button type="button" data-close>Cancel</button><span id="ss"></span></div></form>`;
+}
+
+function mountSystemForm(bg) {
+  const authFields = {bearer: `<label for="st">Token</label><input id="st" name="token" type="password" autocomplete="off" required>`,
+    header: `<div class="row"><div class="grow"><label for="sh">Header</label><input id="sh" name="header" value="X-API-Key" required></div>
+      <div class="grow"><label for="sv">Value</label><input id="sv" name="value" type="password" autocomplete="off" required></div></div>`,
+    basic: `<div class="row"><div class="grow"><label for="sn2">Username</label><input id="sn2" name="username" required></div>
+      <div class="grow"><label for="sp2">Password</label><input id="sp2" name="password" type="password" autocomplete="off" required></div></div>`, none: ""};
+  const sync = () => {
+    const openapi = $("#sk", bg).value === "openapi";
+    $("#sul", bg).textContent = openapi ? "OpenAPI spec URL (JSON)" : "MCP endpoint URL";
+    $("#su", bg).placeholder = openapi ? "https://api.example.com/openapi.json" : "https://tools.example.com/mcp";
+    $("#sbase", bg).hidden = !openapi;
+    $("#sauth", bg).innerHTML = authFields[$("#sa", bg).value];
+  };
+  $("#sk", bg).onchange = sync; $("#sa", bg).onchange = sync; sync();
+  $("#sysf", bg).onsubmit = e => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    const auth = {type: f.auth_type, token: f.token, header: f.header, value: f.value, username: f.username, password: f.password};
+    $("#ss", bg).innerHTML = `<span class="spin"></span> <span class="small muted">Reading the system's tools…</span>`;
+    guard(async () => {
+      const r = await api("POST", "/api/systems", {label: f.label, kind: f.kind, url: f.url, base_url: f.base_url || null, auth});
+      bg.remove();
+      toast(`Connected ${r.label}: ${r.tools} tools, ${r.enabled} read-only switched on${r.needs_review ? `, ${r.needs_review} that change data waiting for review` : ""}.`);
+      S.ws = r.id; S.conv = null; S.thread = []; S.view = r.needs_review ? "data" : "ask";
+      S.me = await api("GET", "/api/me"); await loadWorkspace(); render();
+    }).finally(() => { const s = $("#ss", bg); if (s) s.textContent = ""; });
+  };
+}
+
+/** Form fields for a tool's JSON schema; values prefilled. Objects and arrays are edited as JSON. */
+function fieldsHtml(schema, values = {}, prefix = "f") {
+  const props = schema?.properties || {}, req = new Set(schema?.required || []);
+  const names = Object.keys(props);
+  if (!names.length) return `<p class="small muted">This tool takes no inputs.</p>`;
+  return names.map(n => {
+    const p = props[n] || {}, v = values[n], id = `${prefix}-${n}`.replace(/[^\w-]/g, "_");
+    const lab = `<label for="${id}">${esc(n)}${req.has(n) ? " *" : ""}${p.description ? ` <span class="muted small">· ${esc(p.description)}</span>` : ""}</label>`;
+    const type = Array.isArray(p.type) ? p.type.find(t => t !== "null") : p.type;
+    if (p.enum) return lab + `<select id="${id}" data-arg="${esc(n)}" data-kind="enum">${req.has(n) ? "" : `<option value=""></option>`}${p.enum.map(o =>
+      `<option value="${esc(JSON.stringify(o))}" ${JSON.stringify(o) === JSON.stringify(v) ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+    if (type === "boolean") return lab + `<select id="${id}" data-arg="${esc(n)}" data-kind="boolean"><option value=""></option>
+      <option value="true" ${v === true ? "selected" : ""}>true</option><option value="false" ${v === false ? "selected" : ""}>false</option></select>`;
+    if (type === "integer" || type === "number") return lab + `<input id="${id}" data-arg="${esc(n)}" data-kind="${type}" type="number" ${type === "number" ? `step="any"` : ""} value="${v ?? ""}">`;
+    if (type === "object" || type === "array" || !type && p.properties) return lab + `<textarea id="${id}" data-arg="${esc(n)}" data-kind="json" rows="3" class="mono">${v != null ? esc(JSON.stringify(v, null, 1)) : ""}</textarea>`;
+    return lab + `<input id="${id}" data-arg="${esc(n)}" data-kind="string" value="${esc(v ?? "")}">`;
+  }).join("");
+}
+
+function readFields(el) {
+  const out = {};
+  el.querySelectorAll("[data-arg]").forEach(f => {
+    const raw = f.value.trim(); if (raw === "") return;
+    const k = f.dataset.kind;
+    out[f.dataset.arg] = k === "enum" ? JSON.parse(raw) : k === "boolean" ? raw === "true" : k === "integer" ? parseInt(raw, 10)
+      : k === "number" ? Number(raw) : k === "json" ? JSON.parse(raw) : raw;
+  });
+  return out;
+}
+
+async function runTool(name, args, opts = {}) {
+  return api("POST", `/api/workspaces/${S.ws}/system/call`, {tool: name, arguments: args, ...opts});
+}
+
+function viewSystem() {
+  const w = S.wsInfo, owner = w.role === "owner", sys = w.system;
+  $("#view").innerHTML = `<div class="grid3">
+      <div class="card stat"><b>${w.tools.length}</b><span class="muted small">tools offered</span></div>
+      <div class="card stat"><b>${w.tools.filter(t => t.enabled).length}</b><span class="muted small">switched on</span></div>
+      <div class="card stat"><b>${w.tools.filter(t => !t.read_only).length}</b><span class="muted small">may change data</span></div></div>
+    <div class="card"><div class="row"><h3 class="grow">${esc(w.label)}</h3>${owner ? `<button id="rf">Refresh tools</button>` : ""}</div>
+      <p class="small muted">${esc(sys.kind === "mcp" ? "MCP server" : "REST API")} · <span class="mono">${esc(sys.url)}</span>${sys.base ? ` · base <span class="mono">${esc(sys.base)}</span>` : ""} · ${esc(sys.server || "")} · auth: ${esc(sys.auth)}</p>
+      <p class="small muted">Ask in plain English on the Ask page: LinkIQ picks a tool, fills its inputs only with values from your question, and shows you the form whenever it would have to guess. Tools that change data always need your confirmation and never run from Claude or Cursor.</p></div>
+    ${w.tools.map((t, i) => `<div class="card"><div class="row"><h3 class="grow">${esc(t.title)} <span class="mono small muted">${esc(t.name)}</span></h3>
+      <span class="pill ${t.read_only ? "ok" : ""}">${t.read_only ? "read-only" : "may change data"}</span>
+      ${owner ? `<label class="small" style="margin:0"><input type="checkbox" data-en="${i}" ${t.enabled ? "checked" : ""}> on</label>` : `<span class="pill">${t.enabled ? "on" : "off"}</span>`}
+      ${t.enabled ? `<button class="small" data-try="${i}">Try</button>` : ""}</div>
+      <p class="small muted">${esc(t.description || "")}</p><div id="try-${i}"></div></div>`).join("")}
+    ${owner ? `<div class="card"><h3>Remove</h3><p class="small muted">Removes the connection and its stored credentials from LinkIQ. The system isn't touched.</p><button class="danger" id="rm">Remove ${esc(w.label)}</button></div>` : ""}`;
+  $("#rf")?.addEventListener("click", () => guard(async () => { const r = await api("POST", `/api/workspaces/${S.ws}/system/refresh`);
+    toast(`${r.tools.length} tools.`); await loadWorkspace(); render(); }));
+  document.querySelectorAll("[data-en]").forEach(b => b.onchange = () => guard(async () => {
+    const t = w.tools[+b.dataset.en];
+    let ack = false;
+    if (b.checked && !t.read_only) {
+      ack = confirm(`“${t.title}” may change data in ${w.label}. Let the team use it? Every call will still need confirmation, and it never runs from Claude or Cursor.`);
+      if (!ack) { b.checked = false; return; }
+    }
+    await api("PATCH", `/api/workspaces/${S.ws}/system/tools`, {name: t.name, enabled: b.checked, acknowledge: ack});
+    S.me = await api("GET", "/api/me"); await loadWorkspace(); render();
+  }).catch(() => { b.checked = !b.checked; }));
+  document.querySelectorAll("[data-try]").forEach(b => b.onclick = () => {
+    const i = +b.dataset.try, t = w.tools[i], box = $(`#try-${i}`);
+    box.innerHTML = `<form data-tf>${fieldsHtml(t.input_schema, {}, `t${i}`)}<div class="row" style="margin-top:10px"><button class="primary" type="submit">${t.read_only ? "Run" : "Confirm and run"}</button></div><div data-out></div></form>`;
+    $("[data-tf]", box).onsubmit = e => { e.preventDefault(); guard(async () => {
+      if (!t.read_only && !confirm(`Run “${t.title}”? It may change data in ${w.label}.`)) return;
+      const r = await runTool(t.name, readFields(box), {confirmed: !t.read_only});
+      $("[data-out]", box).innerHTML = `<p>${esc(narrate({result: {rows: r.rows}}))}</p>${tableHtml(r.columns, r.rows)}${resultNotes(r)}`;
+    }); };
+  });
+  $("#rm")?.addEventListener("click", () => { if (confirm(`Remove ${w.label} from LinkIQ?`)) guard(async () => {
+    await api("DELETE", `/api/workspaces/${S.ws}`); S.conv = null; S.thread = []; S.me = await api("GET", "/api/me");
+    S.ws = S.me.workspaces[0]?.id || null; await loadWorkspace(); render(); }); });
+}
+
+function resultNotes(r) {
+  return `${r.withheld_columns?.length ? `<p class="small muted">Withheld as personal data: ${r.withheld_columns.map(esc).join(", ")}</p>` : ""}${
+    r.masked?.length ? `<p class="small muted">Personal details masked inside: ${r.masked.map(esc).join(", ")}</p>` : ""}`;
 }
 
 // ---------------------------------------------------------------- ask
@@ -164,26 +301,39 @@ function turnHtml(t, i) {
   const kind = t.kind;
   if (kind === "answer") {
     const asTable = S.style === "table" || (t.rows.length > 1 && t.columns.length > 2);
-    const sentence = narrate({result: {rows: t.rows}});
+    // tool results are records (tickets, accounts): a count reads better than a ranking of their numeric columns
+    const text = t.tool && t.rows.length === 1 && t.columns.length === 1 && typeof t.rows[0][t.columns[0]] === "string"
+      ? t.rows[0][t.columns[0]] : null;  // a tool that answers in prose (wiki pages, summaries)
+    const sentence = text != null ? `“${t.tool.title}” answered:` : t.tool && t.columns.length > 2
+      ? `${t.rows.length} result${t.rows.length === 1 ? "" : "s"} from “${t.tool.title}”.` : narrate({result: {rows: t.rows}});
     const withheld = Object.entries(t.withheld || {}).flatMap(([tb, cs]) => cs.map(c => `${tb.split(".")[1]}.${c}`));
     body = `${t.interpreted ? `<div class="understood">Understood as: “${esc(t.interpreted)}”</div>` : ""}
       <div class="answer">${esc(sentence)}${t.capped ? ` <span class="muted small">(first ${t.rows.length} rows)</span>` : ""}</div>
-      ${asTable || t.rows.length > 1 ? `<details ${asTable ? "open" : ""}><summary>${t.rows.length} row${t.rows.length === 1 ? "" : "s"}</summary>${tableHtml(t.columns, t.rows)}</details>` : ""}
+      ${text != null ? `<div class="tooltext">${esc(text)}</div>` : ""}
+      ${text == null && (asTable || t.rows.length > 1) ? `<details ${asTable ? "open" : ""}><summary>${t.rows.length} row${t.rows.length === 1 ? "" : "s"}</summary>${tableHtml(t.columns, t.rows)}</details>` : ""}
       <div class="meta">
         ${t.sources.map(s => `<span class="pill">${esc(s.table)}${s.rows != null ? ` · ${fmtNum(s.rows)} rows` : ""}</span>`).join("")}
         <span class="pill">${PLANNED[t.planner] || "planned by rules"} · ${t.ms} ms</span>
         ${t.masked?.length ? `<span class="pill" title="Emails, phone numbers and similar spans inside these columns are masked">${t.masked.length} column${t.masked.length === 1 ? "" : "s"} masked</span>` : ""}
         ${withheld.length ? `<span class="pill" title="${esc(withheld.join(", "))}">${withheld.length} personal column${withheld.length === 1 ? "" : "s"} withheld</span>` : ""}
       </div>
-      <details><summary>SQL that ran (read-only)</summary><pre>${esc(t.sql)}</pre></details>
+      ${t.tool ? `<details><summary>Tool call that ran</summary><pre>${esc(t.call)}\n${esc(JSON.stringify(t.tool.arguments, null, 2))}</pre></details>`
+        : `<details><summary>SQL that ran (read-only)</summary><pre>${esc(t.sql)}</pre></details>`}
       <details><summary>How LinkIQ answered</summary>${traceHtml(t.trace)}</details>
       <div class="row" style="margin-top:8px">
-        ${S.wsInfo?.role === "owner" ? `<button class="small" data-save="${i}">Save as a tool</button>` : ""}
+        ${S.wsInfo?.role === "owner" && !t.tool ? `<button class="small" data-save="${i}">Save as a tool</button>` : ""}
         <button class="small" data-csv="${i}">Download CSV</button>
-        <button class="small" data-good="${i}" title="Mark as right: reused for this question and given to the small LLM as an example">${t.helpful ? "✓ Marked helpful" : "👍 Helpful"}</button>
-        <button class="small" data-insight="${i}" title="One sentence from the small LLM, shown only if every number in it is in these rows">Takeaway</button>
+        ${t.tool ? "" : `<button class="small" data-good="${i}" title="Mark as right: reused for this question and given to the small LLM as an example">${t.helpful ? "✓ Marked helpful" : "👍 Helpful"}</button>
+        <button class="small" data-insight="${i}" title="One sentence from the small LLM, shown only if every number in it is in these rows">Takeaway</button>`}
       </div>
       ${t.insight ? `<div class="okbox small" style="margin-top:8px">${esc(t.insight)} <span class="muted">· numbers checked against the rows</span></div>` : ""}`;
+  } else if (kind === "confirm") {
+    body = `<div class="answer">${esc(t.message)}</div>
+      <form data-cf="${i}" class="card" style="margin-top:10px"><h3>${esc(t.tool.title)} <span class="pill ${t.tool.read_only ? "ok" : ""}">${t.tool.read_only ? "read-only" : "not marked read-only"}</span></h3>
+        ${fieldsHtml(t.tool.input_schema, t.arguments, `c${i}`)}
+        <div class="row" style="margin-top:10px"><button class="primary" type="submit">${t.tool.read_only ? "Run" : "Confirm and run"}</button></div></form>
+      ${t.alternatives?.length > 1 ? `<p class="small muted">Other tools: ${t.alternatives.slice(1).map(a => `<button class="link" data-alt="${i}:${esc(a.name)}">${esc(a.title)}</button>`).join(" · ")}</p>` : ""}
+      ${t.trace?.length ? `<details><summary>How LinkIQ decided</summary>${traceHtml(t.trace)}</details>` : ""}`;
   } else {
     body = `${t.interpreted ? `<div class="understood">Understood as: “${esc(t.interpreted)}”</div>` : ""}<div class="answer">${esc(t.message)}</div>
       ${t.kind === "unlock" ? (t.can_unlock ? `<div class="row" style="margin-top:10px"><button class="primary" data-unlock="${esc(t.table)}">Share ${esc(t.table)} and ask again</button></div>` : `<p class="small muted">Ask an owner of this workspace to share it.</p>`) : ""}
@@ -202,14 +352,28 @@ function viewAsk() {
       <button class="small" id="ren">Rename</button><button class="small danger" id="del">Delete</button>
       <select id="style" style="width:auto"><option value="text">Answers as text</option><option value="table" ${S.style === "table" ? "selected" : ""}>Answers as tables</option></select></div>` : ""}
     ${empty ? `<div class="empty"><h2>Ask ${esc(S.wsInfo?.label || "your data")} anything</h2>
-      <p>Plain English. LinkIQ picks the tables, writes safe SQL and shows its work.</p></div>` : ""}
+      <p>${S.wsInfo?.kind === "system" ? "Plain English. LinkIQ picks one of this system's tools, fills it only with values from your question and shows its work." : "Plain English. LinkIQ picks the tables, writes safe SQL and shows its work."}</p></div>` : ""}
     <div class="thread">${S.thread.map(turnHtml).join("")}</div>
     <div class="composer"><div style="max-width:1020px">
       ${S.suggestions.length && empty ? `<div class="chips" style="margin-bottom:8px">${S.suggestions.map(s => `<button data-ask="${esc(s)}">${esc(s)}</button>`).join("")}</div>` : ""}
-      <form id="askf"><input id="qi" placeholder="${S.thread.length ? "Ask a follow-up: “only Brazil”, “by year instead”, “top 5”…" : "e.g. top 5 genres by revenue"}" autocomplete="off" maxlength="500">
+      <form id="askf"><input id="qi" placeholder="${S.wsInfo?.kind === "system" ? `e.g. ${(S.wsInfo.tools.find(x => x.enabled) || {title: "ask what its tools can answer"}).title.replace(/\.$/, "").toLowerCase()}…` : S.thread.length ? "Ask a follow-up: “only Brazil”, “by year instead”, “top 5”…" : "e.g. top 5 genres by revenue"}" autocomplete="off" maxlength="500">
       <button class="primary" type="submit" ${S.busy ? "disabled" : ""}>${S.busy ? `<span class="spin"></span>` : "Ask"}</button></form></div></div>`;
   $("#askf").onsubmit = e => { e.preventDefault(); const q = $("#qi").value.trim(); if (q) ask(q); };
   document.querySelectorAll("[data-ask]").forEach(b => b.onclick = () => ask(b.dataset.ask));
+  document.querySelectorAll("[data-cf]").forEach(f => f.onsubmit = e => { e.preventDefault();
+    const i = +f.dataset.cf, t = S.thread[i];
+    let args; try { args = readFields(f); } catch { return toast("One of the JSON inputs isn't valid JSON."); }
+    if (!t.tool.read_only && !confirm(`Run “${t.tool.title}”? It may change data.`)) return;
+    guard(async () => {
+      const r = await runTool(t.tool.name, args, {question: t.question, conversation: S.conv, confirmed: true});
+      S.thread[i] = r; render();
+    });
+  });
+  document.querySelectorAll("[data-alt]").forEach(b => b.onclick = () => {
+    const [i, name] = [+b.dataset.alt.split(":")[0], b.dataset.alt.split(":").slice(1).join(":")];
+    const tool = S.wsInfo.tools.find(x => x.name === name); if (!tool) return;
+    Object.assign(S.thread[i], {tool, arguments: {}, message: `Fill in “${tool.title}” and run it.`}); viewAsk();
+  });
   document.querySelectorAll("[data-save]").forEach(b => b.onclick = () => saveTool(S.thread[+b.dataset.save]));
   document.querySelectorAll("[data-csv]").forEach(b => b.onclick = () => downloadRows(S.thread[+b.dataset.csv]));
   document.querySelectorAll("[data-choice]").forEach(b => b.onclick = () => {
@@ -244,7 +408,7 @@ function viewAsk() {
 }
 
 const PLANNED = {llm: "planned by small LLM", rules: "planned by rules", memory: "reused a plan (SIE encode)",
-  slots: "planned from GLiNER2 slots", choice: "your choice"};
+  slots: "planned from GLiNER2 slots", choice: "your choice", tool: "ran a system tool"};
 
 async function ask(question, choice) {
   if (S.busy) return;
@@ -291,6 +455,7 @@ function summarize() {
 
 // ---------------------------------------------------------------- search
 function viewSearch() {
+  if (S.wsInfo?.kind === "system") { $("#view").innerHTML = `<div class="card"><h2>Search</h2><p>Search covers databases and datasets. For ${esc(S.wsInfo.label)}, ask on the Ask page or try its tools on the Data page.</p></div>`; return; }
   $("#view").innerHTML = `<div class="card"><h2>Search by meaning and exact words</h2>
     <p class="muted small">Every non-personal text column is embedded twice on Superlinked SIE: dense vectors for meaning, sparse vectors for exact words and names. The two rankings are fused, then a cross-encoder reranks the best. Try “songs about love”, “AC/DC” or “Op. 27”.</p>
     <form id="sf" class="row"><input id="sq" class="grow" placeholder="What are you looking for?" style="width:auto">
@@ -315,6 +480,7 @@ function viewSearch() {
 // ---------------------------------------------------------------- data
 function viewData() {
   const w = S.wsInfo; if (!w) return;
+  if (w.kind === "system") return viewSystem();
   const withheld = w.tables.reduce((n, t) => n + t.columns.filter(c => c.withheld).length, 0);
   $("#view").innerHTML = `
     <div class="grid3">
@@ -470,12 +636,18 @@ function viewTeam() {
     <form id="inv" class="row"><input name="email" type="email" placeholder="colleague@company.com" required class="grow" style="width:auto">
     <select name="role" style="width:auto"><option value="analyst">Analyst: ask, search, export</option><option value="owner">Owner: also connect, share, build, invite</option></select>
     <button class="primary" type="submit">Send invite</button></form>
-    <p class="small muted" style="margin-top:8px">They get access the moment they sign up with that email. Personal columns stay withheld for everyone.</p></div>
+    <p class="small muted" style="margin-top:8px">LinkIQ makes a one-time invite link. Send it to them: it works only when they sign in with that email. Personal columns stay withheld for everyone.</p><div id="invlink"></div></div>
     <div class="card"><table><thead><tr><th>Person</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
     ${w.members.map(m => `<tr><td>${esc(m.name || m.email)}<br><span class="small muted">${esc(m.email)}</span></td><td>${m.role}</td>
-      <td class="small">${m.user_id ? "Active" : "Invited"}</td><td>${m.email !== S.me.email ? `<button class="small danger" data-rmm="${esc(m.email)}">Remove</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+      <td class="small">${m.status === "active" ? "Active" : "Invited (link not used yet)"}</td><td>${m.email !== S.me.email ? `<button class="small danger" data-rmm="${esc(m.email)}">Remove</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
   $("#inv").onsubmit = e => { e.preventDefault(); guard(async () => { const f = Object.fromEntries(new FormData(e.target));
-    await api("POST", `/api/workspaces/${S.ws}/members`, f); toast(`Invited ${f.email}.`); await loadWorkspace(); render(); }); };
+    const r = await api("POST", `/api/workspaces/${S.ws}/members`, f);
+    if (r.code) {
+      const link = `${location.origin}/#invite=${r.code}`;
+      await loadWorkspace(); render();
+      $("#invlink").innerHTML = `<div class="okbox">Send this link to ${esc(r.email)}. It's shown once and works only for that email.<pre id="il">${esc(link)}</pre><button id="cpl">Copy link</button></div>`;
+      $("#cpl").onclick = () => { navigator.clipboard.writeText(link); toast("Copied."); };
+    } else { toast(`${f.email} is now ${r.role}.`); await loadWorkspace(); render(); } }); };
   document.querySelectorAll("[data-rmm]").forEach(b => b.onclick = () => guard(async () => {
     await api("DELETE", `/api/workspaces/${S.ws}/members/${encodeURIComponent(b.dataset.rmm)}`); await loadWorkspace(); render(); }));
 }
@@ -516,7 +688,7 @@ async function viewAI() {
   const cfg = tok => JSON.stringify({mcpServers: {linkiq: {command: "/ABSOLUTE/PATH/TO/LinkIQ/.venv/bin/python", args: ["-m", "linkiq.mcp_server"],
     env: {LINKIQ_URL: location.origin, LINKIQ_TOKEN: tok}}}}, null, 2);
   $("#view").innerHTML = `<div class="card"><h2>Use LinkIQ from Claude or Cursor</h2>
-    <p class="muted small">LinkIQ runs an MCP server with nine tools: <span class="mono">workspaces, describe, ask, search, find_columns, match_values, suggest_questions, saved_tools, run_saved_tool</span>. It uses a personal token that can only read: the AI sees exactly what you can see, and every question is in Activity.</p>
+    <p class="muted small">LinkIQ runs an MCP server with eleven tools: <span class="mono">workspaces, describe, ask, search, find_columns, match_values, suggest_questions, saved_tools, run_saved_tool, system_tools, call_system_tool</span>. It uses a personal token that can only read: the AI sees exactly what you can see, and every question is in Activity.</p>
     <button class="primary" id="mk">Create a token</button><div id="tk"></div></div>
     <div class="card"><h3>Your tokens</h3>${toks.length ? `<table><tbody>${toks.map(t => `<tr><td>${esc(t.label)}</td><td class="small muted">${new Date(t.created * 1000).toLocaleDateString()}</td><td><button class="small danger" data-rv="${t.id}">Revoke</button></td></tr>`).join("")}</tbody></table>` : `<p class="muted small">None yet.</p>`}</div>`;
   $("#mk").onclick = () => guard(async () => {

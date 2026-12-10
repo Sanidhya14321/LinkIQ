@@ -1,0 +1,112 @@
+{
+ "passed": 12,
+ "total": 12,
+ "checks": [
+  {
+   "check": "notes is a masked column",
+   "ok": true,
+   "evidence": {
+    "public.tickets": [
+     "notes"
+    ]
+   }
+  },
+  {
+   "check": "CSV export masks emails and phones inside notes",
+   "ok": true,
+   "evidence": {
+    "bytes": 3823,
+    "masked_spans": 3
+   }
+  },
+  {
+   "check": "value lookup (MCP match_values) skips masked columns",
+   "ok": true,
+   "evidence": [
+    "cat=login",
+    "cat=billing",
+    "cat=shipping",
+    "ctry=Germany"
+   ]
+  },
+  {
+   "check": "masked values aren't stored in LinkIQ's own store",
+   "ok": true,
+   "evidence": {
+    "meta_bytes": 1184
+   }
+  },
+  {
+   "check": "dataset copies carry masked notes, not the raw ones",
+   "ok": true,
+   "evidence": {
+    "rows": 50,
+    "sample": "Customer asked to be called back at [phone number] about the refund"
+   }
+  },
+  {
+   "check": "ML scaling fitted on train rows (train mean 0, sd 1)",
+   "ok": true,
+   "evidence": {
+    "train_mean": -0.0,
+    "train_sd": 1.0,
+    "train": 42,
+    "test": 8
+   }
+  },
+  {
+   "check": "Python recipe reproduces the train-fitted values",
+   "ok": true,
+   "evidence": {
+    "lines": 29
+   }
+  },
+  {
+   "check": "search index has one entry per row (primary-key identity)",
+   "ok": true,
+   "evidence": {
+    "state": "ready",
+    "rows": 50,
+    "encoded": 50,
+    "removed": 0,
+    "seconds": 1.5,
+    "sparse": true
+   }
+  },
+  {
+   "check": "signing up with an invited email alone grants nothing",
+   "ok": true,
+   "evidence": {
+    "status": "pending"
+   }
+  },
+  {
+   "check": "the link alone grants nothing",
+   "ok": true,
+   "evidence": {
+    "error": {
+     "code": "wrong_account",
+     "message": "This invitation is for another email address. Sign in as that person to accept it."
+    }
+   }
+  },
+  {
+   "check": "link + invited email joins the workspace",
+   "ok": true,
+   "evidence": {
+    "workspace": "tickets_5",
+    "label": "Tickets",
+    "role": "analyst"
+   }
+  },
+  {
+   "check": "health answers while a slow connect is running",
+   "ok": true,
+   "evidence": {
+    "health_ms": 16,
+    "slow_connect_s": 8.0,
+    "slow_status": 422
+   }
+  }
+ ]
+}

@@ -8,3 +8,4 @@ sie*.log
 node_modules/
 *.log
 *.egg-info/
+.data/

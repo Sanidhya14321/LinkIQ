@@ -192,6 +192,8 @@ def find_columns(sie, meta: dict, text: str, k: int = 8) -> list[dict]:
             typ = meta.get("types", {}).get(t, {}).get(c["name"], {}).get("type", "")
             docs.append(f"{t.split('.')[-1].replace('_', ' ')} {c['name'].replace('_', ' ')} {typ}".strip())
             refs.append({"table": t, "column": c["name"], "type": c["type"], "means": typ or None})
+    if not docs:
+        return []
     vecs = np.vstack([sie.encode(docs[i:i + 256], is_query=False) for i in range(0, len(docs), 256)])
     q = sie.encode([text], is_query=True)[0]
     sims = vecs @ q
@@ -199,8 +201,9 @@ def find_columns(sie, meta: dict, text: str, k: int = 8) -> list[dict]:
 
 
 def match_values(sie, meta: dict, text: str, k: int = 8) -> list[dict]:
+    from .workspaces import hidden
     items = [(t, c, v) for t, cols in meta.get("values", {}).items() for c, vals in cols.items()
-             if c not in meta["pii"].get(t, []) for v in vals]
+             if c not in hidden(meta, t) for v in vals]
     if not items:
         return []
     exact = [i for i in items if i[2].lower() == text.lower()]

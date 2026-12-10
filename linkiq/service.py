@@ -7,15 +7,12 @@ import threading
 import time
 import uuid
 
-import numpy as np
-
 from .auth import Denied, Who, require
 from .planner import Planner
 from .query import compile_plan, run
 from .sie import SIE
 from .store import Store
 from .workspaces import Workspaces
-
 
 
 class Service:
@@ -28,6 +25,8 @@ class Service:
         self.index = SearchIndex(store, workspaces, sie, mask=getattr(workspaces, "mask_values", None))
         self._search: dict[str, dict] = {}
         self._search_lock = threading.Lock()
+        from .systems import Systems
+        self.systems = Systems(store, workspaces, sie)
 
     # --- ask ------------------------------------------------------------------------------------------------------
     def _mask(self, ws: str, meta: dict, result: dict) -> dict:
@@ -51,6 +50,8 @@ class Service:
             require(conv and conv["workspace"] == ws, 404, "no_conversation", "That conversation isn't yours or is in another workspace.")
         started = time.perf_counter()
         w = self.ws.get(ws)
+        if w["kind"] == "system":
+            return self._ask_system(who, ws, w, question, conversation, started)
         turns = self.store.all("SELECT question, response FROM turns WHERE conversation=? ORDER BY created DESC LIMIT 4",
                                (conversation,)) if conversation else []
         history = []
@@ -114,6 +115,59 @@ class Service:
         self.store.audit(ws, who.id, "ask", out["kind"], question=question[:200], planner=res.planner,
                          rows=len(out.get("rows", [])), ms=out["ms"], via=who.via)
         return out
+
+    # --- company systems over HTTPS (systems.py) -----------------------------------------------------------------
+    def _ask_system(self, who: Who, ws: str, w: dict, question: str, conversation: str | None, started: float) -> dict:
+        from .planner import PERSONAL_ASK
+        out = {"question": question, "interpreted": None, "trace": [], "planner": "tool", "workspace": ws, "workspace_label": w["label"]}
+        if m := PERSONAL_ASK.search(question):
+            out |= {"kind": "refusal", "message": f"{m.group(1).capitalize()} is personal data, so LinkIQ withholds it from every answer."}
+            out["trace"].append({"step": "guard", "how": "rule", "result": "personal data refused"})
+        else:
+            p = self.systems.plan(w, question, out["trace"])
+            if p["kind"] == "call":
+                try:
+                    out |= self._tool_answer(who, ws, w, p["tool"]["name"], p["arguments"], out["trace"])
+                except Denied as exc:
+                    out |= {"kind": "error" if exc.status >= 500 else "clarify", "message": exc.message}
+            else:
+                out |= p
+        return self._finish_system_turn(who, ws, conversation, question, out, started)
+
+    def _tool_answer(self, who: Who, ws: str, w: dict, name: str, args: dict, trace: list, confirmed: bool = False) -> dict:
+        result = self.systems.call(who, ws, name, args, confirmed=confirmed)
+        trace.append({"step": "call", "how": result["call"], "ms": result["call_ms"]})
+        return {"kind": "answer", **result, "sql": None, "sources": [{"table": f"{w['label']} · {result['tool']['title']}", "rows": None}],
+                "withheld": {result["tool"]["title"]: result["withheld_columns"]} if result["withheld_columns"] else {}}
+
+    def _finish_system_turn(self, who, ws, conversation, question, out, started) -> dict:
+        out["ms"] = round((time.perf_counter() - started) * 1000)
+        if conversation:
+            conv = self.store.one("SELECT * FROM conversations WHERE id=? AND user_id=?", (conversation, who.id))
+            require(conv and conv["workspace"] == ws, 404, "no_conversation", "That conversation isn't yours or is in another workspace.")
+        out["conversation"] = self._save_turn(who, ws, conversation, question, out)
+        self.store.audit(ws, who.id, "ask", out["kind"], question=question[:200], planner="tool",
+                         tool=(out.get("tool") or {}).get("name"), rows=len(out.get("rows", [])), ms=out["ms"], via=who.via)
+        return out
+
+    def call_tool(self, who: Who, ws: str, name: str, args: dict | None, question: str = "", conversation: str | None = None,
+                  confirmed: bool = False) -> dict:
+        """Run a system tool the person filled in or confirmed. With a question, the answer joins the conversation."""
+        require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+        w = self.ws.get(ws)
+        require(w["kind"] == "system", 404, "not_a_system", "That workspace isn't a connected system.")
+        if conversation:
+            conv = self.store.one("SELECT * FROM conversations WHERE id=? AND user_id=?", (conversation, who.id))
+            require(conv and conv["workspace"] == ws, 404, "no_conversation", "That conversation isn't yours or is in another workspace.")
+        started = time.perf_counter()
+        trace = [{"step": "plan", "how": "inputs checked and confirmed by you" if confirmed else "inputs filled in by you"}]
+        out = {"question": question or name, "interpreted": None, "trace": trace, "planner": "tool", "workspace": ws,
+               "workspace_label": w["label"]}
+        out |= self._tool_answer(who, ws, w, name, args or {}, trace, confirmed=confirmed)
+        if not question:
+            out["ms"] = round((time.perf_counter() - started) * 1000)
+            return out
+        return self._finish_system_turn(who, ws, conversation, question, out, started)
 
     def _save_turn(self, who: Who, ws: str, conversation: str | None, question: str, out: dict) -> str:
         now = time.time()
@@ -189,6 +243,7 @@ class Service:
         query = (query or "").strip()
         require(0 < len(query) <= 200, 422, "invalid_query", "Search for up to 200 characters.")
         require(mode in ("hybrid", "dense", "sparse"), 422, "invalid_mode", "Mode is hybrid, dense or sparse.")
+        require(self.ws.get(ws)["kind"] != "system", 422, "not_searchable", "Search covers databases and datasets. Ask a system instead.")
         require(self.sie.ready(), 503, "sie_down", "Search needs the SIE server (make sie).")
         out = self.index.search(ws, query, limit, mode)
         self.store.audit(ws, who.id, "search", query=query[:120], hits=len(out["hits"]), via=who.via)
@@ -197,7 +252,10 @@ class Service:
     # --- suggestions (SIE rerank) --------------------------------------------------------------------------------
     def suggestions(self, who: Who, ws: str, context: str = "") -> list[str]:
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
-        meta = self.ws.get(ws)["meta"]
+        w = self.ws.get(ws)
+        meta = w["meta"]
+        if w["kind"] == "system":  # a system's suggestions are its enabled tools
+            return [t["title"] for t in meta.get("tools", []) if t.get("enabled")][:6]
         pool = list(dict.fromkeys(self._candidates(ws, meta) + [t["question"] for t in self.saved_tools(who, ws)]))
         if not context:
             last = self.store.one("SELECT t.question FROM turns t JOIN conversations c ON c.id=t.conversation "
@@ -306,7 +364,9 @@ class Service:
             require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
             meta = self.ws.get(ws)["meta"]
             require(table in meta["shared"], 404, "no_table", f"{table} isn't shared in {ws}.")
-            sides.append({"url": self.ws.url(ws), "table": table, "pii": meta["pii"].get(table, []),
+            from .workspaces import hidden
+            # masked columns are left out too: join suggestions show example values side by side
+            sides.append({"url": self.ws.url(ws), "table": table, "pii": sorted(hidden(meta, table)),
                           "columns": [(c["name"], c["type"]) for c in meta["tables"][table]]})
         return join_suggestions(self.sie, *sides)
 

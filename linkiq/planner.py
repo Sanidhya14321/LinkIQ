@@ -44,6 +44,12 @@ CMP_OPS = {"above": ">", "over": ">", "more than": ">", "greater than": ">", "at
            "less than": "<", "at most": "<=", "=": "=", ">=": ">=", "<=": "<=", ">": ">", "<": "<"}
 WHICH = re.compile(r"^\s*(?:which|what)\s+([a-z][a-z ]{1,40}?)\s+(?:has|have|had|is|are|was|were|brings?|makes?|earns?|sells?|"
                    r"generates?|gets?|got|spends?|spent|sold|buys?|bought|leads?)\b", re.I)
+WHICH_MOST = re.compile(r"^\s*(?:which|what)\s+([a-z][a-z ]{1,40}?)\s+[a-z]+\s+(?:the\s+)?(?:most|least|fewest|highest|lowest|biggest|largest)\b", re.I)
+SHORT_WORDS = {"in", "on", "at", "or", "an", "as", "by", "of", "to", "is", "it", "me", "my", "we", "us", "he", "do", "be", "no",
+               "so", "up", "go", "id", "ok", "hi", "oh", "am", "all", "and", "any", "are", "for", "the", "who", "how", "per", "top",
+               "new", "not", "one", "out", "was", "has", "had", "can", "may", "own"}
+GENERIC_COLUMN_WORDS = {"total", "name", "id", "title", "label", "year", "date", "month", "day", "week", "quarter", "count",
+                        "number", "value", "type", "code", "time"}
 YEAR = re.compile(r"\b(19[5-9]\d|20[0-4]\d)\b")
 MONEY = {"revenue", "sales", "spend", "spent", "income", "turnover", "gmv", "billing", "billed", "earnings", "value", "amount", "total", "payout", "payouts", "paid", "cost", "price"}
 STOP = {"the", "a", "an", "of", "in", "for", "by", "per", "and", "or", "to", "what", "is", "are", "show", "me", "give",
@@ -160,10 +166,13 @@ class Planner:
             for c, values in meta.get("values", {}).get(t, {}).items():
                 pool.extend((t, c, v) for v in values)
         for t, c, v in sorted(pool, key=lambda x: -len(x[2])):
-            if len(v) >= 2 and re.search(rf"(?<![a-z0-9]){re.escape(v.lower())}(?![a-z0-9])", q):
-                if any(v.lower() in f["value"].lower() and (f["table"], f["column"]) != (t, c) or
-                       v.lower() in f["value"].lower() and v.lower() != f["value"].lower()
-                       for f in found if isinstance(f["value"], str)):
+            if len(v) >= 2 and re.search(rf"(?<![a-z0-9]){re.escape(v.lower())}(?![a-z0-9])", q) and \
+                    (v.lower() not in SHORT_WORDS or re.search(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])", question)):
+                same = next((f for f in found if isinstance(f["value"], str) and f["value"].lower() == v.lower()), None)
+                if same is not None:  # the same value in another column: an alternative, the nearest one is used
+                    same.setdefault("alts", []).append((t, c))
+                    continue
+                if any(v.lower() in f["value"].lower() for f in found if isinstance(f["value"], str)):
                     continue  # "United States" already matched: don't also match "States"
                 found.append({"table": t, "column": c, "op": "=", "value": v})
         spans = self.sie.safe(self.sie.entities, question, ["country", "city", "place", "person", "organization",
@@ -220,7 +229,7 @@ class Planner:
             if g:
                 grain = grain or g.group(1)
                 dims_text.remove(part)
-        which = WHICH.search(question) if not dims_text and not top else None
+        which = (WHICH.search(question) or WHICH_MOST.search(question)) if not dims_text and not top else None
         if which:  # "which media format brings in the most money" ranks media formats
             dims_text = [which.group(1)]
             measure_text_override = question[which.end():]
@@ -237,6 +246,13 @@ class Planner:
         if op == "count" and (m := COUNT.search(q)):  # "how many tracks per genre": count rows of track
             noun = [stem(w) for w in words(re.split(r"\b(?:by|per|in|for|with|from|across)\b", q[m.end():])[0])]
         mwords = [stem(w) for w in re.findall(r"[a-z0-9]+", measure_text.lower()) if w not in STOP or w == "total"]
+        if op == "sum" and RANKING.search(q) and not set(mwords) & MONEY_STEMS:
+            # "which country has the most customers": rows of a table are counted, not summed
+            tnames = {stem(x) for t in sch.tables for x in t.split(".", 1)[1].split("_")}
+            measures = {stem(x) for t in sch.tables for c, k in sch.tables[t].items() if k in NUMERIC and not c.endswith("_id")
+                        and c != "id" for x in c.split("_")}
+            if hit := [w for w in mwords if w in tnames and w not in measures]:  # "population" is a measure: sum it
+                op, noun = "count", hit
 
         def reachable(base: str) -> list[str]:
             out = [base]
@@ -248,6 +264,8 @@ class Planner:
                     except Denied:
                         pass
             return out
+
+        reachable.path = sch.path  # _build picks the nearest column for a value
 
         def numeric_cols(t: str) -> list[str]:
             return [c for c, k in sch.tables[t].items() if k in NUMERIC and not c.endswith("_id") and c not in sch.pii.get(t, set())]
@@ -302,9 +320,17 @@ class Planner:
                     s = 2 * len(cw & set(dw))
                     if tname & set(dw) and c in ("name", "title", "label"):
                         s += 4  # "genre" -> genre.name, not track.genre_id
+                    elif tname & set(dw) and c.endswith("_name"):
+                        s += 4 if stem(c[:-5]) in tname else 3  # "customers" -> customers.company_name
+                    elif tname & set(dw) and s:
+                        s += 2  # "supplier country" -> suppliers.country, not customers.country
+                    if s > 0 and tname <= set(dw):
+                        s += 2  # the table named exactly: "customers" -> customers, not customer_demographics
                     if s and t == base:
                         s += 1  # prefer the base table's own column (billing_country over customer.country)
-                    if ctypes(t).get(c) in set(dw) | {TYPE_WORDS.get(w) for w in dw}:
+                    if not s and {TYPE_WORDS[w] for w in dw if w in TYPE_WORDS} & cw:
+                        s += 2 + (1 if t == base else 0)  # "by nation" -> billing_country, by the column's own name
+                    if ctypes(t).get(c) and ctypes(t).get(c) in set(dw) | {TYPE_WORDS[w] for w in dw if w in TYPE_WORDS}:
                         s += 3 + (1 if t == base else 0)  # F8: "per country" -> ctry (typed as country)
                     if s and c.endswith("_id"):
                         s -= 3  # a readable name beats a key: media_type.name over track.media_type_id
@@ -321,10 +347,12 @@ class Planner:
             dims = [d for d in (dim_for(base, d) for d in dims_text) if d]
             if dims_text and len(dims) < len(dims_text):
                 continue
-            date_col = next((c for c, k in sch.tables[base].items() if k in DATES), None)
+            dates = lambda t: next((c for c, k in sch.tables[t].items() if k in DATES and c not in sch.pii.get(t, set())), None)
+            date_col = dates(base)
             if not date_col and (grain or any(f["op"] == "year" for f in filters)):
-                for t in reachable(base):  # invoice_line -> invoice.invoice_date (many-to-one, safe)
-                    d = next((c for c, k in sch.tables[t].items() if k in DATES), None)
+                # invoice_line -> invoice.invoice_date (many-to-one, safe); the nearest table first
+                for t in sorted(reachable(base)[1:], key=lambda t: len(sch.path(base, t))):
+                    d = dates(t)
                     if d and t != base and not any(h[4] for h in sch.path(base, t)):
                         date_col = f"{t}.{d}"
                         break
@@ -337,7 +365,8 @@ class Planner:
                 tname = {stem(w) for w in base.split(".", 1)[1].split("_")}
                 if not tname & set(noun) and dims and all("." not in d for d in dims):
                     continue  # "artists per genre" must not count genre rows grouped by genre name
-                bonus += 6 if tname & set(noun) else -3
+                # "number of orders": orders, not order_details (which only shares the word)
+                bonus += 6 if tname <= set(noun) else 3 if tname & set(noun) else -3
             local = sum(1 for d in dims if "." not in d)
             candidates.append((measure[1] + 2 * len(dims) + local + bonus, base, measure[0], dims, date_col, year_col))
         for cand in sorted(candidates, key=lambda c: -c[0]):
@@ -378,6 +407,8 @@ class Planner:
                 if exc.code == "personal_data":
                     return plan  # let the caller explain the refusal
                 continue
+            if self.unplaced(meta, question, plan):
+                continue  # the question names a column this plan leaves out
             _, base, _, _, date_col, year_col = cand
             if date_col and year_col and "." not in date_col and (grain == "year" or any(f["op"] == "year" for f in filters)):
                 # F10: "in 2023" could mean the opened date's year or the yr column: offer both, don't guess
@@ -419,11 +450,13 @@ class Planner:
                     plan["filters"].append({"column": year_col, "op": "=", "value": f["value"]})
                 else:
                     return None  # a year we can't apply: never answer as if it weren't asked
-            elif f["table"] in reachable(base):
-                plan["filters"].append({"column": f["column"] if f["table"] == base else f"{f['table']}.{f['column']}",
-                                        "op": f["op"], "value": f["value"]})
             else:
-                return None  # same for a value filter this table can't reach
+                # the value's column nearest the measured table: orders.ship_country before customers.country
+                spots = [(t, c) for t, c in [(f["table"], f["column"])] + list(f.get("alts") or []) if t in reachable(base)]
+                if not spots:
+                    return None  # same for a value filter this table can't reach
+                t, c = min(spots, key=lambda tc: 0 if tc[0] == base else 1 + len(reachable.path(base, tc[0])))
+                plan["filters"].append({"column": c if t == base else f"{t}.{c}", "op": f["op"], "value": f["value"]})
         return plan
 
     def _semantic_dim(self, sch: Schema, base: str, text: str, tables: list[str]) -> str | None:
@@ -529,6 +562,30 @@ class Planner:
             q += f" in {data['year'][0]}"
         return q
 
+    @staticmethod
+    def unplaced(meta: dict, question: str, plan: dict) -> list[str]:
+        """Columns the question names word for word that the plan doesn't use ("revenue after discount": discount).
+        Such a plan answers a different question, so it isn't used (rule 2: no partial answers)."""
+        sch = Schema(meta)
+        q = {stem(w) for w in re.findall(r"[a-z0-9]+", question.lower())}
+        refs = [m.get("column") or "" for m in plan.get("metrics") or []] + list(plan.get("group_by") or []) + \
+            [f.get("column") or "" for f in plan.get("filters") or []] + list(plan.get("columns") or []) + \
+            [(plan.get("time_grain") or {}).get("column") or ""]
+        used = {part.strip().split(".")[-1] for ref in refs for part in str(ref).split("*") if part.strip()}
+        placed = {stem(x) for u in used for x in u.lower().split("_")}
+        placed |= {stem(x) for ref in refs for part in str(ref).split("*") if "." in part.strip()
+                   for x in part.strip().rsplit(".", 1)[0].split(".")[-1].split("_")}  # "artist.name" places "artist"
+        placed |= {stem(w) for f in plan.get("filters") or [] for w in re.findall(r"[a-z0-9]+", str(f.get("value")).lower())}
+        missing = set()
+        for t in sch.tables:
+            for c in sch.tables[t]:
+                parts = {stem(x) for x in c.lower().split("_") if x}
+                if c in used or c in sch.pii.get(t, set()) or not parts or parts & GENERIC_COLUMN_WORDS:
+                    continue  # ids, names, dates and totals are named loosely all the time
+                if parts <= q and not parts <= placed:
+                    missing.add(c)
+        return sorted(missing)
+
     # --- the whole thing ------------------------------------------------------------------------------------------
     def plan(self, ws: str, meta: dict, question: str, history: list[dict], unlockable: list[str]) -> Result:
         res = Result(question=question)
@@ -539,7 +596,8 @@ class Planner:
             return res
         if m := PERSONAL_ASK.search(text):
             res.refusal = (f"{m.group(1).capitalize()} is personal data, so LinkIQ withholds it from every answer, for everyone. "
-                           "You can still count or group those rows by other columns (for example by country or city).")
+                           "It can't be shown, filtered or counted on, but you can count or group the same rows by other columns "
+                           "(for example customers by country or city).")
             res.trace.append({"step": "guard", "how": "rule", "result": "personal data refused"})
             return res
         intent = self.sie.safe(self.sie.classify, text, ["analytics question", "write or delete request", "personal information request"])
@@ -636,6 +694,8 @@ class Planner:
                 break
             try:
                 compile_plan(plan, meta)
+                if left := self.unplaced(meta, text, plan):
+                    raise Denied(422, "unplaced", f"The plan ignores {', '.join(left)}, which the question names.")
                 res.plan, res.planner = plan, "llm"
                 res.trace.append({"step": "plan", "how": f"small LLM on SIE ({self.sie_model()})",
                                   "ms": round((time.perf_counter() - started) * 1000), "attempt": attempt + 1})

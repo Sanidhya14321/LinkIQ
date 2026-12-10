@@ -6,10 +6,10 @@ PG      ?= postgresql://linkiq@127.0.0.1:55432
 export DO_NOT_TRACK := 1
 export SIE_TELEMETRY_DISABLED := 1
 
-.PHONY: setup sie sie-gen dev test check-real check-features check-search check-mcp demo-db browser mcp clean
+.PHONY: setup sie sie-gen dev test lint check-real check-features check-search check-mcp check-privacy check-systems check-northwind demo-db demo-system real-data northwind-db tour browser mcp clean
 
-setup:            ## Python 3.12 venvs for the app and for the SIE server
-	uv venv -q --python 3.12 .venv && uv pip install -q --python $(PY) -e ".[dev]"
+setup:            ## Python 3.12 venvs for the app (locked versions, uv.lock) and for the SIE server
+	uv sync -q --extra dev
 	uv venv -q --python 3.12 .venv-sie && uv pip install -q --python .venv-sie/bin/python "sie-server[local]"
 
 sie:              ## SIE: embeddings, rerank, GLiNER, GLiClass on 127.0.0.1:8080
@@ -18,14 +18,38 @@ sie:              ## SIE: embeddings, rerank, GLiNER, GLiClass on 127.0.0.1:8080
 sie-gen:          ## SIE generation (Apple Silicon, MLX) on 127.0.0.1:8081
 	uvx --with "mlx-lm>=0.30.7" --from sie-server sie-server serve -b sglang --host 127.0.0.1 -p 8081
 
-dev:              ## the app on :$(PORT) (datasets in $(PG)/linkiq_datasets)
-	LINKIQ_STATE=$(STATE) LINKIQ_DATASETS_URL=$(PG)/linkiq_datasets $(PY) -m uvicorn linkiq.app:app --host 127.0.0.1 --port $(PORT)
+dev:              ## the app on :$(PORT) (datasets in $(PG)/linkiq_datasets; systems on localhost allowed for local dev)
+	LINKIQ_STATE=$(STATE) LINKIQ_DATASETS_URL=$(PG)/linkiq_datasets LINKIQ_SYSTEMS_PRIVATE=1 $(PY) -m uvicorn linkiq.app:app --host 127.0.0.1 --port $(PORT)
 
-test:             ## unit tests (no database or SIE needed)
+test:             ## unit tests (no database, SIE or network needed)
 	$(PY) -m pytest -q tests
+
+lint:             ## ruff (pyflakes + import order + bugbear subset; see pyproject.toml)
+	$(PY) -m ruff check linkiq scripts tests
 
 check-real:       ## answers on Chinook + World Bank vs SQL ground truth (needs local Postgres; SIE optional)
 	$(PY) -m scripts.check_real
+
+real-data:        ## download the public datasets used by the tour: Northwind (GitHub) and Adult census (Hugging Face)
+	mkdir -p .data
+	curl -fsSL -o .data/northwind.sql https://raw.githubusercontent.com/pthom/northwind_psql/master/northwind.sql
+	curl -fsSL -o .data/adult.csv https://huggingface.co/datasets/scikit-learn/adult-census-income/resolve/main/adult.csv
+
+northwind-db: real-data  ## Northwind in local Postgres with a read-only login (northwind_reader)
+	psql $(PG)/postgres -qc "DROP DATABASE IF EXISTS northwind" -c "CREATE DATABASE northwind"
+	psql $(PG)/northwind -q -f .data/northwind.sql > /dev/null
+	psql $(PG)/northwind -qc "DO \$$\$$BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='northwind_reader') THEN CREATE ROLE northwind_reader LOGIN; END IF; END\$$\$$" \
+	  -c "GRANT CONNECT ON DATABASE northwind TO northwind_reader" -c "GRANT USAGE ON SCHEMA public TO northwind_reader" \
+	  -c "GRANT SELECT ON ALL TABLES IN SCHEMA public TO northwind_reader"
+
+check-northwind:  ## held-out eval: 41 questions vs SQL on Northwind, a database LinkIQ was never tuned on (eval/northwind.json)
+	$(PY) -m scripts.check_northwind
+
+tour:             ## recorded Chrome tour on the real data (docs/demo/, docs/shots/real/); needs make dev, northwind-db, internet
+	ADULT_CSV=.data/adult.csv node tests/tour.cjs http://127.0.0.1:$(PORT)
+	ffmpeg -y -loglevel error -i docs/demo/tour.webm -c:v libx264 -preset slow -crf 28 -pix_fmt yuv420p -movflags +faststart docs/demo/tour.mp4
+	ffmpeg -y -loglevel error -i docs/demo/tour.webm -vf "setpts=PTS/2,fps=6,scale=900:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=96[p];[b][p]paletteuse=dither=bayer" docs/demo/tour.gif
+	rm docs/demo/tour.webm
 
 demo-db:          ## the linkiq_demo tickets database for column types and masking (local Postgres)
 	psql $(PG)/postgres -qc "DROP DATABASE IF EXISTS linkiq_demo" -c "CREATE DATABASE linkiq_demo"
@@ -39,6 +63,15 @@ check-search:     ## search recall: dense vs sparse vs hybrid
 
 check-mcp:        ## the MCP server over stdio with a fresh token
 	$(PY) -m scripts.check_mcp
+
+check-privacy:    ## masking, invites, concurrency, train-only ML fitting, search keys (needs make dev + make demo-db)
+	$(PY) -m scripts.check_privacy
+
+demo-system:      ## Acme Helpdesk on :8400, as an MCP server (/mcp) and a REST API (/openapi.json); key: demo-key
+	$(PY) -m scripts.demo_system
+
+check-systems:    ## company systems over HTTPS end to end (needs make dev + make demo-system); writes eval/systems.json
+	$(PY) -m scripts.check_systems
 
 browser:          ## Chrome journey against a running `make dev` (PLAYWRIGHT=path/to/node_modules/playwright if not global)
 	node tests/browser.cjs http://127.0.0.1:$(PORT)

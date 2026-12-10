@@ -46,7 +46,7 @@ class Settings(dict):
         if not r:
             return None
         w = self.ws.get(key)
-        return {"label": w["label"], "pii": w["meta"]["pii"]}
+        return {"label": w["label"], "pii": w["meta"]["pii"], "mask": w["meta"].get("mask", {})}
 
     def __contains__(self, key):
         return self._row(key) is not None
@@ -72,6 +72,10 @@ class Sources:
 
     def url(self, workspace):
         return self.ws.url(workspace)
+
+    def mask(self, workspace, table, column, values):
+        """Personal spans inside a masked column are masked before any value is copied or exported (F7)."""
+        return self.ws.mask_values(workspace, table, column, values)
 
     def route_id(self, workspace):
         return workspace

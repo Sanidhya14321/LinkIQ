@@ -19,7 +19,8 @@ mcp = MCPServer("linkiq", instructions=(
     "LinkIQ answers questions about the user's connected databases and datasets, read-only. Call `workspaces` first, "
     "then `ask` with a plain-English question. Personal columns (emails, phones, addresses) are always withheld. "
     "`search` finds rows by meaning; `describe` lists tables and columns; `saved_tools`/`run_saved_tool` run the "
-    "team's saved questions."))
+    "team's saved questions. Workspaces of kind `system` are company systems (MCP servers or REST APIs) connected over "
+    "HTTPS: `system_tools` lists their enabled tools and `call_system_tool` runs a read-only one."))
 
 
 def _call(method: str, path: str, **kw):
@@ -39,8 +40,11 @@ def workspaces() -> list[dict]:
 
 @mcp.tool()
 def describe(workspace: str) -> dict:
-    """Tables, columns (withheld ones marked) and row counts in a workspace."""
+    """Tables, columns (withheld ones marked) and row counts in a workspace; for a system, its tools."""
     info = _call("GET", f"/api/workspaces/{workspace}")
+    if info.get("kind") == "system":
+        return {"label": info["label"], "kind": "system", "system": info["system"],
+                "tools": [t for t in info["tools"] if t["enabled"]]}
     return {"label": info["label"], "tables": info["tables"]}
 
 
@@ -91,6 +95,22 @@ def run_saved_tool(workspace: str, slug: str) -> dict:
     """Run one of the team's saved questions."""
     out = _call("POST", f"/api/workspaces/{workspace}/tools/{slug}/run")
     return {k: out[k] for k in ("tool", "question", "columns", "rows", "sql") if k in out}
+
+
+@mcp.tool()
+def system_tools(workspace: str) -> list[dict]:
+    """Enabled tools of a connected company system (kind `system`), with their input schemas. `read_only: false`
+    tools change data and can only run from the LinkIQ web app, after a person confirms."""
+    info = _call("GET", f"/api/workspaces/{workspace}")
+    return [t for t in info.get("tools", []) if t["enabled"]]
+
+
+@mcp.tool()
+def call_system_tool(workspace: str, tool: str, arguments: dict | None = None) -> dict:
+    """Run one read-only tool of a connected company system. Arguments are checked against the tool's schema;
+    personal columns are withheld and emails/phones inside text are masked."""
+    out = _call("POST", f"/api/workspaces/{workspace}/system/call", json={"tool": tool, "arguments": arguments or {}})
+    return {k: out[k] for k in ("columns", "rows", "capped", "call", "tool", "withheld_columns", "masked") if k in out}
 
 
 if __name__ == "__main__":

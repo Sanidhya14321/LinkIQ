@@ -44,6 +44,16 @@ CREATE INDEX IF NOT EXISTS audit_by_ws ON audit (workspace, seq);
 """
 
 
+# Numbered schema changes, applied once each in order (PRAGMA user_version records how many ran).
+MIGRATIONS = [
+    # 1: invitations are accepted with a one-time code, not claimed by whoever signs up with the email first.
+    #    Rows of people who never signed up become pending (the owner re-sends a link).
+    """ALTER TABLE members ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+       ALTER TABLE members ADD COLUMN code TEXT;
+       UPDATE members SET status='pending' WHERE email NOT IN (SELECT email FROM users);""",
+]
+
+
 class Store:
     def __init__(self, path: str | Path):
         self.path = Path(path)
@@ -51,6 +61,19 @@ class Store:
         self._local = threading.local()
         self._write_lock = threading.Lock()
         self._conn().executescript(SCHEMA)  # executescript manages its own transaction
+        self._migrate()
+
+    def _migrate(self) -> None:
+        conn = self._conn()
+        done = conn.execute("PRAGMA user_version").fetchone()[0]
+        for n, script in enumerate(MIGRATIONS[done:], start=done + 1):
+            with self._write_lock:
+                try:
+                    conn.executescript(f"BEGIN IMMEDIATE; {script} PRAGMA user_version = {n}; COMMIT;")
+                except sqlite3.Error:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                    raise
 
     def _conn(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)

@@ -4,7 +4,10 @@ Passwords: scrypt with a per-user salt. Sessions (`liq_ses_…`, 14 days) and pe
 read-only, for Claude/Cursor over MCP) are random secrets; only their SHA-256 is stored.
 
 Roles are per workspace: `owner` (connect, invite, unlock, build datasets, save tools) and `analyst` (ask, export).
-An invitation is a membership row keyed by email, so access starts the moment that person signs up.
+An invitation is a pending membership row with a one-time code (only its SHA-256 is stored). Access starts when someone
+signed in *with the invited email* opens the invite link, so neither the email alone nor the link alone is enough.
+
+Sign-in and sign-up attempts are rate limited per email and per client address.
 """
 from __future__ import annotations
 
@@ -13,14 +16,48 @@ import hmac
 import os
 import re
 import secrets
+import threading
 import time
 import uuid
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
 from .store import Store
 
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[A-Za-z]{2,}$")
 SESSION_DAYS = 14
+ATTEMPTS, WINDOW_S = 10, 15 * 60  # failed sign-ins per email and per address in the window
+SIGNUPS = int(os.environ.get("LINKIQ_SIGNUP_LIMIT", "30"))  # new accounts per address in the window
+
+
+class Limiter:
+    """Sliding-window counter of failed attempts, in memory (one process)."""
+
+    def __init__(self, limit: int = ATTEMPTS, window: float = WINDOW_S):
+        self.limit, self.window = limit, window
+        self.hits: dict[str, deque] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def blocked(self, *keys: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            for k in keys:
+                q = self.hits[k]
+                while q and now - q[0] > self.window:
+                    q.popleft()
+                if len(q) >= self.limit:
+                    return True
+        return False
+
+    def fail(self, *keys: str) -> None:
+        with self._lock:
+            for k in keys:
+                self.hits[k].append(time.monotonic())
+
+    def clear(self, *keys: str) -> None:
+        with self._lock:
+            for k in keys:
+                self.hits.pop(k, None)
 
 
 class Denied(Exception):
@@ -70,9 +107,13 @@ def _digest(secret: str) -> str:
 class Auth:
     def __init__(self, store: Store):
         self.store = store
+        self.limiter = Limiter()
+        self.signups = Limiter(limit=SIGNUPS)
 
-    def signup(self, name: str, email: str, password: str) -> str:
+    def signup(self, name: str, email: str, password: str, ip: str = "") -> str:
         email = email.strip().lower()
+        require(not self.signups.blocked(f"ip:{ip}"), 429, "slow_down", "Too many new accounts from here. Try again later.")
+        self.signups.fail(f"ip:{ip}")
         require(EMAIL.match(email), 422, "invalid_email", "Use a valid work email.")
         require(1 <= len(name.strip()) <= 80, 422, "invalid_name", "Tell us your name.")
         require(len(password) >= 8, 422, "weak_password", "Use at least 8 characters.")
@@ -84,9 +125,15 @@ class Auth:
         self.store.audit(None, uid, "signup")
         return self._session(uid)
 
-    def login(self, email: str, password: str) -> str:
-        user = self.store.one("SELECT * FROM users WHERE email=?", (email.strip().lower(),))
-        require(user and _check_password(password, user["password"]), 401, "bad_login", "Email or password is wrong.")
+    def login(self, email: str, password: str, ip: str = "") -> str:
+        email = email.strip().lower()
+        keys = (f"email:{email}", f"ip:{ip}")
+        require(not self.limiter.blocked(*keys), 429, "slow_down", "Too many sign-in attempts. Try again in a few minutes.")
+        user = self.store.one("SELECT * FROM users WHERE email=?", (email,))
+        if not (user and _check_password(password, user["password"])):
+            self.limiter.fail(*keys)
+            raise Denied(401, "bad_login", "Email or password is wrong.")
+        self.limiter.clear(f"email:{email}")
         return self._session(user["id"])
 
     def _session(self, uid: str) -> str:
@@ -122,8 +169,28 @@ class Auth:
                              "WHERE s.hash=? AND s.revoked=0 AND (s.expires IS NULL OR s.expires>?)", (_digest(secret), time.time()))
         require(row, 401, "signed_out", "Your session ended. Sign in again.")
         roles = {r["workspace"]: r["role"] for r in self.store.all(
-            "SELECT m.workspace, m.role FROM members m JOIN workspaces w ON w.id=m.workspace WHERE m.email=? AND w.removed=0",
+            "SELECT m.workspace, m.role FROM members m JOIN workspaces w ON w.id=m.workspace "
+            "WHERE m.email=? AND m.status='active' AND w.removed=0",
             (row["email"],))}
         if row["kind"] == "token":  # personal tokens are read-only everywhere
             roles = {ws: "analyst" for ws in roles}
         return Who(row["id"], row["email"], row["name"], row["kind"], roles)
+
+    # --- invitations --------------------------------------------------------------------------------------------
+    @staticmethod
+    def new_invite_code() -> tuple[str, str]:
+        """(code to put in the link, hash to store)."""
+        code = "liq_inv_" + secrets.token_urlsafe(24)
+        return code, _digest(code)
+
+    def accept_invite(self, who: Who, code: str) -> dict:
+        require(who.via == "session", 403, "session_only", "Accept invitations in the web app.")
+        row = self.store.one("SELECT m.workspace, m.email, m.role, w.label FROM members m JOIN workspaces w ON w.id=m.workspace "
+                             "WHERE m.code=? AND m.status='pending' AND w.removed=0", (_digest(code or ""),))
+        require(row, 404, "no_invite", "That invitation isn't valid any more. Ask the owner for a new link.")
+        require(row["email"] == who.email, 403, "wrong_account",
+                "This invitation is for another email address. Sign in as that person to accept it.")
+        with self.store.tx() as db:
+            db.execute("UPDATE members SET status='active', code=NULL WHERE workspace=? AND email=?", (row["workspace"], row["email"]))
+        self.store.audit(row["workspace"], who.id, "member.accept", role=row["role"])
+        return {"workspace": row["workspace"], "label": row["label"], "role": row["role"]}

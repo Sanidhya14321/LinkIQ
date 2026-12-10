@@ -115,3 +115,4 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .modal { background: var(--panel); border-radius: 12px; padding: 20px 22px; width: min(520px, 92vw); max-height: 86vh; overflow: auto; }
 .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: s .8s linear infinite; }
 @keyframes s { to { transform: rotate(360deg); } }
+.tooltext { white-space: pre-wrap; font-size: 13.5px; line-height: 1.5; background: var(--soft); border-radius: 8px; padding: 10px 12px; margin: 8px 0; max-height: 360px; overflow: auto; }

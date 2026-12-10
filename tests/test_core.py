@@ -192,7 +192,7 @@ def test_accounts_sessions_tokens(tmp_path):
         auth.login("priya@example.com", "wrong-password")
     with store.tx() as db:
         db.execute("INSERT INTO workspaces VALUES ('w','W','database','x',?, '{}', 0, 0)", (who.id,))
-        db.execute("INSERT INTO members VALUES ('w', 'priya@example.com', 'owner', ?, 0)", (who.id,))
+        db.execute("INSERT INTO members (workspace, email, role, invited_by, created) VALUES ('w', 'priya@example.com', 'owner', ?, 0)", (who.id,))
     token = auth.create_token(auth.who(secret), "cursor")
     via_token = auth.who(token)
     assert via_token.via == "token" and via_token.roles == {"w": "analyst"} and not via_token.owns("w")
@@ -241,3 +241,33 @@ def test_english_detection():
     from linkiq.extras import looks_english
     assert looks_english("total revenue by genre") and looks_english("Rock")
     assert not looks_english("¿cuántos clientes hay por país?") and not looks_english("प्रति देश कितने ग्राहक हैं")
+
+
+# --- general rules found on Northwind (a held-out database) ---------------------------------------------------------------
+def test_short_values_that_are_common_words_need_their_case(planner):
+    meta = {**META, "values": {**META["values"], "public.customer": {"city": ["IN", "Oslo"]}}}
+    assert not [f for f in planner.filters(meta, meta["shared"], "total revenue in 2023", []) if f.get("value") == "IN"]
+    assert [f for f in planner.filters(meta, meta["shared"], "customers in IN", []) if f.get("value") == "IN"]
+
+
+def test_a_value_uses_the_column_nearest_the_measured_table(planner):
+    meta = {**META, "values": {"public.invoice": {"billing_country": ["Brazil"]}, "public.customer": {"country": ["Brazil"]}}}
+    r = planner.plan("ws", meta, "total revenue for Brazil", [], [])
+    assert r.plan["table"] == "public.invoice" and r.plan["filters"][0]["column"] == "billing_country"
+
+
+def test_a_plan_that_ignores_a_named_column_is_not_used(planner):
+    plan = {"table": "public.track", "metrics": [{"op": "count", "column": "*"}], "group_by": ["public.genre.name"], "filters": []}
+    assert Planner.unplaced(META, "how many tracks per genre by milliseconds", plan) == ["milliseconds"]
+    assert Planner.unplaced(META, "how many tracks per genre", plan) == []
+
+
+def test_which_x_has_the_most_rows_counts_rows(planner):
+    r = plan(planner, "which genre has the most tracks")
+    assert r.plan and r.plan["metrics"][0]["op"] == "count" and r.plan["table"] == "public.track"
+
+
+def test_float4_columns_are_summed_as_stored_decimals():
+    meta = {**META, "tables": {**META["tables"], "public.invoice": META["tables"]["public.invoice"] + [{"name": "freight", "type": "real"}]}}
+    text = compile_plan({"table": "invoice", "metrics": [{"op": "sum", "column": "freight"}]}, meta).query.as_string(None)
+    assert '"freight"::text::numeric' in text

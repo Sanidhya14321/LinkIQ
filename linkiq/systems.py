@@ -1,0 +1,667 @@
+"""Company systems over HTTPS: connect a remote MCP server or an OpenAPI (REST) service and use the tools it already has.
+
+A *system* is a workspace, like a database. Connecting discovers its tools:
+  * MCP over Streamable HTTP: `tools/list`. A tool counts as read-only when the server marks it `readOnlyHint`.
+  * OpenAPI 3 (JSON): every operation becomes a tool. GET and HEAD operations are read-only.
+
+The rules match the rest of LinkIQ:
+  * HTTPS only, no credentials inside the URL, redirects never followed, answers capped at 2 MB. Every request checks
+    the address it is about to call: link-local and cloud-metadata addresses are always refused, private and loopback
+    addresses only when LinkIQ runs inside the company network (LINKIQ_SYSTEMS_PRIVATE=1). Plain http is allowed only
+    for loopback in that mode (local development).
+  * Credentials (bearer token, API-key header, basic auth) are stored encrypted, like database URLs, never shown again.
+  * Read-only tools are enabled at connect. Tools that may change data start disabled; an owner can enable them, and
+    every call to one needs a person to confirm it in the web app. Personal tokens (Claude/Cursor) only run read-only
+    tools.
+  * The small LLM picks the tool and fills its arguments. LinkIQ validates them against the tool's JSON schema and
+    calls the tool directly only if every argument value comes from the question (or is the schema default).
+    Otherwise it shows the filled-in form to check first. A tool never runs with a value the model made up.
+  * Results become rows. Columns named like personal data are withheld; emails, phone numbers and similar spans in
+    text are masked (regex + GLiNER PII on SIE), the same as database answers.
+"""
+from __future__ import annotations
+
+import base64
+import ipaddress
+import json
+import os
+import re
+import socket
+import time
+from dataclasses import dataclass
+from urllib.parse import quote, urljoin, urlsplit
+
+import httpx
+import jsonschema
+import numpy as np
+
+from .auth import Denied, Who, require
+
+KINDS = {"mcp": "MCP server", "openapi": "OpenAPI (REST) service"}
+AUTH_TYPES = ("none", "bearer", "header", "basic")
+MAX_SYSTEMS = 20
+MAX_TOOLS = 200
+MAX_BYTES = 2 * 1024 * 1024
+MAX_ROWS = 1000
+MAX_COLUMNS = 50
+TIMEOUT = httpx.Timeout(20.0, connect=5.0)
+PROTOCOL = "2025-06-18"
+HEADER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
+RESERVED_HEADERS = {"host", "content-length", "content-type", "accept", "connection", "transfer-encoding", "mcp-session-id",
+                    "mcp-protocol-version", "cookie"}
+NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+
+
+def private_allowed() -> bool:
+    return os.environ.get("LINKIQ_SYSTEMS_PRIVATE") == "1"
+
+
+def _addresses(host: str, port: int) -> set:
+    infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    out = set()
+    for info in infos:
+        a = ipaddress.ip_address(info[4][0].split("%")[0])
+        out.add(a.ipv4_mapped if a.version == 6 and a.ipv4_mapped else a)
+    return out
+
+
+def check_url(url: str) -> str:
+    """The URL, if LinkIQ may call it; Denied otherwise. Runs before every request, not only at connect."""
+    url = (url or "").strip()
+    parts = urlsplit(url)
+    require(parts.scheme in ("https", "http") and parts.hostname, 422, "invalid_url", "Paste an https:// URL.")
+    require(not parts.username and not parts.password, 422, "invalid_url",
+            "Put credentials in the authentication fields, not in the URL.")
+    try:
+        addrs = _addresses(parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))
+    except (socket.gaierror, UnicodeError, ValueError):
+        raise Denied(422, "unreachable", f"Couldn't find {parts.hostname}.") from None
+    require(addrs, 422, "unreachable", f"Couldn't find {parts.hostname}.")
+    require(not any(a.is_link_local or a.is_multicast or a.is_unspecified or a.is_reserved for a in addrs), 422,
+            "blocked_address", f"{parts.hostname} points at a link-local or reserved address, which LinkIQ never calls.")
+    internal = any(a.is_private or a.is_loopback for a in addrs)
+    require(not internal or private_allowed(), 422, "private_address",
+            f"{parts.hostname} is a private or local address. LinkIQ calls these only when it runs inside your network "
+            "(set LINKIQ_SYSTEMS_PRIVATE=1).")
+    require(parts.scheme == "https" or (private_allowed() and all(a.is_loopback for a in addrs)), 422, "https_only",
+            "Use https://. Plain http is allowed only for localhost during development.")
+    return url
+
+
+def clean_auth(auth: dict | None) -> dict:
+    """Validated credentials: {"type": none|bearer|header|basic, ...}."""
+    auth = auth if isinstance(auth, dict) else {}
+    kind = auth.get("type") or "none"
+    require(kind in AUTH_TYPES, 422, "invalid_auth", "Authentication is none, bearer, header or basic.")
+
+    def value(key: str, label: str) -> str:
+        v = str(auth.get(key) or "")
+        require(v and len(v) <= 4096 and not re.search(r"[\r\n\x00]", v), 422, "invalid_auth", f"Fill in the {label}.")
+        return v
+
+    if kind == "bearer":
+        return {"type": "bearer", "token": value("token", "token")}
+    if kind == "header":
+        name = value("header", "header name")
+        require(HEADER.fullmatch(name) and name.lower() not in RESERVED_HEADERS, 422, "invalid_auth",
+                "Use a plain header name such as X-API-Key.")
+        return {"type": "header", "header": name, "value": value("value", "header value")}
+    if kind == "basic":
+        return {"type": "basic", "username": value("username", "username"), "password": value("password", "password")}
+    return {"type": "none"}
+
+
+def auth_headers(auth: dict) -> dict:
+    kind = auth.get("type")
+    if kind == "bearer":
+        return {"Authorization": f"Bearer {auth['token']}"}
+    if kind == "header":
+        return {auth["header"]: auth["value"]}
+    if kind == "basic":
+        return {"Authorization": "Basic " + base64.b64encode(f"{auth['username']}:{auth['password']}".encode()).decode()}
+    return {}
+
+
+def display_url(url: str) -> str:
+    """Scheme, host and path only (never a query string, which can carry keys)."""
+    p = urlsplit(url)
+    return f"{p.scheme}://{p.hostname}{f':{p.port}' if p.port else ''}{p.path}"
+
+
+# --- HTTP ---------------------------------------------------------------------------------------------------------------
+@dataclass
+class Reply:
+    status: int
+    headers: httpx.Headers
+    body: bytes
+
+    @property
+    def type(self) -> str:
+        return self.headers.get("content-type", "").split(";")[0].strip().lower()
+
+    def text(self) -> str:
+        return self.body.decode("utf-8", "replace")
+
+    def json(self):
+        try:
+            return json.loads(self.body)
+        except ValueError:
+            raise Denied(502, "bad_reply", "The system didn't answer with JSON.") from None
+
+
+class Http:
+    """Checked, size-capped requests that never follow redirects."""
+
+    def __init__(self, transport: httpx.BaseTransport | None = None):
+        self.client = httpx.Client(timeout=TIMEOUT, follow_redirects=False, transport=transport,
+                                   headers={"User-Agent": "LinkIQ (+https://github.com/Sanidhya14321/LinkIQ)"})
+
+    def request(self, method: str, url: str, **kw) -> Reply:
+        check_url(url)
+        try:
+            with self.client.stream(method, url, **kw) as r:
+                body = bytearray()
+                for chunk in r.iter_bytes():
+                    body += chunk
+                    if len(body) > MAX_BYTES:
+                        raise Denied(502, "too_large", "The system's answer is larger than 2 MB.")
+                reply = Reply(r.status_code, r.headers, bytes(body))
+        except httpx.HTTPError as exc:
+            raise Denied(502, "system_unreachable", f"Couldn't reach the system ({type(exc).__name__}).") from None
+        if 300 <= reply.status < 400:
+            raise Denied(502, "redirect", "The system answered with a redirect. LinkIQ doesn't follow redirects: use the final URL.")
+        if reply.status in (401, 403):
+            raise Denied(502, "system_auth", f"The system refused the credentials (HTTP {reply.status}).")
+        if reply.status >= 400:
+            detail = re.sub(r"\s+", " ", reply.text())[:200]
+            raise Denied(502, "system_error", f"The system answered HTTP {reply.status}: {detail}")
+        return reply
+
+
+# --- MCP over Streamable HTTP ---------------------------------------------------------------------------------------
+def _sse_messages(text: str) -> list[dict]:
+    out, data = [], []
+    for line in text.splitlines() + [""]:
+        if line.startswith("data:"):
+            data.append(line[5:].lstrip())
+        elif not line.strip() and data:
+            try:
+                out.append(json.loads("\n".join(data)))
+            except ValueError:
+                pass
+            data = []
+    return out
+
+
+class MCPClient:
+    """The client half of MCP's Streamable HTTP transport: initialize, tools/list, tools/call."""
+
+    def __init__(self, http: Http, url: str, headers: dict):
+        self.http, self.url, self.headers = http, url, headers
+        self.session: str | None = None
+        self.version: str | None = None
+        self._id = 0
+
+    def _send(self, method: str, params: dict | None = None, notify: bool = False) -> dict | None:
+        msg: dict = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            msg["params"] = params
+        if not notify:
+            self._id += 1
+            msg["id"] = self._id
+        headers = {**self.headers, "Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+        if self.version:
+            headers["MCP-Protocol-Version"] = self.version
+        if self.session:
+            headers["Mcp-Session-Id"] = self.session
+        reply = self.http.request("POST", self.url, content=json.dumps(msg), headers=headers)
+        if sid := reply.headers.get("mcp-session-id"):
+            self.session = sid
+        if notify:
+            return None
+        found = _sse_messages(reply.text()) if reply.type == "text/event-stream" else [reply.json()]
+        answer = next((m for m in found if isinstance(m, dict) and m.get("id") == msg["id"]), None)
+        require(answer is not None, 502, "bad_reply", f"The MCP server sent no answer to {method}.")
+        if "error" in answer:
+            raise Denied(502, "system_error", f"The MCP server refused {method}: {str(answer['error'].get('message'))[:200]}")
+        return answer.get("result") or {}
+
+    def open(self) -> dict:
+        res = self._send("initialize", {"protocolVersion": PROTOCOL, "capabilities": {},
+                                        "clientInfo": {"name": "LinkIQ", "version": "0.2.0"}})
+        self.version = res.get("protocolVersion") or PROTOCOL
+        self._send("notifications/initialized", notify=True)
+        return res
+
+    def tools(self) -> list[dict]:
+        out, cursor = [], None
+        for _ in range(20):
+            res = self._send("tools/list", {"cursor": cursor} if cursor else {})
+            out += [t for t in res.get("tools", []) if isinstance(t, dict) and t.get("name")]
+            cursor = res.get("nextCursor")
+            if not cursor or len(out) >= MAX_TOOLS:
+                break
+        return out[:MAX_TOOLS]
+
+    def call(self, name: str, arguments: dict) -> dict:
+        return self._send("tools/call", {"name": name, "arguments": arguments})
+
+    def close(self) -> None:
+        if self.session:
+            try:
+                self.http.request("DELETE", self.url, headers={**self.headers, "Mcp-Session-Id": self.session})
+            except Denied:
+                pass  # servers may not support ending sessions
+
+
+# --- OpenAPI ---------------------------------------------------------------------------------------------------------
+def _inline(node, spec: dict, depth: int = 0):
+    """`$ref`s inlined (local refs only, to a limited depth) so a tool schema stands on its own."""
+    if isinstance(node, dict):
+        if "$ref" in node:
+            ref = str(node["$ref"])
+            if not ref.startswith("#/") or depth > 5:
+                return {}
+            target = spec
+            for part in ref[2:].split("/"):
+                target = target.get(part.replace("~1", "/").replace("~0", "~"), {}) if isinstance(target, dict) else {}
+            return _inline(target, spec, depth + 1)
+        return {k: _inline(v, spec, depth) for k, v in node.items() if k not in ("example", "examples", "xml")}
+    if isinstance(node, list):
+        return [_inline(x, spec, depth) for x in node]
+    return node
+
+
+def _fn_name(text: str) -> str:
+    return re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9_-]", "_", text)).strip("_")[:64] or "tool"
+
+
+def openapi_tools(spec: dict, spec_url: str, base_url: str | None = None) -> tuple[str, list[dict]]:
+    """(base URL, tools) from an OpenAPI 3 document."""
+    require(isinstance(spec, dict) and str(spec.get("openapi", "")).startswith("3"), 422, "invalid_spec",
+            "That isn't an OpenAPI 3 document. Use the JSON version of the spec.")
+    base = base_url or ((spec.get("servers") or [{}])[0].get("url") or "/")
+    base = urljoin(spec_url, base)
+    tools, seen = [], set()
+    for path, item in (spec.get("paths") or {}).items():
+        if not isinstance(item, dict):
+            continue
+        shared = item.get("parameters") or []
+        for method in ("get", "head", "post", "put", "patch", "delete"):
+            op = item.get(method)
+            if not isinstance(op, dict):
+                continue
+            props, required, params = {}, [], []
+            for p in [_inline(x, spec) for x in shared + (op.get("parameters") or [])]:
+                if not isinstance(p, dict) or p.get("in") not in ("path", "query") or not p.get("name"):
+                    continue
+                schema = _inline(p.get("schema") or {"type": "string"}, spec)
+                if p.get("description"):
+                    schema = {**schema, "description": str(p["description"])[:200]}
+                props[p["name"]] = schema
+                if p.get("required") or p["in"] == "path":
+                    required.append(p["name"])
+                params.append({"name": p["name"], "in": p["in"]})
+            body = _inline(op.get("requestBody") or {}, spec)
+            json_body = (body.get("content") or {}).get("application/json") if isinstance(body, dict) else None
+            if json_body is not None:
+                props["body"] = _inline(json_body.get("schema") or {}, spec)
+                if body.get("required"):
+                    required.append("body")
+            name = _fn_name(op.get("operationId") or f"{method}_{path}")
+            while name in seen:
+                name += "_2"
+            seen.add(name)
+            summary = str(op.get("summary") or "").strip()
+            tools.append({"name": name, "title": summary or name.replace("_", " "),
+                          "description": " ".join(x for x in (summary, str(op.get("description") or "").strip()) if x)[:600],
+                          "input_schema": {"type": "object", "properties": props, "required": sorted(set(required))},
+                          "read_only": method in ("get", "head"),
+                          "call": {"method": method.upper(), "path": path, "params": params, "body": json_body is not None}})
+            if len(tools) >= MAX_TOOLS:
+                return base, tools
+    return base, tools
+
+
+def openapi_request(base: str, tool: dict, args: dict) -> tuple[str, str, dict, object]:
+    """(method, url, query, json body) for one operation. Path values are escaped, so they can't change the path."""
+    path, query = tool["call"]["path"], {}
+    for p in tool["call"]["params"]:
+        if p["name"] not in args or args[p["name"]] is None:
+            continue
+        v = args[p["name"]]
+        if p["in"] == "path":
+            path = path.replace("{" + p["name"] + "}", quote(str(v), safe=""))
+        else:
+            query[p["name"]] = ("true" if v else "false") if isinstance(v, bool) else v
+    require("{" not in path, 422, "missing_input", "Fill in every path input.")
+    url = base.rstrip("/") + "/" + path.lstrip("/")
+    return tool["call"]["method"], url, query, args.get("body") if tool["call"]["body"] else None
+
+
+# --- results -----------------------------------------------------------------------------------------------------------
+def _flat(obj: dict, prefix: str = "", depth: int = 0) -> dict:
+    out = {}
+    for k, v in obj.items():
+        key = f"{prefix}{k}"
+        if isinstance(v, dict) and depth < 1:
+            out.update(_flat(v, key + ".", depth + 1))
+        elif isinstance(v, (dict, list)):
+            out[key] = json.dumps(v, default=str)[:500]
+        else:
+            out[key] = v
+    return out
+
+
+def tabulate(data) -> tuple[list[str], list[dict], bool]:
+    """(columns, rows, capped) from whatever JSON a tool returned."""
+    if isinstance(data, dict):
+        lists = [v for v in data.values() if isinstance(v, list) and v and all(isinstance(x, dict) for x in v)]
+        if len(data) == 1 and isinstance(next(iter(data.values())), list):
+            data = next(iter(data.values()))
+        elif lists:
+            data = lists[0]
+        else:
+            data = [data]
+    if isinstance(data, list):
+        rows = [_flat(x) if isinstance(x, dict) else {"value": x} for x in data[:MAX_ROWS]]
+        columns = list(dict.fromkeys(k for r in rows for k in r))[:MAX_COLUMNS]
+        return columns, [{c: r.get(c) for c in columns} for r in rows], len(data) > MAX_ROWS
+    return ["value"], [{"value": data}], False
+
+
+def mcp_content(result: dict):
+    """The data inside an MCP tools/call result: structured content, else JSON or text content."""
+    texts = [c.get("text", "") for c in result.get("content") or [] if isinstance(c, dict) and c.get("type") == "text"]
+    if result.get("isError"):
+        raise Denied(502, "tool_error", "The tool reported an error: " + (" ".join(texts)[:300] or "no details"))
+    sc = result.get("structuredContent")
+    if sc is not None:
+        return sc["result"] if isinstance(sc, dict) and list(sc) == ["result"] else sc
+    if len(texts) == 1:
+        try:
+            return json.loads(texts[0])
+        except ValueError:
+            return texts[0]
+    parsed = []
+    for t in texts:
+        try:
+            parsed.append(json.loads(t))
+        except ValueError:
+            parsed.append(t)
+    return parsed if parsed else None
+
+
+def _snake(name: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()
+
+
+def protect(sie, columns: list[str], rows: list[dict]) -> tuple[list[str], list[dict], list[str], list[str]]:
+    """Withhold personal columns by name; mask personal spans inside the remaining text. Returns (columns, rows,
+    withheld, masked)."""
+    from .profiling import mask_text, personal_spans
+    from .workspaces import personal
+    withheld = [c for c in columns if any(personal(_snake(part)) for part in c.split("."))]
+    columns = [c for c in columns if c not in withheld]
+    rows = [{c: r.get(c) for c in columns} for r in rows]
+    cells = [(i, c) for i, r in enumerate(rows) for c in columns if isinstance(r[c], str) and r[c].strip()]
+    texts = [rows[i][c] for i, c in cells]
+    spans: list = []
+    for k in range(0, len(texts), 128):  # SIE refuses very large batches
+        spans += personal_spans(sie, texts[k:k + 128], names=False)
+    masked = set()
+    for (i, c), text, sp in zip(cells, texts, spans):
+        if sp:
+            rows[i][c] = mask_text(text, sp)
+            masked.add(c)
+    return columns, rows, withheld, sorted(masked)
+
+
+# --- arguments ---------------------------------------------------------------------------------------------------------
+def _words(text: str) -> set[str]:
+    from .planner import stem
+    return {stem(w) for w in re.findall(r"[a-z0-9]+", text.lower())}
+
+
+def grounded(value, question: str, schema: dict | None = None) -> bool:
+    """Does the question itself say this argument value (or is it the schema default)?"""
+    schema = schema if isinstance(schema, dict) else {}
+    if "default" in schema and value == schema["default"]:
+        return True
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return any(abs(float(x.replace(",", "")) - float(value)) < 1e-9 for x in NUMBER.findall(question))
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if not v:
+            return False
+        if re.search(rf"(?<![a-z0-9]){re.escape(v)}(?![a-z0-9])", question.lower()):
+            return True
+        words = _words(v)
+        return bool(words) and words <= _words(question)  # "in-progress" for "in progress", "HIGH" for "high"
+    if isinstance(value, list):
+        return bool(value) and all(grounded(x, question, schema.get("items")) for x in value)
+    if isinstance(value, dict):
+        props = schema.get("properties") or {}
+        return all(grounded(v, question, props.get(k)) for k, v in value.items())
+    return value is None
+
+
+def check_arguments(tool: dict, args) -> list[str]:
+    """Problems with arguments against the tool's JSON schema (empty when they're valid)."""
+    if not isinstance(args, dict):
+        return ["the inputs must be an object"]
+    try:
+        validator = jsonschema.Draft202012Validator(tool.get("input_schema") or {"type": "object"})
+        return [f"{'.'.join(map(str, e.path)) or 'input'}: {e.message}"[:200] for e in validator.iter_errors(args)][:5]
+    except jsonschema.SchemaError:
+        return []  # the system's own schema is broken: the system will judge the call
+
+
+def public(tool: dict) -> dict:
+    return {k: tool.get(k) for k in ("name", "title", "description", "input_schema", "read_only", "enabled")}
+
+
+def card(tool: dict) -> str:
+    props = ", ".join((tool.get("input_schema") or {}).get("properties", {}))
+    return f"{tool['title']}: {tool.get('description') or ''}" + (f" Inputs: {props}." if props else "")
+
+
+class Systems:
+    def __init__(self, store, workspaces, sie, http: Http | None = None):
+        self.store, self.ws, self.sie = store, workspaces, sie
+        self.http = http or Http()
+
+    # --- connecting ----------------------------------------------------------------------------------------------
+    def _discover(self, kind: str, url: str, auth: dict, base_url: str | None) -> dict:
+        headers = auth_headers(auth)
+        if kind == "mcp":
+            client = MCPClient(self.http, url, headers)
+            info = client.open()
+            raw = client.tools()
+            client.close()
+            tools = []
+            for t in raw:
+                notes = t.get("annotations") or {}
+                tools.append({"name": str(t["name"])[:128], "fn": _fn_name(str(t["name"])),
+                              "title": str(notes.get("title") or t.get("title") or t["name"])[:120],
+                              "description": str(t.get("description") or "")[:600],
+                              "input_schema": t.get("inputSchema") if isinstance(t.get("inputSchema"), dict) else {"type": "object"},
+                              "read_only": notes.get("readOnlyHint") is True})
+            server = info.get("serverInfo") or {}
+            return {"tools": tools, "base": None, "server": f"{server.get('name', 'MCP server')} {server.get('version', '')}".strip(),
+                    "protocol": info.get("protocolVersion")}
+        spec = self.http.request("GET", url, headers={**headers, "Accept": "application/json"}).json()
+        base, tools = openapi_tools(spec, url, base_url)
+        check_url(base)
+        for t in tools:
+            t["fn"] = t["name"]
+        info = spec.get("info") or {}
+        return {"tools": tools, "base": base, "server": f"{info.get('title', 'API')} {info.get('version', '')}".strip()}
+
+    def connect(self, who: Who, label: str, kind: str, url: str, auth: dict | None = None, base_url: str | None = None) -> dict:
+        require(who.via == "session", 403, "session_only", "Connect systems from the web app.")
+        self.ws.check_label(label or "")
+        require(kind in KINDS, 422, "invalid_kind", "Connect an MCP server or an OpenAPI service.")
+        require(self.ws.count_owned(who, "system") < MAX_SYSTEMS, 409, "too_many", f"Up to {MAX_SYSTEMS} systems per person.")
+        url = check_url(url)
+        base_url = check_url(base_url) if base_url else None
+        auth = clean_auth(auth)
+        found = self._discover(kind, url, auth, base_url)
+        require(found["tools"], 422, "no_tools", "The system offers no tools LinkIQ can use.")
+        for t in found["tools"]:
+            t["enabled"] = t["read_only"]  # tools that may change data start switched off
+        meta = {"system": {"kind": kind, "url": display_url(url), "server": found["server"], "protocol": found.get("protocol"),
+                           "base": display_url(found["base"]) if found["base"] else None, "auth": auth["type"],
+                           "refreshed": time.time()},
+                "tools": found["tools"], "tables": {}, "shared": [], "pii": {}, "fks": [], "rows": {}, "values": {}}
+        secret = json.dumps({"url": url, "auth": auth, "base": found["base"]})
+        ws = self.ws.create(who, label, "system", secret, meta)
+        self.store.audit(ws, who.id, "system.connect", kind=kind, tools=len(found["tools"]),
+                         read_only=sum(t["read_only"] for t in found["tools"]))
+        return {"id": ws, "label": label.strip(), "kind": "system", "tools": len(found["tools"]),
+                "enabled": sum(t["enabled"] for t in found["tools"]),
+                "needs_review": sum(not t["read_only"] for t in found["tools"])}
+
+    def _system(self, ws: str) -> tuple[dict, dict]:
+        w = self.ws.get(ws)
+        require(w["kind"] == "system", 404, "not_a_system", "That workspace isn't a connected system.")
+        return w, json.loads(self.ws.url(ws))
+
+    def refresh(self, who: Who, ws: str) -> dict:
+        """Re-read the tool list. Choices made for tools that still exist are kept; new tools follow the connect rule."""
+        require(who.owns(ws), 403, "owner_only", "Only the owner can refresh a system's tools.")
+        w, secret = self._system(ws)
+        found = self._discover(w["meta"]["system"]["kind"], secret["url"], secret["auth"], secret.get("base"))
+        before = {t["name"]: t for t in w["meta"]["tools"]}
+        for t in found["tools"]:
+            old = before.get(t["name"])
+            t["enabled"] = bool(old["enabled"]) and (t["read_only"] or not old["read_only"]) if old else t["read_only"]
+        meta = w["meta"]
+        meta["tools"], meta["system"]["refreshed"], meta["system"]["server"] = found["tools"], time.time(), found["server"]
+        self.ws.save_meta(ws, meta)
+        self.store.audit(ws, who.id, "system.refresh", tools=len(found["tools"]))
+        return {"tools": [public(t) for t in found["tools"]]}
+
+    def set_tool(self, who: Who, ws: str, name: str, enabled: bool, acknowledge: bool = False) -> dict:
+        require(who.owns(ws), 403, "owner_only", "Only the owner can switch tools on or off.")
+        w, _ = self._system(ws)
+        tool = next((t for t in w["meta"]["tools"] if t["name"] == name), None)
+        require(tool, 404, "no_tool", "That system has no such tool.")
+        if enabled and not tool["read_only"]:
+            require(acknowledge, 422, "acknowledge",
+                    f"{tool['title']} may change data in {w['label']}. Confirm that the team may use it; every call "
+                    "will still need a person to confirm it.")
+        tool["enabled"] = bool(enabled)
+        self.ws.save_meta(ws, w["meta"])
+        self.store.audit(ws, who.id, "system.tool", tool=name, enabled=bool(enabled), read_only=tool["read_only"])
+        return public(tool)
+
+    # --- calling ----------------------------------------------------------------------------------------------------
+    def call(self, who: Who, ws: str, name: str, args: dict | None, confirmed: bool = False) -> dict:
+        """Run one tool with checked arguments. Returns rows (personal data withheld or masked) and what ran."""
+        require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+        w, secret = self._system(ws)
+        tool = next((t for t in w["meta"]["tools"] if t["name"] == name), None)
+        require(tool and tool.get("enabled"), 404, "no_tool", "That tool isn't enabled for this system.")
+        args = args if args is not None else {}
+        if not tool["read_only"]:
+            require(who.via == "session", 403, "read_only_token",
+                    f"{tool['title']} may change data, so it can't run from Claude or Cursor. Use the web app.")
+            require(confirmed, 409, "confirm", f"{tool['title']} may change data. Check the inputs and confirm the call.")
+        problems = check_arguments(tool, args)
+        require(not problems, 422, "invalid_input", "Those inputs don't fit the tool: " + "; ".join(problems))
+        started = time.perf_counter()
+        headers = auth_headers(secret["auth"])
+        try:
+            if w["meta"]["system"]["kind"] == "mcp":
+                client = MCPClient(self.http, secret["url"], headers)
+                client.open()
+                try:
+                    data = mcp_content(client.call(name, args))
+                finally:
+                    client.close()
+                ran = f"MCP tools/call {name} at {w['meta']['system']['url']}"
+            else:
+                method, url, query, body = openapi_request(secret["base"], tool, args)
+                reply = self.http.request(method, url, params=query, json=body,
+                                          headers={**headers, "Accept": "application/json"})
+                data = reply.json() if "json" in reply.type else reply.text()[:20000]
+                ran = f"{method} {display_url(url)}"
+        except Denied as exc:
+            self.store.audit(ws, who.id, "system.call", "failed", tool=name, code=exc.code, via=who.via)
+            raise
+        columns, rows, capped = tabulate(data)
+        columns, rows, withheld, masked = protect(self.sie, columns, rows)
+        ms = round((time.perf_counter() - started) * 1000)
+        self.store.audit(ws, who.id, "system.call", tool=name, read_only=tool["read_only"], inputs=sorted(args),
+                         rows=len(rows), ms=ms, via=who.via)
+        return {"columns": columns, "rows": rows, "capped": capped, "withheld_columns": withheld, "masked": masked,
+                "tool": {"name": name, "title": tool["title"], "arguments": args, "read_only": tool["read_only"]},
+                "call": ran, "call_ms": ms}
+
+    # --- planning a question ------------------------------------------------------------------------------------------
+    def route(self, question: str, tools: list[dict], trace: list) -> list[dict]:
+        """Tools ranked for the question: SIE encode shortlist, cross-encoder rerank; keywords without SIE."""
+        qwords = _words(question)
+        lexical = {t["name"]: len(qwords & _words(card(t))) for t in tools}
+        started = time.perf_counter()
+        vecs = self.sie.safe(self.sie.encode, [card(t) for t in tools], is_query=False)
+        q = self.sie.safe(self.sie.encode, [question], is_query=True) if vecs is not None else None
+        if vecs is None or q is None:
+            ranked = sorted(tools, key=lambda t: -lexical[t["name"]])
+            trace.append({"step": "route", "how": "keywords (SIE unavailable)", "tables": [t["title"] for t in ranked[:3]]})
+            return ranked[:4]
+        short = [tools[i] for i in np.argsort(-(vecs @ q[0]))[:6]]
+        scores = self.sie.safe(self.sie.rerank, question, [card(t) for t in short])
+        if scores:
+            short = [t for _, t in sorted(zip(scores, short), key=lambda x: -(x[0] + 0.5 * lexical[x[1]["name"]]))]
+        trace.append({"step": "route", "how": "SIE encode + rerank over tool descriptions", "tables": [t["title"] for t in short[:3]],
+                      "ms": round((time.perf_counter() - started) * 1000)})
+        return short[:4]
+
+    def plan(self, w: dict, question: str, trace: list) -> dict:
+        """{"kind": "call" | "confirm" | "clarify", ...} for a question about a system."""
+        tools = [t for t in w["meta"]["tools"] if t.get("enabled")]
+        if not tools:
+            return {"kind": "clarify", "message": f"No tools of {w['label']} are switched on yet. An owner can enable them on the Data page."}
+        ranked = self.route(question, tools, trace)
+        alternatives = [{"name": t["name"], "title": t["title"]} for t in ranked]
+        picked = None
+        if self.sie.gen_ready():
+            started = time.perf_counter()
+            fns = {t.get("fn") or _fn_name(t["name"]): t for t in ranked}
+            system = (f"You answer questions using the tools of {w['label']}. Call exactly one tool. Use only values the "
+                      "question states; leave optional inputs out unless the question gives them.")
+            out = self.sie.chat_tool(system, question,
+                                [{"name": fn, "description": card(t)[:700], "parameters": t.get("input_schema") or {"type": "object"}}
+                                 for fn, t in fns.items()])
+            if out and out.get("name") in fns:
+                picked = (fns[out["name"]], out.get("arguments") if isinstance(out.get("arguments"), dict) else {})
+                trace.append({"step": "plan", "how": f"small LLM on SIE ({self.sie.models['llm']}) chose {picked[0]['title']}",
+                              "ms": round((time.perf_counter() - started) * 1000)})
+        if picked is None:
+            top = ranked[0]
+            return {"kind": "confirm", "tool": public(top), "arguments": {}, "alternatives": alternatives,
+                    "message": f"The closest tool is “{top['title']}”. Check the inputs and run it."
+                               + ("" if self.sie.gen_ready() else " (The small LLM is off, so LinkIQ doesn't fill inputs in.)")}
+        tool, args = picked
+        props = (tool.get("input_schema") or {}).get("properties") or {}
+        args = {k: v for k, v in args.items() if v is not None and v != ""}
+        problems = check_arguments(tool, args)
+        loose = [k for k, v in args.items() if not grounded(v, question, props.get(k))]
+        trace.append({"step": "check", "how": "JSON schema + every value must come from the question",
+                      "result": "ok" if not problems and not loose else "; ".join(problems + [f"{k} isn't in the question" for k in loose])})
+        reason = None
+        if not tool["read_only"]:
+            reason = (f"{w['label']} doesn't mark “{tool['title']}” as read-only, so it may change data. "
+                      "Check the inputs and confirm.")
+        elif problems:
+            reason = "Some inputs are missing or don't fit: " + "; ".join(problems)
+        elif loose:
+            reason = (f"Check {', '.join(loose)}: the question doesn't say "
+                      f"{'it' if len(loose) == 1 else 'them'} word for word, so LinkIQ won't guess.")
+        if reason:
+            return {"kind": "confirm", "tool": public(tool), "arguments": args, "alternatives": alternatives, "message": reason}
+        return {"kind": "call", "tool": tool, "arguments": args}

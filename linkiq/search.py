@@ -49,10 +49,18 @@ class SearchIndex:
                         and c["name"] not in meta["pii"].get(t, [])]
                 if not cols:
                     continue
-                key_col = meta["tables"][t][0]["name"]
                 schema, name = t.split(".", 1)
+                # the row's identity: its primary key (all parts), or its physical location when it has none.
+                # The first column isn't enough: when it repeats, rows overwrite each other in the index.
+                pk = [r[0] for r in conn.execute(
+                    "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) "
+                    "WHERE i.indrelid = %s::regclass AND i.indisprimary ORDER BY array_position(i.indkey, a.attnum)",
+                    (S.SQL("{}.{}").format(S.Identifier(schema), S.Identifier(name)).as_string(conn),)).fetchall()]
+                key_sql = (S.SQL(" || '|' || ").join(S.SQL("{}::text").format(S.Identifier(k)) for k in pk) if pk
+                           else S.SQL("ctid::text"))
+                key_col = ",".join(pk) if pk else "row"
                 rows = conn.execute(S.SQL("SELECT {}, {} FROM {}.{} LIMIT {}").format(
-                    S.Identifier(key_col), S.SQL(", ").join(S.Identifier(c) for c in cols),
+                    key_sql, S.SQL(", ").join(S.Identifier(c) for c in cols),
                     S.Identifier(schema), S.Identifier(name), S.Literal(MAX_ROWS))).fetchall()
                 columns = {c: [r[i + 1] for r in rows] for i, c in enumerate(cols)}
                 if self.mask:

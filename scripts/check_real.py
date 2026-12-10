@@ -8,6 +8,7 @@ and writes eval/real_data.json.
 """
 from __future__ import annotations
 
+import decimal
 import json
 import os
 import statistics
@@ -72,8 +73,11 @@ CASES = {
 
 
 def norm(v):
-    if isinstance(v, (int, float)) or hasattr(v, "as_integer_ratio"):
-        return round(float(v), 2)
+    """Numbers to 2 decimals, half up from the decimal value (as PostgreSQL's round() does: 11.125 -> 11.13)."""
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, (int, float, decimal.Decimal)):
+        return float(decimal.Decimal(str(v)).quantize(decimal.Decimal("0.01"), rounding=decimal.ROUND_HALF_UP))
     return str(v)
 
 
@@ -84,8 +88,10 @@ def same(answer: dict, truth: list[tuple], how: str) -> tuple[bool, str]:
         return False, f"{answer.get('kind')}: {answer.get('message', '')[:80]}"
     got = [tuple(norm(r[c]) for c in answer["columns"]) for r in answer["rows"]]
     want = [tuple(norm(v) for v in row) for row in truth]
-    if how == "head":  # the top answer must match; how many rows a free phrasing returns may vary
-        return bool(got) and got[0] == want[0], f"top {got[:1]}" if got and got[0] == want[0] else f"got {got[:1]} want {want[:1]}"
+    if how == "head":  # the top answer must match; how many rows a free phrasing returns may vary. Ties: any tied row
+        best = [w for w in want if w[-1] == want[0][-1]] if want else []
+        ok = bool(got) and got[0] in best
+        return ok, f"top {got[:1]}" if ok else f"got {got[:1]} want {want[:1]}"
     if answer.get("capped"):  # LinkIQ returns the first N rows: compare the ranking, ties may order either way
         return [r[-1] for r in got] == [r[-1] for r in want[:len(got)]] and set(got) <= set(want), f"{len(got)} of {len(want)} rows"
     if how == "set":

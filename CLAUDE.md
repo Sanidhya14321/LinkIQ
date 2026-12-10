@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 LinkIQ: ask PostgreSQL databases in plain English, merge datasets and prepare ML data, with small models on
-Superlinked SIE (local `sie-server`). Built for a hackathon sponsored by Superlinked. Public repo:
+Superlinked SIE (local `sie-server`). Built for a hackathon sponsored by Superlinked. Licence: Apache-2.0. Public repo:
 https://github.com/Sanidhya14321/LinkIQ.
 
 **Features:** `docs/FEATURES.md` lists the 16 Superlinked features. All are done, and each has its evidence on its
@@ -20,12 +20,19 @@ make check-real                 # 34 questions vs SQL ground truth (Chinook + Wo
 make demo-db                    # linkiq_demo.tickets (amt_usd/ctry/csat, notes with emails/phones)
 make check-features             # 35 end-to-end checks, one or more per feature (needs make dev + demo-db); writes eval/features.json
 make check-search / check-mcp   # search recall per mode; MCP over stdio with a fresh token
+make lint                       # ruff (also runs in CI with the unit tests: .github/workflows/ci.yml)
+make check-privacy              # masking in export/lookups/datasets/store, invites, concurrency, train-only ML fitting
+make demo-system                # Acme Helpdesk on :8400: MCP at /mcp (bearer demo-key), REST at /openapi.json (X-API-Key)
+make check-systems              # 26 end-to-end checks on systems (needs make dev + make demo-system)
+make real-data && make northwind-db   # public data: Northwind (GitHub) + Adult census (Hugging Face) into .data/
+make check-northwind            # held-out: 41 questions vs SQL on Northwind; must stay 0 wrong (eval/northwind.json)
+make tour                       # recorded Chrome tour on public data -> docs/demo/tour.{mp4,gif}, docs/shots/real/
 LINKIQ_SIE_URL=http://127.0.0.1:9 LINKIQ_SIE_GEN_URL=http://127.0.0.1:9 .venv/bin/python -m scripts.check_real
                                 # SIE off: must stay 0 wrong (asking back is fine)
 PATH="/opt/homebrew/opt/postgresql@17/bin:$PATH" \
 PLAYWRIGHT=/Users/sanidhyavats/Desktop/Vibe-a-thon/ui/.state/browser/node_modules/playwright \
 PENGUINS_CSV=/Users/sanidhyavats/Desktop/Vibe-a-thon/.synapseiq/external/penguins/penguins.csv \
-node tests/browser.cjs http://127.0.0.1:8300 docs/shots   # 30-check Chrome journey (uses installed Chrome)
+node tests/browser.cjs http://127.0.0.1:8300 docs/shots   # 35-check Chrome journey (uses installed Chrome; system steps need make demo-system)
 ```
 
 Local Postgres 17 on 127.0.0.1:55432. The superuser is named `linkiq`. Readers:
@@ -56,8 +63,14 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
   tools, feedback, insights, models/warm-up.
 - `linkiq/workspaces.py`: connect, personal-data detection, value profiling, unlock, team.
 - `linkiq/datasets.py`: the dataset engine, adapted through `glue.py`.
+- `linkiq/systems.py`: company systems over HTTPS (workspace kind `system`): a minimal MCP Streamable HTTP client
+  and OpenAPI 3 tool discovery, `check_url` before every request, tool routing (encode + rerank), LLM tool choice
+  (`sie.chat_tool`), `grounded()` (every argument value must come from the question, else `kind: "confirm"` with the
+  form), results tabulated then `protect()`ed (personal columns by name, spans masked). Never loosen grounding or let a
+  non-read-only tool run without `confirmed` from a session.
+- `linkiq/store.py`: schema changes go in `MIGRATIONS` (numbered, `PRAGMA user_version`); never edit an old one.
 - `linkiq/mcp_server.py`: MCP over stdio (mcp 2.x: `MCPServer`, not FastMCP), with a read-only personal token.
-  It has 9 tools. List results arrive as `structured_content` (see `scripts/check_mcp.py`).
+  It has 11 tools (`system_tools`, `call_system_tool` for systems). List results arrive as `structured_content` (see `scripts/check_mcp.py`).
 
 ## SIE quirks found the hard way
 
@@ -74,12 +87,17 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
 1. **Models never write SQL.** They fill in plans; `query.py` validates them and compiles the SQL.
 2. **No wrong answers.** If any part of a question (a filter, comparison or grouping) can't be placed, don't answer
    without it: hand it to the LLM or ask back. A refusal or a clarifying question beats a partial answer.
-3. Personal columns are withheld everywhere: select, group, filter, export, search index, MCP.
+3. Personal columns are withheld everywhere: select, group, filter, export, search index, MCP. Masked columns
+   (`meta["mask"]`) are never profiled or returned raw: answers, export, value lookups, join suggestions, dataset
+   copies and system results all mask them (`workspaces.hidden()`).
 4. Every SIE call has a fallback. Add a `trace` step saying which model did what and how long it took.
-5. After any planner or query change, run `make test` and `make check-real`. Add ground-truth cases for new abilities.
+5. After any planner or query change, run `make test`, `make check-real` and `make check-northwind`. Add ground-truth
+   cases for new abilities. Fix planner gaps with general rules, never database-specific ones (Northwind is held out).
 6. Before using an SIE model or output type, check that the server offers it (`GET /v1/models`, or a 1-item probe).
    Don't assume from documentation.
-7. SIE telemetry stays off (`DO_NOT_TRACK=1`) and servers bind to 127.0.0.1.
-8. Commit and push only when the user asks. End commit messages with
+7. Handlers in `app.py` are plain `def` (FastAPI's thread pool): never make a handler `async` while it calls blocking
+   code. Invitations activate only via the one-time link accepted by the invited email.
+8. SIE telemetry stays off (`DO_NOT_TRACK=1`) and servers bind to 127.0.0.1.
+9. Commit and push only when the user asks. End commit messages with
    `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. The repo is public, so never commit secrets, tokens
    (including in screenshots) or `.linkiq/`.

@@ -1,18 +1,57 @@
 # LinkIQ
 
-Ask your PostgreSQL databases questions in plain English, merge them into datasets, and prepare data for machine
-learning. The intelligence is a set of **small models on [Superlinked SIE](https://superlinked.com/)**, running on your own
-machine. LinkIQ only reads your data. It withholds personal columns from everyone, and every answer shows the SQL that ran.
+Ask your PostgreSQL databases and your company's existing systems (MCP servers and REST APIs, over HTTPS) questions in
+plain English, merge databases into datasets, and prepare data for machine learning. The intelligence is a set of
+**small models on [Superlinked SIE](https://superlinked.com/)**, running on your own machine. LinkIQ only reads your
+databases. On connected systems it switches on read-only tools only; a tool that changes data needs an owner to enable it
+and a person to confirm every call. Personal data is withheld from everyone, and every answer shows the SQL or the tool
+call that ran.
 
 ```
 "top 5 genres by revenue"  →  Rock has the highest total revenue at 826.65, followed by Latin (382.14) and Metal (261.36)…
                                public.invoice_line · public.track · public.genre · planned by rules · 371 ms · SQL ▸
 ```
 
+## For judges: see it in two minutes
+
+![LinkIQ tour on real data](docs/demo/tour.gif)
+
+**[▶ Watch the full 2-minute tour (MP4)](docs/demo/tour.mp4)**: recorded by `make tour`, with every answer on screen checked
+against SQL or against the system's own data while it plays.
+
+The tour runs on public data that LinkIQ was **not** built on:
+
+| Data | Source | What it shows |
+|---|---|---|
+| Northwind (14 tables, 2,155 order lines) | [github.com/pthom/northwind_psql](https://github.com/pthom/northwind_psql) | connect, 17 personal columns withheld, answers, follow-ups, refusals, asking back, search |
+| Adult census income (32,561 rows) | [huggingface.co/datasets/scikit-learn/adult-census-income](https://huggingface.co/datasets/scikit-learn/adult-census-income) | CSV upload, ML preparation with a train-only fit |
+| Swagger Petstore (live REST API) | [petstore3.swagger.io](https://petstore3.swagger.io/) (OpenAPI 3) | a company system over HTTPS: 8 read-only operations on, 11 that change data off |
+| DeepWiki (live MCP server) | [mcp.deepwiki.com](https://mcp.deepwiki.com/) | a remote MCP server: tools not marked read-only need an owner, and each call needs a person's confirmation |
+
+| | | |
+|---|---|---|
+| ![withheld](docs/shots/real/01-northwind-withheld.png) Personal columns withheld on connect | ![answer](docs/shots/real/02-top-products.png) Answer + the SQL that ran | ![follow-ups](docs/shots/real/03-follow-ups.png) Follow-ups |
+| ![refusals](docs/shots/real/04-refusals-and-asking-back.png) Refusals and asking back | ![search](docs/shots/real/05-search.png) Hybrid search | ![ml](docs/shots/real/06-ml-recipe.png) ML recipe (Hugging Face CSV) |
+| ![petstore tools](docs/shots/real/08-petstore-tools.png) REST API tools, read-only on | ![petstore](docs/shots/real/09-petstore-answer.png) Answered by a tool call | ![deepwiki](docs/shots/real/11-deepwiki-confirm.png) MCP tool waits for confirmation |
+| ![deepwiki answer](docs/shots/real/12-deepwiki-answer.png) Confirmed MCP call | ![activity](docs/shots/real/14-activity.png) Activity | ![models](docs/shots/real/15-models.png) Models on Superlinked SIE |
+
+Every result in one place:
+
+| Check | Result | File |
+|---|---|---|
+| Held-out Northwind, 41 questions vs SQL | **39 / 41 correct, 0 wrong**, 2 asked back | `eval/northwind.json` |
+| Chinook + World Bank, 34 questions vs SQL | **33 / 34, 0 wrong** (SIE off: 31 / 34, 0 wrong) | `eval/real_data.json` |
+| Superlinked feature checks | 35 / 35 | `eval/features.json` |
+| Company systems (MCP + REST) end to end | 26 / 26 | `eval/systems.json` |
+| Privacy, invites, concurrency, ML fitting | 12 / 12 | `eval/privacy.json` |
+| Recorded tour on public data / browser journey | 17 / 17 / 35 / 35 | `make tour` / `make browser` |
+| Unit tests (no database, SIE or network) | 67 | `make test`, run in CI |
+
 ## What it does
 
 | | |
 |---|---|
+| **Systems** | Connect the tools your company already runs: a remote **MCP server** (Streamable HTTP) or a **REST API** with an OpenAPI 3 spec, with a bearer token, API-key header or basic auth (stored encrypted). Ask in plain English: SIE ranks the tools, the small LLM picks one and fills its inputs, and LinkIQ runs it only if the inputs fit the tool's schema and every value comes from your question. Otherwise it shows the filled-in form. Results are tables with personal columns withheld and emails/phones in text masked. See [Company systems](#company-systems-over-https). |
 | **Connect** | Paste a read-only `postgresql://` URL. LinkIQ reads the schema and foreign keys and withholds personal columns, recognising them by name and by what their values look like (GLiNER PII). Emails and phone numbers *inside* free text are masked rather than the whole column being hidden. Columns are typed by meaning (GLiClass), so "revenue by country" finds `amt_usd` and `ctry`. The URL is stored encrypted. |
 | **Ask** | Plain English, follow-ups ("only Brazil", "by year instead", "top 5"), conversations, summaries, answers as text or tables, CSV download. |
 | **Search** | Find rows by meaning ("songs about love") *and* by exact words ("AC/DC", "Op. 27"). Dense and sparse SIE vectors are fused, then reranked by a cross-encoder. The index is stored and updated incrementally, and each hit says how it matched. |
@@ -22,9 +61,9 @@ machine. LinkIQ only reads your data. It withholds personal columns from everyon
 | **Team** | Owners and analysts per workspace. Invites, activity log, "what people ask" grouped by meaning, and tables added later can be shared with one click. |
 | **Models** | Every Superlinked SIE model LinkIQ uses, with its role, p50/p95 latency and a warm-up button. |
 | **Saved tools** | Turn any answer into a fixed, checked query the team can rerun. |
-| **Claude / Cursor** | An MCP server with nine tools (`workspaces`, `describe`, `ask`, `search`, `find_columns`, `match_values`, `suggest_questions`, `saved_tools`, `run_saved_tool`). It uses a personal, read-only token, so the AI sees exactly what you see. |
+| **Claude / Cursor** | An MCP server with eleven tools (`workspaces`, `describe`, `ask`, `search`, `find_columns`, `match_values`, `suggest_questions`, `saved_tools`, `run_saved_tool`, `system_tools`, `call_system_tool`). It uses a personal, read-only token, so the AI sees exactly what you see and can run only read-only system tools. |
 
-## All 16 Superlinked SIE features
+## All 17 Superlinked SIE features
 
 Every feature runs on **Superlinked SIE** on your own machine, and each is proven end to end by `make check-features`.
 Status and evidence for each one: [docs/FEATURES.md](docs/FEATURES.md).
@@ -46,7 +85,8 @@ Status and evidence for each one: [docs/FEATURES.md](docs/FEATURES.md).
 | F13 | Ask in any language | `chat` + `encode` · granite-97m-multilingual | 10 Spanish/Hindi questions: 9 equal to English, 1 asked back, 0 wrong |
 | F14 | Models page: Superlinked SIE roles, p50/p95 latency, warm-up | all | 10 roles, 211 models in the catalogue |
 | F15 | ML features from text: SIE embeddings → PCA columns | `encode` | first component separates 1-star from 5-star (0.34 vs -0.34) |
-| F16 | MCP semantic tools for Claude / Cursor (`find_columns`, `match_values`, `suggest_questions`; 9 tools) | `encode` + `score` | `make check-mcp` 5/5 over stdio |
+| F16 | MCP semantic tools for Claude / Cursor (`find_columns`, `match_values`, `suggest_questions`; 11 tools) | `encode` + `score` | `make check-mcp` 5/5 over stdio |
+| F17 | Company systems over HTTPS: tool routing, argument filling with a grounding check, masking of results | `encode` + `score`, `chat` (tool calling), `extract` · GLiNER PII | `make check-systems` 26/26 (MCP and REST) |
 
 ## How a question is answered
 
@@ -102,12 +142,37 @@ data (17,000 rows), including follow-ups and refusals.
 
 | | Correct | Wrong | Asked back | Median |
 |---|---|---|---|---|
-| With Superlinked SIE (rules 26, small LLM 3) | **33 / 34** | **0** | 1 | 232 ms |
-| Superlinked SIE switched off (rules only) | 29 / 34 | **0** | 5 | 42 ms |
+| With Superlinked SIE (rules 27, small LLM 2) | **33 / 34** | **0** | 1 | 205 ms |
+| Superlinked SIE switched off (rules only) | 31 / 34 | **0** | 3 | 41 ms |
 
 The with-SIE run is 33/34. The column-type and slots features made the rules stricter, and "revenue by music style" now
 asks back rather than reaching a wrong plan. The median includes models paging back in on a 24 GB laptop that runs about
 ten SIE models; warm SIE calls take 9 to 40 ms (see the Models page).
+
+### Held-out: Northwind, a database LinkIQ was never tuned on
+
+`make check-northwind` asks 41 questions of [Northwind](https://github.com/pthom/northwind_psql) and compares each
+answer with hand-written SQL. Set A (27 questions) was written and run before any change. Its first run was
+**17 / 27 correct with 7 wrong answers**. Those wrong answers exposed general bugs, which are now fixed with general
+rules rather than Northwind-specific ones:
+- Foreign keys were read from `information_schema`, which shows a read-only login no keys at all. They're now read from
+  `pg_catalog`.
+- `real` (float4) columns lost precision in sums.
+- A state code `IN` matched the word "in".
+- "which country has the most customers" summed instead of counting.
+- A value matched in the wrong table.
+- A plan could ignore a column the question named.
+
+Set B (14 questions) was written before those fixes and run for the first time after them.
+
+| Set | Correct | Wrong | Asked back |
+|---|---|---|---|
+| A (first run, before fixes) | 17 / 27 | 7 | 3 |
+| A (after the fixes) | **26 / 27** | **0** | 1 ("revenue after discount": the plan can't express `price × qty × (1 − discount)`) |
+| B (first run) | **13 / 14** | **0** | 1 ("discontinued products": a 0/1 flag the rules can't read as a filter) |
+
+The ground truth sums Northwind's `real` columns as stored decimals (`::text::numeric`), so neither side's float
+rounding decides a case.
 
 `make check-features` proves each Superlinked feature end to end (35 checks, `eval/features.json`), including:
 - hybrid search
@@ -121,8 +186,37 @@ ten SIE models; warm SIE calls take 9 to 40 ms (see the Models page).
 - the new MCP tools
 
 Without Superlinked SIE, LinkIQ never guesses. It asks back instead. Results are in `eval/real_data.json` and
-`eval/real_data_no_sie.json`. The browser journey (`make browser`) runs 30 checks, also against SQL. Each
+`eval/real_data_no_sie.json`. The browser journey (`make browser`) runs 35 checks, also against SQL. Each
 Superlinked feature's status and evidence is in [docs/FEATURES.md](docs/FEATURES.md).
+
+## Company systems over HTTPS
+
+A *system* is a workspace, like a database, backed by tools the company already has:
+
+| | MCP server | REST API |
+|---|---|---|
+| What you paste | the Streamable HTTP endpoint (`https://…/mcp`) | the OpenAPI 3 spec URL (JSON), plus a base URL if the spec has none |
+| Tools | `tools/list` | one tool per operation, path and query parameters plus a JSON body |
+| Read-only | tools marked `readOnlyHint` | `GET` and `HEAD` operations |
+
+How a question is answered on a system: SIE encodes and reranks the enabled tools' descriptions, Qwen picks one with
+tool calling and fills its inputs, and LinkIQ checks the inputs against the tool's JSON schema. If every value appears in
+the question (or is the schema default), the tool runs. If not, you get the filled-in form to check, so a value the model
+made up never reaches the system. Without the LLM, LinkIQ offers the closest tool's form.
+
+Rules for systems:
+- HTTPS only, no credentials in the URL, redirects never followed, replies capped at 2 MB and 20 s.
+- Every request checks the address it calls. Link-local and cloud-metadata addresses are always refused. Private and
+  loopback addresses are allowed only with `LINKIQ_SYSTEMS_PRIVATE=1` (LinkIQ running inside the company network;
+  `make dev` sets it so the local demo works). Plain http is allowed only for localhost in that mode.
+- Credentials are encrypted like database URLs and never returned by the API.
+- Tools that may change data start switched off. An owner can enable one after confirming; every call then needs a
+  person to confirm it in the web app, and personal tokens (Claude/Cursor) can never run it.
+- Columns named like personal data are withheld; emails, phones and similar spans in text are masked (regex + GLiNER PII).
+- Every connect, refresh, tool switch and call is in Activity.
+
+Try it locally: `make demo-system` serves an example helpdesk as both an MCP server (`http://127.0.0.1:8400/mcp`,
+bearer `demo-key`) and a REST API (`http://127.0.0.1:8400/openapi.json`, header `X-API-Key: demo-key`).
 
 ## Run it
 
@@ -144,6 +238,8 @@ and uses keyword routing and rules only.
 | `LINKIQ_DATASETS_URL` | (off) | A Postgres URL LinkIQ may write to, to enable Datasets (`make dev` sets one) |
 | `LINKIQ_SIE_URL` / `LINKIQ_SIE_GEN_URL` | `:8080` / `:8081` | Superlinked SIE servers |
 | `LINKIQ_LLM` | `Qwen/Qwen3.5-4B` | Any Superlinked SIE generation model with tool calling |
+| `LINKIQ_SYSTEMS_PRIVATE` | (off) | `1` lets systems live on private or loopback addresses (inside a company network; `make dev` sets it) |
+| `LINKIQ_SIGNUP_LIMIT` | `30` | New accounts per client address per 15 minutes (failed sign-ins: 10 per email and per address) |
 
 ### Claude / Cursor
 
@@ -157,13 +253,22 @@ In the app, open **Use in Claude / Cursor** and create a token, then add this:
 ## Tests
 
 ```sh
-make test           # 40 unit tests: compiler guarantees, planner rules, follow-ups, memory, masking (no DB, no Superlinked SIE)
+make test           # 67 unit tests: compiler, planner rules, follow-ups, memory, masking, invites, rate limits, migrations,
+                    #   systems (URL checks, MCP + OpenAPI with fake servers, grounding) (no DB, no SIE, no network)
+make lint           # ruff
 make check-real     # 34 questions vs SQL ground truth on real data
+make real-data      # download Northwind (GitHub) and Adult census income (Hugging Face) into .data/
+make northwind-db   # load Northwind into local Postgres with a read-only login
+make check-northwind # 41 held-out questions vs SQL on Northwind (eval/northwind.json)
+make tour           # the recorded tour on public data: docs/demo/tour.webm + docs/shots/real/ (needs internet)
 make demo-db        # the linkiq_demo tickets database (odd column names, notes with emails/phones)
 make check-features # 35 end-to-end checks, one or more per Superlinked feature (needs make dev + make demo-db)
 make check-search   # search recall: dense vs sparse vs hybrid
 make check-mcp      # drives the MCP server over stdio with a fresh token
-make browser        # 30-check Chrome journey (sign up → connect → ask → search → features → team → MCP → datasets → ML)
+make check-privacy  # masked values in export/lookups/datasets/store, invites, a slow request vs others, ML fitted on train rows
+make demo-system    # the example helpdesk on :8400 (MCP + REST)
+make check-systems  # 26 end-to-end checks on systems (needs make dev + make demo-system)
+make browser        # 35-check Chrome journey (sign up → connect → ask → search → features → team → MCP → datasets → ML → systems)
 ```
 
 ## Layout
@@ -179,11 +284,12 @@ linkiq/
   extras.py       join suggestions, question groups, verified takeaway, translation, MCP lookups
   query.py        plan → checked SQL (the only place SQL is written), read-only execution
   sie.py          Superlinked SIE client: encode (dense/sparse), score, extract, structured, chat; health, latency
-  workspaces.py   connect, personal-data detection, profiling, unlock, team
+  workspaces.py   connect, personal-data detection, profiling, unlock, team (one-time invite links)
+  systems.py      company systems over HTTPS: MCP + OpenAPI clients, URL checks, tool routing, grounding, masking
   auth.py         accounts (scrypt), sessions, read-only personal tokens
   datasets.py     merge / CSV / ML prep; glue.py connects it to the store and workspaces
   followup.py     follow-up expansion
-  mcp_server.py   MCP over stdio for Claude / Cursor
+  mcp_server.py   MCP over stdio for Claude / Cursor (11 tools)
   store.py        one SQLite file
 web/              vanilla JS single-page app, no build step
 ```
@@ -192,7 +298,7 @@ web/              vanilla JS single-page app, no build step
 
 | | LinkIQ |
 |---|---|
-| Runtime code | about 4,300 lines in 16 modules |
+| Runtime code | about 5,000 lines in 17 modules |
 | Processes | one app, plus the Superlinked SIE servers |
 | Virtual environments | 1 (+1 for Superlinked SIE) |
 | Models | small local models on Superlinked SIE, no API keys |
@@ -200,7 +306,16 @@ web/              vanilla JS single-page app, no build step
 
 ## Docs
 
-- [docs/FEATURES.md](docs/FEATURES.md): the 16 Superlinked SIE features, each with its status and evidence
+- [docs/FEATURES.md](docs/FEATURES.md): the 17 Superlinked SIE features, each with its status and evidence
 - [docs/presenter-script.md](docs/presenter-script.md): the demo script with expected results
 - `scripts/demo_db.sql`: the demo tickets database; `scripts/eval_search.py`: the search recall eval
 - `eval/`: results of every check (`real_data.json`, `real_data_no_sie.json`, `features.json`, `search.json`)
+
+## Licence
+
+[Apache License 2.0](LICENSE). It matches Superlinked SIE's licence, and its explicit patent grant suits a tool that
+companies run on their own data.
+
+Third-party data used in the tour and evals keeps its own terms: Northwind (Microsoft sample database, via
+pthom/northwind_psql), Adult census income (UCI, via Hugging Face), Chinook, World Bank population data, and the public
+Swagger Petstore and DeepWiki services.

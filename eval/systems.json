@@ -1,0 +1,262 @@
+{
+ "passed": 26,
+ "total": 26,
+ "llm_up": true,
+ "checks": [
+  {
+   "check": "cloud metadata address refused",
+   "ok": true,
+   "evidence": {
+    "code": "blocked_address",
+    "message": "169.254.169.254 points at a link-local or reserved address, which LinkIQ never calls."
+   }
+  },
+  {
+   "check": "wrong credentials reported, nothing stored",
+   "ok": true,
+   "evidence": {
+    "code": "system_auth",
+    "message": "The system refused the credentials (HTTP 401)."
+   }
+  },
+  {
+   "check": "MCP server connected: read-only tools on, others off",
+   "ok": true,
+   "evidence": {
+    "id": "helpdesk_mcp_2",
+    "label": "Helpdesk MCP",
+    "kind": "system",
+    "tools": 4,
+    "enabled": 3,
+    "needs_review": 1
+   }
+  },
+  {
+   "check": "OpenAPI service connected: GET operations on, POST off",
+   "ok": true,
+   "evidence": {
+    "id": "helpdesk_api_2",
+    "label": "Helpdesk API",
+    "kind": "system",
+    "tools": 4,
+    "enabled": 3,
+    "needs_review": 1
+   }
+  },
+  {
+   "check": "credentials never returned",
+   "ok": true,
+   "evidence": {
+    "auth": "bearer"
+   }
+  },
+  {
+   "check": "list_tickets returns the system's rows",
+   "ok": true,
+   "evidence": {
+    "ids": [
+     101,
+     102,
+     105
+    ]
+   }
+  },
+  {
+   "check": "list_tickets: personal column withheld, phone in notes masked",
+   "ok": true,
+   "evidence": {
+    "withheld": [
+     "customer_email"
+    ],
+    "masked": [
+     "notes"
+    ]
+   }
+  },
+  {
+   "check": "listTickets returns the system's rows",
+   "ok": true,
+   "evidence": {
+    "ids": [
+     101,
+     102,
+     105
+    ]
+   }
+  },
+  {
+   "check": "listTickets: personal column withheld, phone in notes masked",
+   "ok": true,
+   "evidence": {
+    "withheld": [
+     "customer_email"
+    ],
+    "masked": [
+     "notes"
+    ]
+   }
+  },
+  {
+   "check": "arguments checked against the tool schema",
+   "ok": true,
+   "evidence": {
+    "code": "invalid_input",
+    "message": "Those inputs don't fit the tool: ticket_id: 'x' is not of type 'integer'"
+   }
+  },
+  {
+   "check": "enabling a data-changing tool needs acknowledgement",
+   "ok": true,
+   "evidence": {
+    "code": "acknowledge",
+    "message": "Close a ticket may change data in Helpdesk MCP. Confirm that the team may use it; every call will still need a person to confirm it."
+   }
+  },
+  {
+   "check": "a data-changing call needs confirmation",
+   "ok": true,
+   "evidence": {
+    "code": "confirm",
+    "message": "Close a ticket may change data. Check the inputs and confirm the call."
+   }
+  },
+  {
+   "check": "personal tokens can't run data-changing tools",
+   "ok": true,
+   "evidence": {
+    "code": "read_only_token",
+    "message": "Close a ticket may change data, so it can't run from Claude or Cursor. Use the web app."
+   }
+  },
+  {
+   "check": "personal tokens run read-only tools",
+   "ok": true,
+   "evidence": [
+    {
+     "status": "closed",
+     "tickets": 2
+    },
+    {
+     "status": "in progress",
+     "tickets": 1
+    },
+    {
+     "status": "open",
+     "tickets": 3
+    }
+   ]
+  },
+  {
+   "check": "confirmed data-changing call runs",
+   "ok": true,
+   "evidence": {
+    "id": 106,
+    "subject": "Feature request: dark mode",
+    "status": "closed",
+    "priority": "low",
+    "team": "product",
+    "notes": "Shipped."
+   }
+  },
+  {
+   "check": "[mcp] show me the open tickets",
+   "ok": true,
+   "evidence": {
+    "tool": "list_tickets",
+    "args": {
+     "status": "open"
+    }
+   }
+  },
+  {
+   "check": "[mcp] which tickets have high priority",
+   "ok": true,
+   "evidence": {
+    "tool": "list_tickets",
+    "args": {
+     "priority": "high"
+    }
+   }
+  },
+  {
+   "check": "[mcp] how many tickets are in each status",
+   "ok": true,
+   "evidence": {
+    "tool": "ticket_counts_by_status",
+    "args": {}
+   }
+  },
+  {
+   "check": "[mcp] get ticket 103",
+   "ok": true,
+   "evidence": {
+    "tool": "get_ticket",
+    "args": {
+     "ticket_id": 103
+    }
+   }
+  },
+  {
+   "check": "[rest] show me the open tickets",
+   "ok": true,
+   "evidence": {
+    "tool": "listTickets",
+    "args": {
+     "status": "open"
+    }
+   }
+  },
+  {
+   "check": "[rest] which tickets have high priority",
+   "ok": true,
+   "evidence": {
+    "tool": "listTickets",
+    "args": {
+     "priority": "high"
+    }
+   }
+  },
+  {
+   "check": "[rest] how many tickets are in each status",
+   "ok": true,
+   "evidence": {
+    "tool": "ticketCountsByStatus",
+    "args": {}
+   }
+  },
+  {
+   "check": "[rest] get ticket 103",
+   "ok": true,
+   "evidence": {
+    "tool": "getTicket",
+    "args": {
+     "ticket_id": 103
+    }
+   }
+  },
+  {
+   "check": "ungrounded inputs shown as a form, not run",
+   "ok": true,
+   "evidence": {
+    "kind": "confirm",
+    "args": {
+     "status": "open",
+     "priority": "high"
+    }
+   }
+  },
+  {
+   "check": "personal-data asks refused",
+   "ok": true,
+   "evidence": "Emails is personal data, so LinkIQ withholds it from every answer."
+  },
+  {
+   "check": "data-changing tool never runs from a question",
+   "ok": true,
+   "evidence": {
+    "kind": "confirm",
+    "tool": "close_ticket"
+   }
+  }
+ ]
+}

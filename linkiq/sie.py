@@ -218,6 +218,27 @@ class SIE:
         except ValueError:
             return None
 
+    def chat_tool(self, system: str, user: str, tools: list[dict], max_tokens: int = 400) -> dict | None:
+        """{"name", "arguments"} of the one tool the small LLM chose, or None. `tools`: [{name, description, parameters}]."""
+        try:
+            msg = self._chat([{"role": "system", "content": system + " /no_think"}, {"role": "user", "content": user}], max_tokens,
+                             [{"type": "function", "function": t} for t in tools])
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            log.warning("sie chat failed: %s", exc)
+            return None
+        if not msg:
+            return None
+        for call in msg.get("tool_calls") or []:
+            fn = call.get("function") or {}
+            args = fn.get("arguments")
+            try:
+                args = json.loads(args) if isinstance(args, str) else (args or {})
+            except ValueError:
+                continue
+            if fn.get("name"):
+                return {"name": fn["name"], "arguments": args}
+        return None
+
     def chat_text(self, system: str, user: str, max_tokens: int = 120) -> str | None:
         msg = self._chat([{"role": "system", "content": system + " /no_think"}, {"role": "user", "content": user}], max_tokens)
         if not msg:

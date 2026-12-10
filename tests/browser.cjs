@@ -132,7 +132,9 @@ const ok = (cond, what) => { checks++; if (cond) console.log("  ✓", what); els
   await pickWs("Chinook");
   await page.click('[data-view="team"]'); await page.fill("#inv input[name=email]", `leo.${run}@example.com`);
   await page.click("#inv button"); await page.waitForSelector("text=Invited");
-  ok(true, "invited a colleague"); await shot("10-team");
+  ok(await page.locator("#il").innerText().then(x => x.includes("#invite=liq_inv_")), "invited a colleague: one-time link shown");
+  await page.evaluate(() => { const b = document.querySelector("#invlink"); if (b) b.innerHTML = ""; });  // no live links in shots
+  await shot("10-team");
   await page.click('[data-view="ai"]'); await page.click("#mk"); await page.waitForSelector("#cfg");
   ok((await page.locator("#cfg").innerText()).includes("liq_pat_"), "MCP token + config shown");  // no screenshot: it shows a live token
   await page.click('[data-view="activity"]'); await page.waitForSelector("table tbody tr");
@@ -160,6 +162,28 @@ const ok = (cond, what) => { checks++; if (cond) console.log("  ✓", what); els
     await page.fill("#uf input[name=name]", `Penguins ${run}`); await page.setInputFiles("#file", PENGUINS);
     await page.click("#uf button"); await page.waitForSelector("#ures .okbox", { timeout: 90000 });
     ok((await page.locator("#ures").innerText()).includes("344"), "penguins CSV: 344 rows"); await shot("17-csv");
+  }
+
+  const DEMO = (process.env.DEMO_SYSTEM_URL || "http://127.0.0.1:8400").replace(/\/$/, "");
+  const demoUp = await fetch(DEMO + "/openapi.json").then(r => r.status === 200 || r.status === 401).catch(() => false);
+  if (demoUp) {
+    console.log("Company systems over HTTPS");
+    await page.click("#newconn"); await page.click('[data-tab="sys"]');
+    await page.fill("#sl", "Helpdesk"); await page.selectOption("#sk", "mcp"); await page.fill("#su", DEMO + "/mcp");
+    await page.selectOption("#sa", "bearer"); await page.fill("#st", process.env.DEMO_SYSTEM_KEY || "demo-key");
+    await page.click("#sysf button[type=submit]"); await page.waitForSelector(".modal", { state: "detached", timeout: 60000 });
+    await page.waitForSelector("text=may change data", { timeout: 15000 });
+    ok((await page.locator("[data-try]").count()) === 3 && (await page.locator("[data-en]:not(:checked)").count()) === 1,
+       "MCP system: 3 read-only tools on, the data-changing one off");
+    await shot("18-system-tools");
+    await page.click('[data-view="ask"]'); await page.waitForSelector("#qi");
+    t = await ask("show me the open tickets");
+    const openIds = JSON.parse(execFileSync("curl", ["-s", "-H", "X-API-Key: demo-key", DEMO + "/tickets?status=open"]).toString()).data.map(x => String(x.id));
+    ok(openIds.every(id => t.includes(id)) && /ran a system tool/.test(t), `open tickets answered by a tool (${openIds.join(", ")})`);
+    ok(!/91234|@example\.org/.test(t), "personal data withheld or masked in tool results");
+    await shot("19-system-answer");
+    t = await ask("what needs attention right now");
+    ok((await page.locator(".thread [data-cf]").count()) > 0 || /couldn|No tools/i.test(t), "a guess is shown as a form to check, not run");
   }
 
   ok(errors.length === 0, `no page errors${errors.length ? ": " + errors.slice(0, 3).join(" | ") : ""}`);

@@ -1,0 +1,27 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install (locked)
+        run: uv sync --locked --extra dev --python 3.12
+      - name: Lint
+        run: uv run --no-sync ruff check linkiq scripts tests
+      - name: Unit tests (no database, SIE or network)
+        run: uv run --no-sync pytest -q tests
+      - name: Web app parses
+        run: node --check web/app.js && node --check web/narrate.js
