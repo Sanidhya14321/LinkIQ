@@ -2,7 +2,7 @@
 import { narrate } from "./narrate.js";
 import { renderLanding } from "./landing.js";
 import { themeSwitch, mountThemeSwitch, setTheme, THEME_MODES } from "./theme.js";
-import { $, $$, api, esc, human, plural, toast, modal, spinner, skeleton, redacted, tableHtml, copy, ago, icon, fmtNum } from "./ui.js";
+import { $, $$, api, esc, human, plural, toast, modal, confirmDialog, promptDialog, spinner, skeleton, redacted, tableHtml, codeBlock, copy, ago, when, icon, fmtNum } from "./ui.js";
 
 const S = { me: null, ws: localStorage.getItem("linkiq:ws"), view: localStorage.getItem("linkiq:view") || "home", conv: null, thread: [], convs: [],
             busy: false, style: localStorage.getItem("linkiq:answerStyle") || "text", suggestions: [], wsInfo: null, prefill: "" };
@@ -25,6 +25,7 @@ async function boot() {
       S.ws = r.workspace; S.view = "ask"; S.me = await api("GET", "/api/me"); });
   }
   if (location.hash && /^#(login|signup)$/.test(location.hash)) history.replaceState(null, "", location.pathname);
+  const routed = routeView(); if (routed) S.view = routed;
   const ids = S.me.workspaces.map(w => w.id);
   if (!ids.includes(S.ws)) S.ws = ids[0] || null;
   await loadWorkspace();
@@ -44,7 +45,15 @@ const current = () => S.me.workspaces.find(w => w.id === S.ws);
 // Each render gets a ticket; an async view whose data arrives after the person moved on must not overwrite the new page.
 S.seq = 0;
 const ticket = () => { const mine = S.seq; return () => mine === S.seq; };
-function go(view) { S.view = view; localStorage.setItem("linkiq:view", view); render(); }
+// The page lives in the URL (#/data), so Back and Forward move between pages, and a link or reload opens the same page.
+const routeView = () => (location.hash.match(/^#\/([a-z]+)$/) || [])[1];
+function go(view, {push = true} = {}) {
+  S.view = view; localStorage.setItem("linkiq:view", view);
+  if (push && location.hash !== `#/${view}`) history.pushState({view}, "", `#/${view}`);
+  render(); focusPage();
+}
+function focusPage() { if (S.view !== "ask") requestAnimationFrame(() => $("#view h1")?.focus({preventScroll: true})); window.scrollTo(0, 0); }
+window.addEventListener("popstate", () => { const v = routeView(); if (S.me && v && TITLES[v] && v !== S.view) go(v, {push: false}); });
 async function switchTo(ws, view) { S.ws = ws; S.conv = null; S.thread = []; await loadWorkspace(); if (view) S.view = view; render(); }
 
 // ---------------------------------------------------------------- shell
@@ -62,10 +71,14 @@ function render() {
   S.seq++;
   const me = S.me, ws = current(), sie = me.sie;
   if (!TITLES[S.view]) S.view = "home";
+  if (location.hash !== `#/${S.view}` && !/^#invite=/.test(location.hash)) history.replaceState({view: S.view}, "", `#/${S.view}`);
+  document.title = `${TITLES[S.view]}${ws && NEEDS_WS.has(S.view) ? ` · ${ws.label}` : ""} · LinkIQ`;
   const k = ws ? KIND[ws.kind] || KIND.database : null;
-  $("#root").innerHTML = `<div class="shell">
-    <aside class="side" aria-label="LinkIQ">
-      <a class="brand" href="#" id="brandlink"><span class="mark" aria-hidden="true"></span>LinkIQ</a>
+  $("#root").innerHTML = `<a class="skip" href="#view">Skip to content</a><div class="shell">
+    <aside class="side${S.menu ? " open" : ""}" aria-label="LinkIQ">
+      <div class="sidehead"><a class="brand" href="#/home" id="brandlink"><span class="mark" aria-hidden="true"></span>LinkIQ</a>
+      <button class="ghost small menubtn" id="menubtn" aria-expanded="${S.menu ? "true" : "false"}" aria-controls="sidebody">${icon(S.menu ? "x" : "menu", 16)}Menu</button></div>
+      <div class="sidebody" id="sidebody">
       <button class="primary" id="newconn">${icon("plus", 16)}Connect</button>
       <nav class="nav" aria-label="Main">${NAV.map(([group, items]) => `${group ? `<h4>${group}</h4>` : ""}${items.map(([key, label, ic]) =>
         `<button data-view="${key}" class="${S.view === key ? "on" : ""}" ${S.view === key ? 'aria-current="page"' : ""}>${icon(ic, 16)}${label}</button>`).join("")}`).join("")}</nav>
@@ -78,9 +91,9 @@ function render() {
           <span title="${esc(sie.generation)}"><span class="dot ${sie.generation_up ? "ok" : "off"}"></span>LLM ${sie.generation_up ? "on" : "off"}</span></div>
         <div class="themerow"><span>Theme</span>${themeSwitch()}</div>
         <div class="who"><span>${esc(me.name)}</span><button class="link" id="out">${icon("log-out", 14)} Sign out</button></div>
-      </div>
+      </div></div>
     </aside>
-    <main>
+    <main id="main">
       <div class="top">
         ${me.workspaces.length ? `<label class="sr-only" for="ws">Workspace</label><select id="ws">${me.workspaces.map(w => `<option value="${w.id}" ${w.id === S.ws ? "selected" : ""}>${esc(w.label)}${w.kind === "dataset" ? " (dataset)" : w.kind === "system" ? " (system)" : ""} · ${w.role}</option>`).join("")}</select>` : ""}
         ${ws ? `<span class="kind">${icon(k[0], 14)}${k[1]} · ${ws.kind === "system" ? `${plural(ws.tools, "tool")} on` : plural(ws.tables, "shared table")}</span>` : ""}
@@ -88,16 +101,18 @@ function render() {
         <span class="crumb">${ws && NEEDS_WS.has(S.view) ? `${esc(ws.label)} ${icon("chevron-right", 12)}` : ""}<b>${TITLES[S.view]}</b></span>
         <button class="ghost small" id="kbtn" title="Jump to anything">${icon("search", 14)}<span class="kbd">${navigator.platform.includes("Mac") ? "⌘" : "Ctrl"} K</span></button>
       </div>
-      <div id="view"></div>
+      <div id="view" tabindex="-1"></div>
     </main>
   </div>`;
   $("#out").onclick = () => guard(async () => { await api("POST", "/api/logout"); history.replaceState(null, "", "#login"); boot(); });
   $("#brandlink").onclick = e => { e.preventDefault(); go("home"); };
   $("#newconn").onclick = () => connectDialog();
   $("#kbtn").onclick = palette;
+  $("#menubtn").onclick = () => { S.menu = !S.menu; render(); $("#menubtn").focus(); };
+  $(".skip").onclick = e => { e.preventDefault(); ($("#view h1") || $("#view")).focus(); };
   mountThemeSwitch($(".side"));
   $("#ws")?.addEventListener("change", e => guard(() => switchTo(e.target.value)));
-  $$("[data-view]").forEach(b => b.onclick = () => go(b.dataset.view));
+  $$("[data-view]").forEach(b => b.onclick = () => { S.menu = false; go(b.dataset.view); });
   $$("[data-conv]").forEach(b => b.onclick = () => openConv(b.dataset.conv));
   $("[data-newconv]")?.addEventListener("click", () => { S.conv = null; S.thread = []; go("ask"); });
   if (!S.ws && NEEDS_WS.has(S.view)) return welcome();
@@ -106,7 +121,7 @@ function render() {
 }
 
 function head(title, text, actions = "") {
-  return `<div class="pagehead"><div class="grow"><h1>${title}</h1>${text ? `<p>${text}</p>` : ""}</div>${actions}</div>`;
+  return `<div class="pagehead"><div class="grow"><h1 tabindex="-1">${title}</h1>${text ? `<p>${text}</p>` : ""}</div>${actions}</div>`;
 }
 
 // ---------------------------------------------------------------- overview and onboarding
@@ -152,7 +167,7 @@ async function viewHome() {
     </div>
     <div class="grid2 golden">
       <div class="card flush"><div class="cardhead"><h2>Sources</h2><p class="muted small">Pick one to ask, or open its data and tools.</p></div>
-        <table class="sources"><thead><tr><th>Name</th><th>Kind</th><th class="num">Size</th><th></th></tr></thead><tbody>
+        <table class="sources"><thead><tr><th>Name</th><th>Kind</th><th class="num">Size</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
         ${me.workspaces.map(w => { const k = KIND[w.kind] || KIND.database; return `<tr><td>${esc(w.label)}<div class="xs faint">${w.role}</div></td>
           <td><span class="kind">${icon(k[0], 14)}${k[1]}</span></td><td class="num small">${w.kind === "system" ? plural(w.tools, "tool") : plural(w.tables, "table")}</td>
           <td style="text-align:right;white-space:nowrap"><button class="small" data-hask="${w.id}">${icon("message-square", 14)}Ask</button>
@@ -163,7 +178,7 @@ async function viewHome() {
     </div>
     <div class="card"><h2>Recent conversations</h2>
       ${convs.length ? `<table style="margin-top:8px"><tbody>${convs.slice(0, 8).map(c => `<tr><td><button class="link" data-hconv="${c.id}">${esc(c.title)}</button></td>
-        <td class="small muted">${esc(byWs[c.workspace]?.label || c.workspace)}</td><td class="small muted num">${plural(c.turns, "question")}</td><td class="small faint">${ago(c.updated)}</td></tr>`).join("")}</tbody></table>`
+        <td class="small muted">${esc(byWs[c.workspace]?.label || c.workspace)}</td><td class="small muted num">${plural(c.turns, "question")}</td><td class="small faint">${when(c.updated)}</td></tr>`).join("")}</tbody></table>`
         : `<p class="muted" style="margin-top:6px">No conversations yet. Pick a source above and ask something like “top 5 products by revenue”.</p>`}</div>`;
   $("#hnew").onclick = () => connectDialog();
   $$("[data-hask]").forEach(b => b.onclick = () => guard(() => switchTo(b.dataset.hask, "ask")));
@@ -175,10 +190,10 @@ async function viewHome() {
 
 // ---------------------------------------------------------------- connect
 function connectDialog(tab = "db") {
-  modal(`<div class="tabs" role="tablist"><button class="${tab === "db" ? "on" : ""}" data-tab="db" role="tab">${icon("database", 15)}PostgreSQL database</button>
-      <button class="${tab === "sys" ? "on" : ""}" data-tab="sys" role="tab">${icon("plug-zap", 15)}Company system (HTTPS)</button></div>
-    <div data-pane="sys" ${tab === "sys" ? "" : "hidden"}>${systemForm()}</div>
-    <div data-pane="db" ${tab === "db" ? "" : "hidden"}><h2>Connect a PostgreSQL database</h2>
+  modal(`<div class="tabs" role="tablist" aria-label="What to connect"><button class="${tab === "db" ? "on" : ""}" data-tab="db" role="tab" aria-selected="${tab === "db"}" aria-controls="pane-db" id="tab-db">${icon("database", 15)}PostgreSQL database</button>
+      <button class="${tab === "sys" ? "on" : ""}" data-tab="sys" role="tab" aria-selected="${tab === "sys"}" aria-controls="pane-sys" id="tab-sys">${icon("plug-zap", 15)}Company system (HTTPS)</button></div>
+    <div data-pane="sys" role="tabpanel" id="pane-sys" aria-labelledby="tab-sys" ${tab === "sys" ? "" : "hidden"}>${systemForm()}</div>
+    <div data-pane="db" role="tabpanel" id="pane-db" aria-labelledby="tab-db" ${tab === "db" ? "" : "hidden"}><h2>Connect a PostgreSQL database</h2>
       <p>LinkIQ reads the schema and keys, withholds personal columns and runs only read-only transactions.</p>
       <form id="cf"><label for="cl">Name</label><input id="cl" name="label" placeholder="Sales warehouse" required autocomplete="off">
       <label for="cu">Connection URL</label><input id="cu" name="url" placeholder="postgresql://reader@host:5432/db" required autocomplete="off" spellcheck="false">
@@ -186,7 +201,7 @@ function connectDialog(tab = "db") {
       <div class="foot"><button class="primary" type="submit">Connect</button><button type="button" data-close>Cancel</button><span id="cs" class="row"></span></div></form></div>`,
     bg => {
       bg.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
-        bg.querySelectorAll("[data-tab]").forEach(x => x.classList.toggle("on", x === b));
+        bg.querySelectorAll("[data-tab]").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", String(x === b)); });
         bg.querySelectorAll("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== b.dataset.tab);
         $(`[data-pane="${b.dataset.tab}"] input`, bg)?.focus();
       });
@@ -258,11 +273,13 @@ function palette() {
     {label: "Connect a company system", hint: "action", ic: "plug-zap", run: () => connectDialog("sys")},
     ...THEME_MODES.map(([k, ic, l]) => ({label: k === "system" ? "Theme: match the system" : `Theme: ${l.toLowerCase()}`, hint: "theme", ic, run: () => setTheme(k)})),
   ];
-  modal(`<label class="sr-only" for="pq">Jump to</label><input id="pq" placeholder="Jump to a page, source or conversation…" autocomplete="off"><ul id="pl" role="listbox"></ul>`, (bg, close) => {
+  modal(`<label class="sr-only" for="pq">Jump to</label><input id="pq" placeholder="Jump to a page, source or conversation…" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="pl" aria-autocomplete="list"><ul id="pl" role="listbox" aria-label="Results"></ul>`, (bg, close) => {
     let sel = 0, shown = items;
-    const draw = () => { $("#pl", bg).innerHTML = shown.slice(0, 40).map((it, i) => `<li role="option" data-i="${i}" class="${i === sel ? "on" : ""}">${icon(it.ic, 15)}${esc(it.label)}<span class="k">${it.hint}</span></li>`).join("") || `<li class="muted">Nothing matches.</li>`;
-      $$("[data-i]", bg).forEach(li => li.onclick = () => { close(); shown[+li.dataset.i].run(); }); };
-    $("#pq", bg).oninput = e => { const q = e.target.value.toLowerCase(); shown = items.filter(it => it.label.toLowerCase().includes(q)); sel = 0; draw(); };
+    const draw = () => { $("#pl", bg).innerHTML = shown.slice(0, 40).map((it, i) => `<li role="option" id="po${i}" aria-selected="${i === sel}" data-i="${i}" class="${i === sel ? "on" : ""}">${icon(it.ic, 15)}${esc(it.label)}<span class="k">${it.hint}</span></li>`).join("") || `<li class="muted">Nothing matches.</li>`;
+      $$("[data-i]", bg).forEach(li => li.onclick = () => { close(); shown[+li.dataset.i].run(); });
+      $("#pq", bg).setAttribute("aria-activedescendant", shown.length ? `po${sel}` : ""); $(`#po${sel}`, bg)?.scrollIntoView({block: "nearest"}); };
+    $("#pq", bg).oninput = e => { const q = e.target.value.toLowerCase(); const rank = it => { const l = it.label.toLowerCase(); return l.startsWith(q) ? 0 : l.split(/[^a-z0-9]+/).some(w => w.startsWith(q)) ? 1 : l.includes(q) ? 2 : 9; };
+      shown = items.map(it => [rank(it), it]).filter(([r]) => r < 9).sort((a, b) => a[0] - b[0]).map(([, it]) => it); sel = 0; draw(); };
     $("#pq", bg).onkeydown = e => {
       if (e.key === "ArrowDown") { sel = Math.min(sel + 1, shown.length - 1); draw(); e.preventDefault(); }
       if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); }
@@ -317,12 +334,14 @@ function turnHtml(t, i) {
         ${t.masked?.length ? `<span class="sep"></span><span class="redact" title="Emails, phone numbers and similar spans inside these columns are masked">${icon("eye-off", 11)}${plural(t.masked.length, "column")} masked</span>` : ""}
         ${withheld.length ? `<span class="sep"></span><span class="redact" title="${esc(withheld.join(", "))}">${icon("eye-off", 11)}${plural(withheld.length, "personal column")} withheld</span>` : ""}
       </div>
-      ${t.tool ? `<details><summary>Tool call that ran</summary><pre>${esc(t.call)}\n${esc(JSON.stringify(t.tool.arguments, null, 2))}</pre></details>`
-        : `<details><summary>SQL that ran (read-only)</summary><pre>${esc(t.sql)}</pre></details>`}
+      ${t.tool ? `<details><summary>Tool call that ran</summary>${codeBlock(`${t.call}\n${JSON.stringify(t.tool.arguments, null, 2)}`, {label: "Copy call"})}</details>`
+        : `<details><summary>SQL that ran (read-only)</summary>${codeBlock(t.sql, {label: "Copy SQL"})}</details>`}
       <details><summary>How LinkIQ answered</summary>${traceHtml(t.trace)}</details>
       <div class="actions">
-        ${S.wsInfo?.role === "owner" && !t.tool ? `<button class="small" data-save="${i}">${icon("bookmark", 14)}Save as a tool</button>` : ""}
-        <button class="small" data-csv="${i}">${icon("download", 14)}Download CSV</button>
+        ${roleIn(t.workspace) === "owner" && (!t.tool || t.tool.read_only) ? `<button class="small" data-save="${i}">${icon("bookmark", 14)}Save as a tool</button>` : ""}
+        ${t.tool && S.me?.datasets_enabled && S.me?.workspaces.some(w => w.id === t.workspace) ? `<button class="small" data-snap="${i}" title="Save these rows as a dataset table: join it with your databases, ask it, export it">${icon("layers", 14)}Save as dataset</button>` : ""}
+        ${t.turn ? `<span class="seg" role="group" aria-label="Export"><button class="small" data-exp="${i}:csv">${icon("download", 14)}CSV</button><button class="small" data-exp="${i}:json">JSON</button><button class="small" data-exp="${i}:md">Report</button></span>`
+          : `<button class="small" data-csv="${i}">${icon("download", 14)}Download CSV</button>`}
         ${t.tool ? "" : `<button class="small" data-good="${i}" title="Mark as right: reused for this question and given to the small LLM as an example">${icon(t.helpful ? "circle-check" : "thumbs-up", 14)}${t.helpful ? "Marked helpful" : "Helpful"}</button>
         <button class="small" data-insight="${i}" title="One sentence from the small LLM, shown only if every number in it is in these rows">${icon("sparkle", 14)}Takeaway</button>`}
       </div>
@@ -354,7 +373,7 @@ function viewAsk() {
   const example = system ? (w.tools.find(x => x.enabled)?.title || "what can you answer").replace(/\.$/, "").toLowerCase() : "top 5 genres by revenue";
   $("#view").innerHTML = `<div class="askwrap">
     ${S.conv ? `<div class="threadbar"><button class="small ghost" id="sum">${icon("file-text", 14)}Summarize</button><button class="small ghost" id="pin">${icon("pin", 14)}Pin</button>
-      <button class="small ghost" id="ren">${icon("pencil", 14)}Rename</button><button class="small ghost danger" id="del">${icon("trash-2", 14)}Delete</button>
+      <button class="small ghost" id="ren">${icon("pencil", 14)}Rename</button><button class="small ghost" id="cexp">${icon("download", 14)}Export</button><button class="small ghost danger" id="del">${icon("trash-2", 14)}Delete</button>
       <div class="seg" role="group" aria-label="Answer style"><button data-style="text" class="${S.style === "text" ? "on" : ""}">Text</button><button data-style="table" class="${S.style === "table" ? "on" : ""}">Tables</button></div></div>` : ""}
     ${empty ? `<div class="welcome-ask"><h1>Ask ${esc(w?.label || "your data")}</h1>
       <p>${system ? `Plain English. LinkIQ picks one of ${esc(w.label)}'s ${plural(w.tools.filter(x => x.enabled).length, "enabled tool")}, fills it only with values from your question and shows you the form whenever it would have to guess.`
@@ -373,16 +392,19 @@ function viewAsk() {
   $$("[data-src]").forEach(b => b.onclick = () => { const [ti, ws] = [+b.dataset.src.split(":")[0], b.dataset.src.split(":").slice(1).join(":")]; ask(S.thread[ti].question, null, ws); });
   $$("[data-save]").forEach(b => b.onclick = () => saveTool(S.thread[+b.dataset.save]));
   $$("[data-csv]").forEach(b => b.onclick = () => downloadRows(S.thread[+b.dataset.csv]));
+  $$("[data-exp]").forEach(b => b.onclick = () => { const [ti, fmt] = b.dataset.exp.split(":"); download(`/api/turns/${S.thread[+ti].turn}/export?format=${fmt}`); });
+  $$("[data-snap]").forEach(b => b.onclick = () => snapshot(S.thread[+b.dataset.snap]));
+  $("#cexp")?.addEventListener("click", () => download(`/api/conversations/${S.conv}/export?format=md`));
   $$("[data-goto]").forEach(b => b.onclick = () => { S.focusTable = b.dataset.goto; go("data"); });
   $$("[data-choice]").forEach(b => b.onclick = () => { const [ti, k] = b.dataset.choice.split(":").map(Number); const t = S.thread[ti]; ask(t.question, t.choices[k].plan); });
   $$("[data-good]").forEach(b => b.onclick = () => guard(async () => {
     const t = S.thread[+b.dataset.good];
-    await api("POST", `/api/workspaces/${S.ws}/feedback`, {question: t.interpreted || t.question, plan: t.plan, helpful: true});
+    await api("POST", `/api/workspaces/${t.workspace || S.ws}/feedback`, {question: t.interpreted || t.question, plan: t.plan, helpful: true});
     t.helpful = true; toast("Thanks. LinkIQ will reuse this plan and learn from it."); viewAsk();
   }));
   $$("[data-insight]").forEach(b => b.onclick = () => guard(async () => {
     const t = S.thread[+b.dataset.insight]; b.disabled = true; b.innerHTML = spinner("Checking numbers");
-    const r = await api("POST", `/api/workspaces/${S.ws}/insight`, {question: t.interpreted || t.question, plan: t.plan});
+    const r = await api("POST", `/api/workspaces/${t.workspace || S.ws}/insight`, {question: t.interpreted || t.question, plan: t.plan});
     if (r.verified) t.insight = r.text; else toast(r.dropped ? `No takeaway: ${r.dropped}` : "No takeaway this time.");
     viewAsk();
   }));
@@ -409,11 +431,14 @@ function viewAsk() {
   $$("[data-style]").forEach(b => b.onclick = () => { S.style = b.dataset.style; localStorage.setItem("linkiq:answerStyle", S.style); viewAsk(); });
   $("#sum")?.addEventListener("click", summarize);
   $("#pin")?.addEventListener("click", () => guard(async () => { const c = S.convs.find(c => c.id === S.conv); await api("PATCH", `/api/conversations/${S.conv}`, {pinned: !c?.pinned}); await loadWorkspace(); render(); }));
-  $("#ren")?.addEventListener("click", () => { const t = prompt("New name", S.convs.find(c => c.id === S.conv)?.title || ""); if (t) guard(async () => { await api("PATCH", `/api/conversations/${S.conv}`, {title: t}); await loadWorkspace(); render(); }); });
-  $("#del")?.addEventListener("click", () => { if (confirm("Delete this conversation?")) guard(async () => { await api("DELETE", `/api/conversations/${S.conv}`); S.conv = null; S.thread = []; await loadWorkspace(); render(); }); });
+  $("#ren")?.addEventListener("click", async () => { const t = await promptDialog({title: "Rename conversation", label: "Name", value: S.convs.find(c => c.id === S.conv)?.title || ""}); if (t) guard(async () => { await api("PATCH", `/api/conversations/${S.conv}`, {title: t}); await loadWorkspace(); render(); }); });
+  $("#del")?.addEventListener("click", async () => { if (await confirmDialog({title: "Delete this conversation?", body: "Its questions and answers are removed for you. Saved tools made from it stay.", action: "Delete conversation", danger: true})) guard(async () => { await api("DELETE", `/api/conversations/${S.conv}`); S.conv = null; S.thread = []; await loadWorkspace(); render(); }); });
   if (!empty) window.scrollTo(0, document.body.scrollHeight);
   $("#qi").focus();
 }
+
+const roleIn = ws => S.me?.workspaces.find(w => w.id === (ws || S.ws))?.role;
+const download = (url) => { const a = document.createElement("a"); a.href = url; a.click(); };
 
 const everywhere = () => (S.me?.workspaces.length || 0) > 1 && localStorage.getItem("linkiq:everywhere") === "1";
 
@@ -444,10 +469,20 @@ function downloadRows(t) {
 function saveTool(t) {
   modal(`<h2>Save as a tool</h2><p>Anyone in this workspace can run it from LinkIQ, Claude or Cursor. It runs exactly this plan, always read-only.</p>
     <form id="sf"><label for="sn">Name</label><input id="sn" name="name" value="${esc(t.question.slice(0, 48).replace(/[^A-Za-z0-9 _-]/g, ""))}" required>
-    <pre>${esc(t.sql)}</pre><div class="foot"><button class="primary" type="submit">Save tool</button><button type="button" data-close>Cancel</button></div></form>`,
+    ${codeBlock(t.sql || `${t.call || ""}\n${JSON.stringify(t.tool?.arguments || {}, null, 2)}`, {label: "Copy"})}<div class="foot"><button class="primary" type="submit">Save tool</button><button type="button" data-close>Cancel</button></div></form>`,
     bg => $("#sf", bg).onsubmit = e => { e.preventDefault(); guard(async () => {
-      const r = await api("POST", `/api/workspaces/${S.ws}/tools`, {name: $("#sn", bg).value, question: t.interpreted || t.question, plan: t.plan});
+      const plan = t.plan || {system_tool: t.tool.name, arguments: t.tool.arguments || {}};
+      const r = await api("POST", `/api/workspaces/${t.workspace || S.ws}/tools`, {name: $("#sn", bg).value, question: t.interpreted || t.question, plan});
       bg.remove(); toast(`Saved “${r.name}”. It's in Saved tools and available over MCP.`); }); });
+}
+
+function snapshot(t) {
+  modal(`<h2>Save as a dataset</h2><p>LinkIQ runs <b>${esc(t.tool.title)}</b> again with the same inputs and saves the rows as a table. You can then join it with your databases, ask it questions, export it and use it from Claude or Cursor. Personal data stays withheld or masked. Take a new snapshot to refresh it.</p>
+    <form id="snf"><label for="snn">Dataset name</label><input id="snn" value="${esc(t.tool.title.replace(/[^A-Za-z0-9 -]/g, "").slice(0, 32))} snapshot" required maxlength="40">
+    <div class="foot"><button class="primary" type="submit">Save dataset</button><button type="button" data-close>Cancel</button></div></form>`,
+    bg => $("#snf", bg).onsubmit = e => { e.preventDefault(); guard(async () => {
+      const r = await api("POST", `/api/workspaces/${t.workspace}/system/snapshot`, {name: $("#snn", bg).value, tool: t.tool.name, arguments: t.tool.arguments || {}});
+      bg.remove(); S.me = await api("GET", "/api/me"); toast(`Saved ${r.source.rows} rows as “${r.label}”. It's in Data.`); }); });
 }
 
 function summarize() {
@@ -504,17 +539,29 @@ function viewData() {
     ${w.lineage ? `<div class="note">${icon("git-merge", 16)}<span><b>Lineage:</b> ${esc(w.lineage.kind === "csv" ? "uploaded CSV" : (w.lineage.plan?.inputs || []).map(i => i.source).join(" + "))}</span></div>` : ""}
     ${w.unlockable.length ? `<div class="card"><h2>Not shared yet</h2><p class="muted small" style="margin-top:4px">These tables appeared after you connected. Share one to make it askable; personal columns are found first.</p>
       <div class="actions">${w.unlockable.map(t => `<button data-unlock="${esc(t)}">${icon("lock", 14)}Share ${esc(t)}</button>`).join("")}</div></div>` : ""}
-    ${w.tables.map(t => `<div class="card tablecard" id="t-${esc(t.table)}"><div class="row"><h2 class="grow">${esc(t.table)}</h2><span class="muted small num">${t.rows != null ? plural(t.rows, "row") : ""}</span>
+    <div class="row filterbar datafilter"><label class="sr-only" for="df">Filter tables and columns</label>
+      <input id="df" type="search" class="grow" placeholder="Filter ${plural(w.tables.length, "table")} by table or column name" autocomplete="off">
+      <span class="small muted num" id="dfc" aria-live="polite"></span>
+      <span class="legend small muted"><span class="col withheld">${icon("eye-off", 11)}withheld</span> never returned
+        <span class="col masked">masked</span> personal details inside are masked</span></div>
+    <p class="muted" id="dfnone" hidden>No table or column matches. Clear the filter to see all ${plural(w.tables.length, "table")}.</p>
+    ${w.tables.map(t => `<div class="card tablecard" id="t-${esc(t.table)}" data-names="${esc([t.table, ...t.columns.map(c => c.name)].join(" ").toLowerCase())}"><div class="row"><h2 class="grow">${esc(t.table)}</h2><span class="muted small num">${t.rows != null ? plural(t.rows, "row") : ""}</span>
       <button class="small ghost" data-askt="${esc(t.table)}">${icon("message-square", 14)}Ask about it</button>
       <a class="btn small" href="/api/workspaces/${S.ws}/export?table=${encodeURIComponent(t.table)}">${icon("download", 14)}CSV</a></div>
       <div class="cols">${t.columns.map(c => `<span class="col ${c.withheld ? "withheld" : c.masked ? "masked" : ""}" title="${esc(c.type)}${c.withheld ? " · personal, withheld" : c.masked ? " · personal details inside are masked" : ""}">${c.withheld ? icon("eye-off", 11) : ""}${esc(c.name)}${/^(text|character varying|character)$/.test(c.type) ? "" : `<span class="t">${esc(c.type.replace("timestamp without time zone", "timestamp").replace("double precision", "double"))}</span>`}</span>`).join("")}</div></div>`).join("")}
     ${w.role === "owner" ? `<div class="card"><h2>Remove ${esc(w.label)}</h2><p class="small muted" style="margin:4px 0 12px">Removes it from LinkIQ for everyone. ${w.kind === "dataset" ? "The dataset's tables are deleted." : "Your database isn't touched."}</p><button class="danger" id="rm">${icon("trash-2", 14)}Remove ${esc(w.label)}</button></div>` : ""}`;
   $$("[data-view2]").forEach(b => b.onclick = () => go(b.dataset.view2));
+  $("#df").oninput = e => {
+    const q = e.target.value.trim().toLowerCase(); let n = 0;
+    $$(".tablecard").forEach(c => { const hit = !q || c.dataset.names.includes(q); c.hidden = !hit; n += hit;
+      $$(".col", c).forEach(x => x.classList.toggle("match", !!q && x.textContent.toLowerCase().includes(q))); });
+    $("#dfc").textContent = q ? `${fmtNum(n)} of ${plural(w.tables.length, "table")}` : ""; $("#dfnone").hidden = n > 0;
+  };
   $$("[data-askt]").forEach(b => b.onclick = () => { S.prefill = `How many rows are in ${b.dataset.askt.split(".").pop().replace(/_/g, " ")}`; go("ask"); });
   $$("[data-unlock]").forEach(b => b.onclick = () => guard(async () => {
     await api("POST", `/api/workspaces/${S.ws}/unlock`, {table: b.dataset.unlock}); toast(`Shared ${b.dataset.unlock}.`);
     S.me = await api("GET", "/api/me"); await loadWorkspace(); render(); }));
-  $("#rm")?.addEventListener("click", () => { if (confirm(`Remove ${w.label} from LinkIQ?`)) guard(async () => {
+  $("#rm")?.addEventListener("click", async () => { if (await confirmDialog({title: `Remove ${w.label}?`, body: `It is removed from LinkIQ for everyone in the workspace. ${w.kind === "dataset" ? "The dataset's tables are deleted." : w.kind === "system" ? "Stored credentials are deleted; the system isn't touched." : "Your database isn't touched."}`, action: `Remove ${w.label}`, danger: true})) guard(async () => {
     await api("DELETE", `/api/workspaces/${S.ws}`); S.ws = null; S.conv = null; S.thread = []; S.me = await api("GET", "/api/me");
     S.ws = S.me.workspaces[0]?.id || null; await loadWorkspace(); go("home"); }); });
   if (S.focusTable) { const el = document.getElementById(`t-${S.focusTable}`); S.focusTable = null;
@@ -597,7 +644,7 @@ function viewSystem() {
         <p class="xs faint mono" style="margin-top:8px">${esc(r.call)} · ${r.call_ms} ms</p></div>`;
     }); };
   });
-  $("#rm")?.addEventListener("click", () => { if (confirm(`Remove ${w.label} from LinkIQ?`)) guard(async () => {
+  $("#rm")?.addEventListener("click", async () => { if (await confirmDialog({title: `Remove ${w.label}?`, body: `It is removed from LinkIQ for everyone in the workspace. ${w.kind === "dataset" ? "The dataset's tables are deleted." : w.kind === "system" ? "Stored credentials are deleted; the system isn't touched." : "Your database isn't touched."}`, action: `Remove ${w.label}`, danger: true})) guard(async () => {
     await api("DELETE", `/api/workspaces/${S.ws}`); S.conv = null; S.thread = []; S.me = await api("GET", "/api/me");
     S.ws = S.me.workspaces[0]?.id || null; await loadWorkspace(); go("home"); }); });
 }
@@ -614,7 +661,7 @@ async function viewDatasets() {
   const wsOpts = [...new Map(src.map(s => [s.workspace, s.label])).entries()];
   $("#view").innerHTML = `${head("Datasets", "Combine tables, even across databases, or upload a CSV. Personal columns are never copied, and masked text stays masked. Every dataset is askable like a database.")}
     <div class="card flush"><div class="cardhead"><h2>Your datasets</h2></div>
-      ${d.datasets.length ? `<table><thead><tr><th>Name</th><th>Built from</th><th class="num">Rows</th><th>ML-ready</th><th></th></tr></thead><tbody>
+      ${d.datasets.length ? `<table><thead><tr><th>Name</th><th>Built from</th><th class="num">Rows</th><th>ML-ready</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
         ${d.datasets.map(x => `<tr><td><b style="font-weight:500">${esc(x.name)}</b></td><td class="small muted">${esc(x.kind === "csv" ? "CSV upload" : (x.plan?.inputs || []).map(i => i.source).join(" + "))}</td>
           <td class="num">${fmtNum(x.rows ?? 0)}</td><td class="small">${(x.prepared || []).map(p => `<span class="pill ok">${esc(p.table.split(".").pop())}</span>`).join(" ") || `<span class="faint">–</span>`}</td>
           <td style="text-align:right;white-space:nowrap"><button class="small" data-open="${x.workspace}">${icon("message-square", 14)}Ask</button> <button class="small" data-prep="${x.workspace}">${icon("sliders-horizontal", 14)}Prepare for ML</button></td></tr>`).join("")}</tbody></table>`
@@ -701,8 +748,10 @@ function prepDialog(ws, ds) {
       const sel = $("#tg", bg);
       if (sel.options.length === 1) sel.innerHTML += (r.targets || r.columns.filter(c => c.action !== "drop" && c.action !== "keep_key").map(c => c.name))
         .map(c => `<option>${esc(c.name || c)}</option>`).join("");
-      $("#rc", bg).innerHTML = `<div class="tablewrap"><table><thead><tr><th>Column</th><th>Action</th><th>Why</th></tr></thead><tbody>${r.columns.map(c =>
-        `<tr><td class="mono small">${esc(c.name)}</td><td><span class="pill ${c.action === "drop" ? "" : "accent"}">${esc(human(c.action))}</span></td><td class="small muted">${esc(c.why || c.reason || "")}</td></tr>`).join("")}</tbody></table></div>`;
+      $("#rc", bg).innerHTML = tableHtml([
+        {key: "name", label: "Column", render: c => `<td class="mono small">${esc(c.name)}</td>`},
+        {key: "action", label: "Action", render: c => `<td><span class="pill ${c.action === "drop" ? "" : "accent"}">${esc(human(c.action))}</span></td>`},
+        {key: "why", label: "Why", sort: false, render: c => `<td class="small muted">${esc(c.why || c.reason || "")}</td>`}], r.columns, {pageSize: 10});
       $("#ap", bg).disabled = false; $("#ap", bg).onclick = () => guard(async () => {
         $("#ap", bg).disabled = true; $("#ap", bg).innerHTML = spinner("Applying");
         const out = await api("POST", `/api/datasets/${ws}/prepare`, {recipe: r});
@@ -734,7 +783,7 @@ async function viewTools() {
     $(`#out-${b.dataset.run}`).innerHTML = skeleton();
     const r = await api("POST", `/api/workspaces/${S.ws}/tools/${b.dataset.run}/run`);
     $(`#out-${b.dataset.run}`).innerHTML = `<p style="margin:12px 0 4px">${redacted(narrate({result: {rows: r.rows}}))}</p>${tableHtml(r.columns, r.rows)}`; }));
-  $$("[data-del]").forEach(b => b.onclick = () => { if (confirm("Remove this tool?")) guard(async () => { await api("DELETE", `/api/workspaces/${S.ws}/tools/${b.dataset.del}`); viewTools(); }); });
+  $$("[data-del]").forEach(b => b.onclick = async () => { if (await confirmDialog({title: "Remove this saved tool?", body: "The team, Claude and Cursor can no longer run it. Answers already given are kept.", action: "Remove tool", danger: true})) guard(async () => { await api("DELETE", `/api/workspaces/${S.ws}/tools/${b.dataset.del}`); viewTools(); }); });
 }
 
 function viewTeam() {
@@ -746,7 +795,7 @@ function viewTeam() {
     <label class="sr-only" for="ir">Role</label><select id="ir" name="role" style="width:auto"><option value="analyst">Analyst: ask, search, export</option><option value="owner">Owner: also connect, share, build, invite</option></select>
     <button class="primary" type="submit">${icon("mail", 14)}Create invite link</button></form>
     <p class="hint">LinkIQ makes a one-time link. Send it yourself: it works only when that person signs in with that email.</p><div id="invlink"></div></div>
-    <div class="card flush"><table><thead><tr><th>Person</th><th>Role</th><th>Rows they see</th><th>Status</th><th></th></tr></thead><tbody>
+    <div class="card flush"><table><thead><tr><th>Person</th><th>Role</th><th>Rows they see</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
     ${w.members.map(m => `<tr><td>${esc(m.name || m.email)}<div class="xs faint">${esc(m.email)}</div></td><td>${m.role}</td>
       <td class="small">${m.role === "owner" ? "All" : `${m.scope ? JSON.parse(m.scope).map(r => `${esc(r.table.split(".").pop())}.${esc(r.column)} in ${esc(r.values.join(", "))}`).join("; ") : "All"} <button class="link" data-scope="${esc(m.email)}">${m.scope ? "Change" : "Limit"}</button>`}</td>
       <td>${m.status === "active" ? `<span class="pill ok">Active</span>` : `<span class="pill warn">Invited (link not used yet)</span>`}</td><td style="text-align:right">${m.email !== S.me.email ? `<button class="small ghost danger" data-rmm="${esc(m.email)}">Remove</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
@@ -755,12 +804,12 @@ function viewTeam() {
     if (r.code) {
       const link = `${location.origin}/#invite=${r.code}`;
       await loadWorkspace(); render();
-      $("#invlink").innerHTML = `<div class="okbox">Send this link to ${esc(r.email)}. It's shown once and works only for that email.<pre id="il">${esc(link)}</pre><div class="actions"><button id="cpl">${icon("copy", 14)}Copy link</button></div></div>`;
+      $("#invlink").innerHTML = `<div class="okbox">Send this link to ${esc(r.email)}. It's shown once and works only for that email.${codeBlock(link, {id: "il", label: "Copy link"})}<div class="actions"><button id="cpl">${icon("copy", 14)}Copy link</button></div></div>`;
       $("#cpl").onclick = () => copy(link);
     } else { toast(`${f.email} is now ${r.role}.`); await loadWorkspace(); render(); } }); };
   $$("[data-scope]").forEach(b => b.onclick = () => scopeModal(b.dataset.scope));
-  $$("[data-rmm]").forEach(b => b.onclick = () => guard(async () => {
-    await api("DELETE", `/api/workspaces/${S.ws}/members/${encodeURIComponent(b.dataset.rmm)}`); await loadWorkspace(); render(); }));
+  $$("[data-rmm]").forEach(b => b.onclick = async () => { if (!await confirmDialog({title: `Remove ${b.dataset.rmm}?`, body: "They lose access to this workspace straight away. You can invite them again later.", action: "Remove person", danger: true})) return; guard(async () => {
+    await api("DELETE", `/api/workspaces/${S.ws}/members/${encodeURIComponent(b.dataset.rmm)}`); await loadWorkspace(); render(); }); });
 }
 
 function scopeModal(email) {
@@ -790,10 +839,25 @@ async function viewActivity() {
     <p class="small muted" style="margin-top:4px">${groups.questions} questions grouped by meaning (SIE encode). A low answered share means people need something LinkIQ can't plan yet: share a table or save a tool.</p></div>
     <table><thead><tr><th>Group</th><th class="num">Asked</th><th class="num">Answered</th><th>Examples</th></tr></thead><tbody>
     ${groups.groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${g.count}</td><td class="num">${g.answered}/${g.count}</td><td class="small muted">${g.examples.map(esc).join(" · ")}</td></tr>`).join("")}
-    </tbody></table></div>` : ""}<div class="card flush"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr></thead><tbody>
-    ${rows.map(r => { const d = JSON.parse(r.detail || "{}"); return `<tr><td class="small muted" style="white-space:nowrap">${ago(r.created)}</td><td>${esc(r.actor || "–")}</td>
-      <td><span class="mono small">${esc(r.action)}</span> ${r.outcome !== "ok" ? `<span class="pill">${esc(r.outcome)}</span>` : ""}</td>
-      <td class="small muted">${esc(d.question || d.query || d.table || d.email || d.name || d.tool || "")}${d.via === "token" ? " · via token" : ""}${d.ms ? ` · ${d.ms} ms` : ""}</td></tr>`; }).join("")}</tbody></table></div>`;
+    </tbody></table></div>` : ""}<div class="card flush"><div class="cardhead row filterbar">
+      <label class="sr-only" for="af">Filter activity</label><input id="af" type="search" class="grow" placeholder="Filter by person, action or question" autocomplete="off">
+      <label class="sr-only" for="ao">Outcome</label><select id="ao" style="width:auto"><option value="">Any outcome</option>${[...new Set(rows.map(r => r.outcome))].map(o => `<option>${esc(o)}</option>`).join("")}</select>
+      <span class="small muted num" id="ac" aria-live="polite"></span></div><div id="atable"></div></div>`;
+  const act = rows.map(r => { const d = JSON.parse(r.detail || "{}");
+    return {...r, text: `${d.question || d.query || d.table || d.email || d.name || d.tool || ""}${d.via === "token" ? " · via token" : ""}${d.ms ? ` · ${d.ms} ms` : ""}`}; });
+  const cols = [
+    {key: "created", label: "When", num: false, value: r => r.created, render: r => `<td class="small muted nowrap">${when(r.created)}</td>`},
+    {key: "actor", label: "Who", render: r => `<td>${esc(r.actor || "–")}</td>`},
+    {key: "action", label: "What", render: r => `<td><span class="mono small">${esc(r.action)}</span> ${r.outcome !== "ok" ? `<span class="pill">${esc(r.outcome)}</span>` : ""}</td>`},
+    {key: "text", label: "Detail", render: r => `<td class="small muted">${esc(r.text)}</td>`},
+  ];
+  const draw = () => {
+    const q = $("#af").value.trim().toLowerCase(), o = $("#ao").value;
+    const shown = act.filter(r => (!o || r.outcome === o) && (!q || `${r.actor} ${r.action} ${r.text}`.toLowerCase().includes(q)));
+    $("#ac").textContent = shown.length === act.length ? plural(act.length, "event") : `${fmtNum(shown.length)} of ${plural(act.length, "event")}`;
+    $("#atable").innerHTML = tableHtml(cols, shown, {flush: true, empty: q || o ? "Nothing matches the filter." : "No activity yet."});
+  };
+  $("#af").oninput = draw; $("#ao").onchange = draw; draw();
 }
 
 // ---------------------------------------------------------------- models, AI clients, how it works
@@ -827,16 +891,17 @@ async function viewAI() {
     <div id="tk"></div>
     <div class="card"><h2>The tools Claude and Cursor get</h2>
       <div class="cols">${["workspaces", "describe", "ask", "search", "find_columns", "match_values", "suggest_questions", "saved_tools", "run_saved_tool", "system_tools", "call_system_tool", "ask_anything", "refresh_tools"].map(n => `<span class="col">${n}</span>`).join("")}</div></div>
-    <div class="card flush"><div class="cardhead"><h2>Your tokens</h2></div>${toks.length ? `<table><tbody>${toks.map(t => `<tr><td>${icon("key-round", 14)} ${esc(t.label)}</td><td class="small muted">created ${ago(t.created)}</td><td style="text-align:right"><button class="small ghost danger" data-rv="${t.id}">Revoke</button></td></tr>`).join("")}</tbody></table>` : `<p class="muted small cardpad">None yet.</p>`}</div>`;
+    <div class="card flush"><div class="cardhead"><h2>Your tokens</h2></div>${toks.length ? `<table><tbody>${toks.map(t => `<tr><td>${icon("key-round", 14)} ${esc(t.label)}</td><td class="small muted">created ${when(t.created)}</td><td style="text-align:right"><button class="small ghost danger" data-rv="${t.id}">Revoke</button></td></tr>`).join("")}</tbody></table>` : `<p class="muted small cardpad">None yet.</p>`}</div>`;
   $("#mk").onclick = () => guard(async () => {
     const r = await api("POST", "/api/tokens", {label: "MCP client"});
     $("#tk").innerHTML = `<div class="card"><div class="okbox">Copy it now: it's shown once. It can read and ask; it can't change anything.</div>
-      <p class="small">Add this to Claude Desktop (<code>claude_desktop_config.json</code>) or Cursor (<code>.cursor/mcp.json</code>):</p><pre id="cfg">${esc(cfg(r.token))}</pre>
+      <p class="small">Add this to Claude Desktop (<code>claude_desktop_config.json</code>) or Cursor (<code>.cursor/mcp.json</code>):</p>${codeBlock(cfg(r.token), {id: "cfg", label: "Copy config"})}
       <p class="small" style="margin-top:10px">Claude Code: <code>claude mcp add linkiq -e LINKIQ_URL=${esc(location.origin)} -e LINKIQ_TOKEN=… -- .venv/bin/python -m linkiq.mcp_server</code></p>
       <div class="actions"><button id="cp">${icon("copy", 14)}Copy config</button></div></div>`;
     $("#cp").onclick = () => copy($("#cfg").textContent);
   });
-  $$("[data-rv]").forEach(b => b.onclick = () => guard(async () => { await api("DELETE", `/api/tokens/${b.dataset.rv}`); viewAI(); }));
+  $$("[data-rv]").forEach(b => b.onclick = async () => { if (await confirmDialog({title: "Revoke this token?", body: "Claude, Cursor or anything else using it stops working at once. This can't be undone; create a new token if you need one.", action: "Revoke token", danger: true}))
+    guard(async () => { await api("DELETE", `/api/tokens/${b.dataset.rv}`); viewAI(); }); });
 }
 
 function viewHow() {

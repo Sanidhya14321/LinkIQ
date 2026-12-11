@@ -261,6 +261,26 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 - **Build:** `sie.SIE.costs()` per feature (from the request's route, or the background job) and per model;
   `LINKIQ_SIE_CREDIT_USD` (default $0.00001: a $20 account starts at 2,000,000 credits).
 
+### F23. Every source into every feature (services become data)
+**Status:** done (2026-12-11): `make check-integration`, `eval/integration.json` (live ECB rates over HTTPS, httpbin over plain HTTP).
+- **What:** a company system's result is no longer a dead end. One API call can be saved as a team tool (rerun by
+  anyone, listed as an MCP tool), or saved as a dataset table (`POST /api/workspaces/{ws}/system/snapshot`) that is
+  profiled for personal data again, indexed for search, asked in plain English, joined with databases, exported, and
+  given its own generated MCP tool. Lineage records the call (tool, inputs, time) so it can be retaken.
+- **SIE:** the snapshot goes through the same connect path as any dataset: GLiNER PII, GLiClass column types,
+  dense + sparse search index; routing (F19) then finds it among databases and systems.
+- **Also:** Swagger 2.0 services connect (converted to OpenAPI 3: servers, parameter schemas, body, csv arrays);
+  array inputs follow OpenAPI `style`/`explode` (the ECB API wants `symbols=USD,GBP`, not repeated);
+  maps keyed by date or id (`{"rates": {"2025-01-02": {...}}}`) become one row per key.
+
+### F24. Export everywhere
+**Status:** done (2026-12-11): `GET /api/turns/{turn}/export?format=csv|json|md`, `GET /api/conversations/{id}/export`,
+MCP `export_answer`; checked in `make check-integration` and `tests/test_export.py`.
+- **What:** any answer as CSV (all rows up to 1,000, spreadsheet formulas neutralised), JSON (rows, SQL, sources, row
+  rules) or a Markdown report (table, SQL, source, your row rules); a whole conversation as a report. Rows are
+  recomputed at export time under the person's current access, so a row rule or a revoked share applies to old
+  answers too. Only the person who asked can export; every export is audited.
+
 ---
 
 ## Order and rough size
@@ -284,5 +304,12 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 | F15 | Text → ML features | M | encode + extract |
 | F16 | Semantic MCP tools | S | all |
 | F17 | Company systems over HTTPS | L | encode + score + chat (tools) + extract |
+| F18 | MCP tools generated per person | M | chat (descriptions) |
+| F19 | Ask everything (routing across sources) | M | encode + score |
+| F20 | Row rules per person | M | none (SQL compiler) |
+| F21 | Guardrails | S | chat (Qwen3Guard) |
+| F22 | Costs per call and feature | S | SIE Cloud usage |
+| F23 | Every source into every feature | M | extract + encode (re-profiling, index) |
+| F24 | Export everywhere | S | none |
 
 For a hackathon demo, the highest-impact order is F1 → F4 → F2 → F5 → F9 → F7 → F12.

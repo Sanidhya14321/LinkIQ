@@ -48,7 +48,20 @@ class Service:
         question = (question or "").strip()
         require(0 < len(question) <= 500, 422, "invalid_question", "Ask a question of up to 500 characters.")
         from . import guard
-        blocked, guard_step = guard.check(self.sie, question)  # F21: before routing reads the question
+        sources = {ws: info for ws in who.roles if (info := self.ws.get(ws))}
+        routing = None
+        if not conversation and not workspace and len(sources) > 1:
+            # The guard and the router run side by side (both are SIE calls; routing only embeds and ranks the
+            # question, it never acts on it). Nothing reads the question further unless the guard passes.
+            import contextvars
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(2) as pool:
+                g = pool.submit(contextvars.copy_context().run, guard.check, self.sie, question)
+                routing = pool.submit(contextvars.copy_context().run, self.router.route, question, sources)
+                blocked, guard_step = g.result()
+                routing = None if blocked else routing.result()
+        else:
+            blocked, guard_step = guard.check(self.sie, question)  # F21: before anything reads the question
         if blocked:
             self.store.audit(None, who.id, "ask_all", "blocked", question=question[:200], via=who.via,
                              guard=guard_step.get("result"))
@@ -64,10 +77,9 @@ class Service:
             out = self.ask(who, workspace, question, guarded=guard_step)
             out["trace"].insert(0, {"step": "route", "how": "your choice of source"})
             return out
-        sources = {ws: info for ws in who.roles if (info := self.ws.get(ws))}
         require(sources, 404, "no_sources", "Connect a database or a system first.")
         from .router import describe_choices
-        r = self.router.route(question, sources)
+        r = routing or self.router.route(question, sources)
         if "workspace" in r:
             out = self.ask(who, r["workspace"], question, guarded=guard_step)
             out["trace"].insert(0, r["trace"])
@@ -232,9 +244,50 @@ class Service:
                 db.execute("INSERT INTO conversations VALUES (?,?,?,?,0,?,?)", (conversation, who.id, ws, question[:80], now, now))
             else:
                 db.execute("UPDATE conversations SET updated=? WHERE id=?", (now, conversation))
-            db.execute("INSERT INTO turns VALUES (?,?,?,?,?)", ("t_" + uuid.uuid4().hex[:12], conversation, question,
-                                                                json.dumps(stored, default=str), now))
+            turn = "t_" + uuid.uuid4().hex[:12]
+            db.execute("INSERT INTO turns VALUES (?,?,?,?,?)", (turn, conversation, question, json.dumps(stored, default=str), now))
+        out["turn"] = turn  # export it later: /api/turns/{turn}/export
         return conversation
+
+    # --- export -------------------------------------------------------------------------------------------------
+    def turn_rows(self, who: Who, turn: str) -> dict:
+        """A stored answer, with its rows recomputed in full (up to 1,000) under the person's current access: row rules,
+        personal columns and masking apply at export time, not as they were when the answer was given."""
+        row = self.store.one("SELECT t.question, t.response, t.created, c.workspace FROM turns t JOIN conversations c "
+                             "ON c.id=t.conversation WHERE t.id=? AND c.user_id=?", (turn, who.id))
+        require(row, 404, "no_turn", "That answer isn't yours or doesn't exist.")
+        require(who.can_read(row["workspace"]), 403, "no_access", "You no longer have access to that workspace.")
+        r = json.loads(row["response"])
+        require(r.get("kind") == "answer", 422, "not_an_answer", "Only answers can be exported.")
+        if r.get("plan") and self.ws.get(row["workspace"])["kind"] != "system":
+            fresh = self.run_plan(who, row["workspace"], dict(r["plan"], limit=1000))
+            r |= {k: fresh[k] for k in ("rows", "columns", "sql", "capped", "scope") if k in fresh}
+        return r | {"question": row["question"], "created": row["created"], "workspace": row["workspace"]}
+
+    def export_turn(self, who: Who, turn: str, fmt: str) -> tuple[str, str, str]:
+        """(body, media type, filename) as csv, json or md."""
+        r = self.turn_rows(who, turn)
+        self.store.audit(r["workspace"], who.id, "export.answer", format=fmt, rows=len(r.get("rows", [])), via=who.via)
+        name = re.sub(r"[^a-z0-9]+", "_", r["question"].lower()).strip("_")[:40] or "answer"
+        if fmt == "csv":
+            return rows_csv(r.get("columns") or [], r.get("rows") or []), "text/csv", f"{name}.csv"
+        if fmt == "json":
+            keep = ("question", "interpreted", "workspace", "workspace_label", "columns", "rows", "sql", "call", "sources",
+                    "withheld", "masked", "scope", "capped", "created")
+            return json.dumps({k: r.get(k) for k in keep}, indent=2, default=str), "application/json", f"{name}.json"
+        require(fmt == "md", 422, "bad_format", "Export as csv, json or md.")
+        return turn_markdown(r), "text/markdown", f"{name}.md"
+
+    def export_conversation(self, who: Who, cid: str, fmt: str) -> tuple[str, str, str]:
+        conv = self.conversation(who, cid)
+        self.store.audit(conv["workspace"], who.id, "export.conversation", format=fmt, via=who.via)
+        name = re.sub(r"[^a-z0-9]+", "_", conv["title"].lower()).strip("_")[:40] or "conversation"
+        if fmt == "json":
+            return json.dumps(conv, indent=2, default=str), "application/json", f"{name}.json"
+        require(fmt == "md", 422, "bad_format", "Export a conversation as md or json.")
+        parts = [f"# {conv['title']}\n"] + [turn_markdown(t | {"question": t.get("question")}, level=2)
+                                              for t in conv["turns"]]
+        return "\n".join(parts), "text/markdown", f"{name}.md"
 
     def run_plan(self, who: Who, ws: str, plan: dict) -> dict:
         """Run a plan directly (saved tools, MCP `query`): the same checks as any question."""
@@ -465,14 +518,24 @@ class Service:
     def save_tool(self, who: Who, ws: str, name: str, question: str, plan: dict) -> dict:
         require(who.owns(ws), 403, "owner_only", "Only owners can save tools for the team.")
         require(re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{1,48}", name or ""), 422, "invalid_name", "Name it with 2–49 letters, digits or spaces.")
-        compile_plan(plan, self.ws.get(ws)["meta"])  # refuse anything that wouldn't run
+        w = self.ws.get(ws)
+        if w["kind"] == "system":  # a system call: {"system_tool": name, "arguments": {...}}, read-only tools only
+            from .systems import check_arguments
+            tool = next((t for t in w["meta"].get("tools", []) if t["name"] == (plan or {}).get("system_tool")), None)
+            require(tool and tool.get("enabled") and tool.get("read_only"), 422, "invalid_plan",
+                    "Only enabled read-only tools can be saved.")
+            problems = check_arguments(tool, (plan or {}).get("arguments") or {})
+            require(not problems, 422, "invalid_input", "Those inputs don't fit the tool: " + "; ".join(problems))
+        else:
+            compile_plan(plan, w["meta"])  # refuse anything that wouldn't run
         slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
         require(not self.store.one("SELECT 1 FROM saved_tools WHERE workspace=? AND slug=?", (ws, slug)), 409, "exists",
                 "A tool with that name already exists here.")
         with self.store.tx() as db:
             db.execute("INSERT INTO saved_tools VALUES (?,?,?,?,?,?,?)", (ws, slug, name, question, json.dumps(plan), who.id, time.time()))
         self.store.audit(ws, who.id, "tool.save", name=name)
-        self.memory.remember(ws, self.ws.get(ws)["meta"], question, plan, verified=True, source="saved tool")
+        if w["kind"] != "system":
+            self.memory.remember(ws, w["meta"], question, plan, verified=True, source="saved tool")
         return {"slug": slug, "name": name}
 
     def saved_tools(self, who: Who, ws: str) -> list[dict]:
@@ -509,6 +572,10 @@ class Service:
     def run_tool(self, who: Who, ws: str, slug: str) -> dict:
         tool = next((t for t in self.saved_tools(who, ws) if t["slug"] == slug), None)
         require(tool, 404, "no_tool", "No saved tool with that name here.")
+        if "system_tool" in tool["plan"]:  # a saved system call: same checks as any call, never a data-changing tool
+            out = self.call_tool(who, ws, tool["plan"]["system_tool"], tool["plan"].get("arguments") or {})
+            return {"tool": tool["name"], "question": tool["question"],
+                    **{k: out[k] for k in ("columns", "rows", "capped", "call", "withheld_columns", "masked") if k in out}}
         return {"tool": tool["name"], "question": tool["question"], **self.run_plan(who, ws, tool["plan"])}
 
     def delete_tool(self, who: Who, ws: str, slug: str) -> None:
@@ -516,6 +583,48 @@ class Service:
         with self.store.tx() as db:
             db.execute("DELETE FROM saved_tools WHERE workspace=? AND slug=?", (ws, slug))
         self.store.audit(ws, who.id, "tool.delete", slug=slug)
+
+
+def _cell(v) -> str:
+    v = "" if v is None else (json.dumps(v, default=str) if isinstance(v, (dict, list)) else str(v))
+    return "'" + v if v[:1] in ("=", "+", "-", "@") and not re.fullmatch(r"-?\d+(\.\d+)?", v) else v  # no formulas
+
+
+def rows_csv(columns: list[str], rows: list[dict]) -> str:
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(columns)
+    w.writerows([[_cell(r.get(c)) for c in columns] for r in rows])
+    return buf.getvalue()
+
+
+def turn_markdown(r: dict, level: int = 1) -> str:
+    """A readable report of one answer: the question, the rows (first 200), and how it was answered."""
+    h = "#" * level
+    out = [f"{h} {r.get('question')}", ""]
+    if r.get("kind", "answer") != "answer":
+        return "\n".join(out + [f"_{r.get('kind')}:_ {r.get('message') or ''}", ""])
+    if r.get("interpreted"):
+        out += [f"Understood as: {r['interpreted']}", ""]
+    cols, rows = r.get("columns") or [], (r.get("rows") or [])[:200]
+    if cols:
+        esc = lambda v: _cell(v).replace("|", "\\|").replace("\n", " ")  # noqa: E731
+        out += ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+        out += ["| " + " | ".join(esc(x.get(c)) for c in cols) + " |" for x in rows]
+        if len(r.get("rows") or []) > 200:
+            out.append(f"\n_{len(r['rows'])} rows; the first 200 are shown. Export as CSV for all of them._")
+    src = ", ".join(s.get("table", "") for s in r.get("sources") or [])
+    out += ["", f"**Source:** {r.get('workspace_label') or r.get('workspace')}" + (f" ({src})" if src else "")]
+    if r.get("scope"):
+        out.append(f"**Your row rules:** {'; '.join(r['scope'])}")
+    if r.get("sql"):
+        out += ["", "```sql", r["sql"], "```"]
+    elif r.get("call"):
+        out += ["", "```", str(r["call"]), "```"]
+    out += ["", "_Read-only. Personal columns withheld; personal details inside text masked. Exported from LinkIQ._", ""]
+    return "\n".join(out)
 
 
 def _fmt(v) -> str:

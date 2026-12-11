@@ -569,7 +569,7 @@ class Datasets:
         width = max(len(r) for r in rows) if rows else 0
         return [kind([r[i] if i < len(r) else "" for r in rows]) for i in range(width)]
 
-    def import_csv(self, name, text, key, actor, email, correlation) -> dict:
+    def import_csv(self, name, text, key, actor, email, correlation, source: dict | None = None) -> dict:
         self.ensure()
         require(NAME.fullmatch(name.strip()), 422, "invalid_name", "Name the dataset with 2-40 letters, digits, spaces or dashes.")
         require(len(text.encode()) <= MAX_CSV_BYTES, 413, "too_large", f"CSV files up to {MAX_CSV_BYTES // (1024 * 1024)} MB.")
@@ -624,7 +624,7 @@ class Datasets:
                 require(False, 422, "key_not_unique", f"{kname} repeats or is empty, so it can't be the primary key.")
             self._grant(conn, schema)
             conn.commit()
-        lineage = {"kind": "csv", "csv": {"columns": dict(zip(cols, kinds)), "renamed": {h: c for h, c in zip(header, cols) if h != c}},
+        lineage = {"source": source, "kind": "csv", "csv": {"columns": dict(zip(cols, kinds)), "renamed": {h: c for h, c in zip(header, cols) if h != c}},
                    "rows": len(rows), "schema": schema, "table": table, "created_at": time.time(), "creator": actor,
                    "plan": {"name": name, "combine": "csv", "inputs": [], "columns": cols, "key": {"type": "natural" if natural else "surrogate", "columns": [kname]}}}
         return self._register(name, schema, lineage, actor, email, correlation)

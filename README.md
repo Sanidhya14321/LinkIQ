@@ -141,7 +141,7 @@ Every SIE Cloud response reports the credits it charged; LinkIQ adds them up per
 
 Locally (`make sie`) the same models cost nothing per call but need the RAM.
 
-## All 22 Superlinked SIE features
+## All 24 Superlinked SIE features
 
 Every feature runs on **Superlinked SIE** on your own machine, and each is proven end to end by `make check-features`.
 Status and evidence for each one: [docs/FEATURES.md](docs/FEATURES.md).
@@ -170,6 +170,8 @@ Status and evidence for each one: [docs/FEATURES.md](docs/FEATURES.md).
 | F20 | Row rules per person (region, country, team), enforced in the SQL compiler | none (no model can reach it) | France-only analyst gets France-only counts, groupings and revenue, equal to SQL |
 | F21 | Guardrails on questions: rules, then a guard model | `chat` · Qwen3Guard-Gen-4B | injection and harmful questions refused; 0 false blocks on 34 real questions |
 | F22 | Cost per call and per feature, live balance | SIE Cloud usage | `GET /api/costs`, `eval/costs.json` |
+| F23 | Every source into every feature: an API result saved as a team tool or a dataset (asked, joined, exported, an MCP tool); Swagger 2.0; plain HTTP by allowlist | `extract` + `encode` on the new table | `make check-integration`: live ECB rates (HTTPS) and httpbin (plain HTTP), answers equal the API |
+| F24 | Export any answer (CSV, JSON, Markdown report) or conversation, recomputed under your current access; MCP `export_answer` | none | `make check-integration`, `tests/test_export.py` |
 
 ## How a question is answered
 
@@ -366,7 +368,7 @@ filtered on. Plain-`http://` systems are refused except on localhost in developm
 ## Tests
 
 ```sh
-make test           # 94 unit tests: compiler, planner rules, follow-ups, memory, masking, invites, rate limits, migrations,
+make test           # 100 unit tests: compiler, planner rules, follow-ups, memory, masking, invites, rate limits, migrations,
                     #   systems (URL checks, MCP + OpenAPI with fake servers, grounding) (no DB, no SIE, no network)
 make lint           # ruff
 make check-real     # 34 questions vs SQL ground truth on real data
@@ -423,7 +425,8 @@ web/              vanilla JS modules, no build step: app.js (signed-in app), lan
 ## Docs
 
 - [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md): who the product is for, and its visual system
-- [docs/FEATURES.md](docs/FEATURES.md): the 22 Superlinked SIE features, each with its status and evidence
+- [docs/LIMITS.md](docs/LIMITS.md): how far each measure can still improve, with floors and evidence
+- [docs/FEATURES.md](docs/FEATURES.md): the 24 Superlinked SIE features, each with its status and evidence
 - [docs/presenter-script.md](docs/presenter-script.md): the demo script with expected results
 - `scripts/demo_db.sql`: the demo tickets database; `scripts/eval_search.py`: the search recall eval
 - `eval/`: results of every check (`real_data.json`, `real_data_no_sie.json`, `features.json`, `search.json`)

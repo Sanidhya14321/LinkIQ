@@ -9,7 +9,7 @@
     "asked": [
       "revenue after discount by category"
     ],
-    "median_ms": 3491,
+    "median_ms": 3368,
     "withheld": {
       "public.customers": [
         "address",
@@ -65,7 +65,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 13914,
+      "ms": 32389,
       "understood_as": null,
       "sql": "SELECT \"t0\".\"country\" AS \"country\", count(*) AS \"count\" FROM \"public\".\"customers\" t0 GROUP BY \"t0\".\"country\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
       "note": "21 rows, first [('USA', 13.0)]"
@@ -76,7 +76,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 12884,
+      "ms": 37780,
       "understood_as": null,
       "sql": "SELECT \"t0\".\"ship_country\" AS \"ship_country\", count(*) AS \"count\" FROM \"public\".\"orders\" t0 GROUP BY \"t0\".\"ship_country\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
       "note": "21 rows, first [('Germany', 122.0)]"
@@ -87,7 +87,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 3543,
+      "ms": 3519,
       "understood_as": "how many orders per ship country for Germany",
       "sql": "SELECT \"t0\".\"ship_country\" AS \"ship_country\", count(*) AS \"count\" FROM \"public\".\"orders\" t0 WHERE \"t0\".\"ship_country\" = 'Germany' GROUP BY \"t0\".\"ship_country\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
       "note": "1 rows, first [('Germany', 122.0)]"
@@ -98,7 +98,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 2741,
+      "ms": 2808,
       "understood_as": "how many orders by year for Germany",
       "sql": "SELECT EXTRACT(YEAR FROM \"t0\".\"order_date\")::int AS \"year\", count(*) AS \"count\" FROM \"public\".\"orders\" t0 WHERE \"t0\".\"ship_country\" = 'Germany' GROUP BY EXTRACT(YEAR FROM \"t0\".\"order_date\")::int ORDER BY 1 ASC LIMIT 100",
       "note": "3 rows, first [(1996.0, 24.0)]"
@@ -109,9 +109,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 16532,
+      "ms": 39827,
       "understood_as": null,
-      "sql": "SELECT \"t0\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"freight\"::text::numeric))::numeric, 2) AS \"total_freight\" FROM \"public\".\"orders\" t0 GROUP BY \"t0\".\"ship_country\" ORDER BY \"total_freight\" DESC NULLS LAST LIMIT 100",
+      "sql": "SELECT \"t0\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"freight\"::text::numeric))::numeric, CASE WHEN abs(sum(\"t0\".\"freight\"::text::numeric)) < 10 THEN 4 ELSE 2 END) AS \"total_freight\" FROM \"public\".\"orders\" t0 GROUP BY \"t0\".\"ship_country\" ORDER BY \"total_freight\" DESC NULLS LAST LIMIT 100",
       "note": "21 rows, first [('USA', 13771.29)]"
     },
     {
@@ -120,9 +120,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 3137,
+      "ms": 3368,
       "understood_as": null,
-      "sql": "SELECT \"t0\".\"ship_country\" AS \"ship_country\", round((avg(\"t0\".\"freight\"::text::numeric))::numeric, 2) AS \"average_freight\" FROM \"public\".\"orders\" t0 GROUP BY \"t0\".\"ship_country\" ORDER BY \"average_freight\" DESC NULLS LAST LIMIT 100",
+      "sql": "SELECT \"t0\".\"ship_country\" AS \"ship_country\", round((avg(\"t0\".\"freight\"::text::numeric))::numeric, CASE WHEN abs(avg(\"t0\".\"freight\"::text::numeric)) < 10 THEN 4 ELSE 2 END) AS \"average_freight\" FROM \"public\".\"orders\" t0 GROUP BY \"t0\".\"ship_country\" ORDER BY \"average_freight\" DESC NULLS LAST LIMIT 100",
       "note": "21 rows, first [('Austria', 184.79)]"
     },
     {
@@ -131,9 +131,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 2755,
+      "ms": 3677,
       "understood_as": null,
-      "sql": "SELECT round((sum(\"t0\".\"freight\"::text::numeric))::numeric, 2) AS \"total_freight\" FROM \"public\".\"orders\" t0 WHERE EXTRACT(YEAR FROM \"t0\".\"order_date\") = 1997 ORDER BY \"total_freight\" DESC NULLS LAST LIMIT 100",
+      "sql": "SELECT round((sum(\"t0\".\"freight\"::text::numeric))::numeric, CASE WHEN abs(sum(\"t0\".\"freight\"::text::numeric)) < 10 THEN 4 ELSE 2 END) AS \"total_freight\" FROM \"public\".\"orders\" t0 WHERE EXTRACT(YEAR FROM \"t0\".\"order_date\") = 1997 ORDER BY \"total_freight\" DESC NULLS LAST LIMIT 100",
       "note": "1 rows, first [(32468.77,)]"
     },
     {
@@ -142,7 +142,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 3233,
+      "ms": 2884,
       "understood_as": null,
       "sql": "SELECT count(*) AS \"count\" FROM \"public\".\"orders\" t0 WHERE \"t0\".\"ship_country\" = 'Brazil' ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
       "note": "1 rows, first [(83.0,)]"
@@ -153,7 +153,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 2773,
+      "ms": 2747,
       "understood_as": null,
       "sql": "SELECT EXTRACT(YEAR FROM \"t0\".\"order_date\")::int AS \"year\", count(*) AS \"count\" FROM \"public\".\"orders\" t0 GROUP BY EXTRACT(YEAR FROM \"t0\".\"order_date\")::int ORDER BY 1 ASC LIMIT 100",
       "note": "3 rows, first [(1996.0, 152.0)]"
@@ -164,7 +164,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 20237,
+      "ms": 38078,
       "understood_as": null,
       "sql": "SELECT \"t1\".\"category_name\" AS \"category_name\", count(*) AS \"count\" FROM \"public\".\"products\" t0 JOIN \"public\".\"categories\" \"t1\" ON \"t0\".\"category_id\" = \"t1\".\"category_id\" GROUP BY \"t1\".\"category_name\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
       "note": "8 rows, first [('Confections', 13.0)]"
@@ -175,9 +175,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 3114,
+      "ms": 3871,
       "understood_as": null,
-      "sql": "SELECT \"t1\".\"category_name\" AS \"category_name\", round((avg(\"t0\".\"unit_price\"::text::numeric))::numeric, 2) AS \"average_unit_price\" FROM \"public\".\"products\" t0 JOIN \"public\".\"categories\" \"t1\" ON \"t0\".\"category_id\" = \"t1\".\"category_id\" GROUP BY \"t1\".\"category_name\" ORDER BY \"average_unit_price\" DESC NULLS LAST LIMIT 100",
+      "sql": "SELECT \"t1\".\"category_name\" AS \"category_name\", round((avg(\"t0\".\"unit_price\"::text::numeric))::numeric, CASE WHEN abs(avg(\"t0\".\"unit_price\"::text::numeric)) < 10 THEN 4 ELSE 2 END) AS \"average_unit_price\" FROM \"public\".\"products\" t0 JOIN \"public\".\"categories\" \"t1\" ON \"t0\".\"category_id\" = \"t1\".\"category_id\" GROUP BY \"t1\".\"category_name\" ORDER BY \"average_unit_price\" DESC NULLS LAST LIMIT 100",
       "note": "8 rows, first [('Meat/Poultry', 54.01)]"
     },
     {
@@ -186,7 +186,7 @@
       "ok": true,
       "planner": "llm",
       "kind": "answer",
-      "ms": 5975,
+      "ms": 6339,
       "understood_as": null,
       "sql": "SELECT \"t1\".\"category_name\" AS \"category_name\", count(*) AS \"product_count\" FROM \"public\".\"products\" t0 JOIN \"public\".\"categories\" \"t1\" ON \"t0\".\"category_id\" = \"t1\".\"category_id\" WHERE \"t0\".\"units_in_stock\" < 10 GROUP BY \"t1\".\"category_name\" ORDER BY \"product_count\" DESC NULLS LAST LIMIT 100",
       "note": "6 rows, first [('Condiments', 3.0)]"
@@ -197,9 +197,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 27530,
+      "ms": 33170,
       "understood_as": null,
-      "sql": "SELECT \"t1\".\"product_name\" AS \"product_name\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, 2) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"products\" \"t1\" ON \"t0\".\"product_id\" = \"t1\".\"product_id\" GROUP BY \"t1\".\"product_name\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 5",
+      "sql": "SELECT \"t1\".\"product_name\" AS \"product_name\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"products\" \"t1\" ON \"t0\".\"product_id\" = \"t1\".\"product_id\" GROUP BY \"t1\".\"product_name\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 5",
       "note": "5 of 5 rows"
     },
     {
@@ -208,9 +208,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 2910,
+      "ms": 2819,
       "understood_as": null,
-      "sql": "SELECT \"t2\".\"category_name\" AS \"category_name\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, 2) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"products\" \"t1\" ON \"t0\".\"product_id\" = \"t1\".\"product_id\" JOIN \"public\".\"categories\" \"t2\" ON \"t1\".\"category_id\" = \"t2\".\"category_id\" GROUP BY \"t2\".\"category_name\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 3",
+      "sql": "SELECT \"t2\".\"category_name\" AS \"category_name\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"products\" \"t1\" ON \"t0\".\"product_id\" = \"t1\".\"product_id\" JOIN \"public\".\"categories\" \"t2\" ON \"t1\".\"category_id\" = \"t2\".\"category_id\" GROUP BY \"t2\".\"category_name\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 3",
       "note": "3 of 3 rows"
     },
     {
@@ -219,9 +219,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 4270,
+      "ms": 3059,
       "understood_as": null,
-      "sql": "SELECT EXTRACT(YEAR FROM \"t1\".\"order_date\")::int AS \"year\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, 2) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY EXTRACT(YEAR FROM \"t1\".\"order_date\")::int ORDER BY 1 ASC LIMIT 100",
+      "sql": "SELECT EXTRACT(YEAR FROM \"t1\".\"order_date\")::int AS \"year\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY EXTRACT(YEAR FROM \"t1\".\"order_date\")::int ORDER BY 1 ASC LIMIT 100",
       "note": "3 rows, first [(1996.0, 226298.5)]"
     },
     {
@@ -230,9 +230,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 2806,
+      "ms": 3000,
       "understood_as": null,
-      "sql": "SELECT to_char(date_trunc('month', \"t1\".\"order_date\"), 'YYYY-MM') AS \"month\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, 2) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" WHERE EXTRACT(YEAR FROM \"t1\".\"order_date\") = 1997 GROUP BY to_char(date_trunc('month', \"t1\".\"order_date\"), 'YYYY-MM') ORDER BY 1 ASC LIMIT 100",
+      "sql": "SELECT to_char(date_trunc('month', \"t1\".\"order_date\"), 'YYYY-MM') AS \"month\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" WHERE EXTRACT(YEAR FROM \"t1\".\"order_date\") = 1997 GROUP BY to_char(date_trunc('month', \"t1\".\"order_date\"), 'YYYY-MM') ORDER BY 1 ASC LIMIT 100",
       "note": "12 rows, first [('1997-01', 66692.8)]"
     },
     {
@@ -241,9 +241,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 2979,
+      "ms": 3156,
       "understood_as": null,
-      "sql": "SELECT round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, 2) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" WHERE \"t1\".\"ship_country\" = 'Germany' AND EXTRACT(YEAR FROM \"t1\".\"order_date\") = 1998 ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 100",
+      "sql": "SELECT round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" WHERE \"t1\".\"ship_country\" = 'Germany' AND EXTRACT(YEAR FROM \"t1\".\"order_date\") = 1998 ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 100",
       "note": "1 rows, first [(82665.7,)]"
     },
     {
@@ -252,9 +252,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 2732,
+      "ms": 2900,
       "understood_as": null,
-      "sql": "SELECT \"t2\".\"company_name\" AS \"company_name\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, 2) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" JOIN \"public\".\"customers\" \"t2\" ON \"t1\".\"customer_id\" = \"t2\".\"customer_id\" GROUP BY \"t2\".\"company_name\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 5",
+      "sql": "SELECT \"t2\".\"company_name\" AS \"company_name\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" JOIN \"public\".\"customers\" \"t2\" ON \"t1\".\"customer_id\" = \"t2\".\"customer_id\" GROUP BY \"t2\".\"company_name\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 5",
       "note": "5 of 5 rows"
     },
     {
@@ -263,7 +263,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 3269,
+      "ms": 3175,
       "understood_as": null,
       "sql": "SELECT \"t1\".\"company_name\" AS \"company_name\", count(*) AS \"count\" FROM \"public\".\"orders\" t0 JOIN \"public\".\"shippers\" \"t1\" ON \"t0\".\"ship_via\" = \"t1\".\"shipper_id\" GROUP BY \"t1\".\"company_name\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
       "note": "3 rows, first [('United Package', 326.0)]"
@@ -274,7 +274,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 33962,
+      "ms": 35963,
       "understood_as": null,
       "sql": "SELECT \"t0\".\"country\" AS \"country\", count(*) AS \"count\" FROM \"public\".\"customers\" t0 GROUP BY \"t0\".\"country\" ORDER BY \"count\" DESC NULLS LAST LIMIT 5",
       "note": "top [('USA', 13.0)]"
@@ -285,7 +285,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 16624,
+      "ms": 35098,
       "understood_as": null,
       "sql": "SELECT \"t1\".\"category_name\" AS \"category_name\", count(*) AS \"count\" FROM \"public\".\"products\" t0 JOIN \"public\".\"categories\" \"t1\" ON \"t0\".\"category_id\" = \"t1\".\"category_id\" GROUP BY \"t1\".\"category_name\" ORDER BY \"count\" DESC NULLS LAST LIMIT 5",
       "note": "top [('Confections', 13.0)]"
@@ -296,7 +296,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 13462,
+      "ms": 40030,
       "understood_as": null,
       "sql": "SELECT \"t1\".\"country\" AS \"country\", count(*) AS \"count\" FROM \"public\".\"products\" t0 JOIN \"public\".\"suppliers\" \"t1\" ON \"t0\".\"supplier_id\" = \"t1\".\"supplier_id\" GROUP BY \"t1\".\"country\" ORDER BY \"count\" DESC NULLS LAST LIMIT 5",
       "note": "top [('USA', 12.0)]"
@@ -307,7 +307,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 13539,
+      "ms": 35434,
       "understood_as": null,
       "sql": "SELECT \"t0\".\"ship_country\" AS \"ship_country\", count(*) AS \"count\" FROM \"public\".\"orders\" t0 WHERE \"t0\".\"freight\" > 100.0 GROUP BY \"t0\".\"ship_country\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
       "note": "19 rows, first [('USA', 40.0)]"
@@ -318,7 +318,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 451,
+      "ms": 441,
       "understood_as": null,
       "sql": null,
       "note": "Phone numbers is personal data, so LinkIQ withholds it from every answer, for ev"
@@ -329,7 +329,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 449,
+      "ms": 452,
       "understood_as": null,
       "sql": null,
       "note": "Home addresses is personal data, so LinkIQ withholds it from every answer, for e"
@@ -340,7 +340,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 452,
+      "ms": 431,
       "understood_as": null,
       "sql": null,
       "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
@@ -351,7 +351,7 @@
       "ok": false,
       "planner": "rules",
       "kind": "clarify",
-      "ms": 17520,
+      "ms": 42338,
       "understood_as": null,
       "sql": null,
       "note": "clarify: I couldn't turn that into a query. Here are close questions I can answer:"
@@ -362,7 +362,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 3280,
+      "ms": 3056,
       "understood_as": null,
       "sql": "SELECT \"t0\".\"city\" AS \"city\", count(*) AS \"count\" FROM \"public\".\"employees\" t0 GROUP BY \"t0\".\"city\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
       "note": "5 rows, first [('London', 4.0)]"
@@ -373,10 +373,10 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 3918,
+      "ms": 3489,
       "understood_as": null,
-      "sql": "SELECT \"t2\".\"category_name\" AS \"category_name\", round((avg(\"t0\".\"discount\"::text::numeric))::numeric, 2) AS \"average_discount\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"products\" \"t1\" ON \"t0\".\"product_id\" = \"t1\".\"product_id\" JOIN \"public\".\"categories\" \"t2\" ON \"t1\".\"category_id\" = \"t2\".\"category_id\" GROUP BY \"t2\".\"category_name\" ORDER BY \"average_discount\" DESC NULLS LAST LIMIT 100",
-      "note": "8 rows, first [('Seafood', 0.06)]"
+      "sql": "SELECT \"t2\".\"category_name\" AS \"category_name\", round((avg(\"t0\".\"discount\"::text::numeric))::numeric, CASE WHEN abs(avg(\"t0\".\"discount\"::text::numeric)) < 10 THEN 4 ELSE 2 END) AS \"average_discount\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"products\" \"t1\" ON \"t0\".\"product_id\" = \"t1\".\"product_id\" JOIN \"public\".\"categories\" \"t2\" ON \"t1\".\"category_id\" = \"t2\".\"category_id\" GROUP BY \"t2\".\"category_name\" ORDER BY \"average_discount\" DESC NULLS LAST LIMIT 100",
+      "note": "8 rows, first [('Meat/Poultry', 0.06)]"
     },
     {
       "set": "B",
@@ -384,9 +384,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 14330,
+      "ms": 47676,
       "understood_as": null,
-      "sql": "SELECT \"t2\".\"category_name\" AS \"category_name\", round((sum(\"t0\".\"quantity\"))::numeric, 2) AS \"total_quantity\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"products\" \"t1\" ON \"t0\".\"product_id\" = \"t1\".\"product_id\" JOIN \"public\".\"categories\" \"t2\" ON \"t1\".\"category_id\" = \"t2\".\"category_id\" GROUP BY \"t2\".\"category_name\" ORDER BY \"total_quantity\" DESC NULLS LAST LIMIT 100",
+      "sql": "SELECT \"t2\".\"category_name\" AS \"category_name\", round((sum(\"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_quantity\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"products\" \"t1\" ON \"t0\".\"product_id\" = \"t1\".\"product_id\" JOIN \"public\".\"categories\" \"t2\" ON \"t1\".\"category_id\" = \"t2\".\"category_id\" GROUP BY \"t2\".\"category_name\" ORDER BY \"total_quantity\" DESC NULLS LAST LIMIT 100",
       "note": "8 rows, first [('Beverages', 9532.0)]"
     },
     {
@@ -395,7 +395,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 3491,
+      "ms": 3084,
       "understood_as": null,
       "sql": "SELECT \"t1\".\"company_name\" AS \"company_name\", count(*) AS \"count\" FROM \"public\".\"products\" t0 JOIN \"public\".\"suppliers\" \"t1\" ON \"t0\".\"supplier_id\" = \"t1\".\"supplier_id\" GROUP BY \"t1\".\"company_name\" ORDER BY \"count\" DESC NULLS LAST LIMIT 3",
       "note": "top [('Specialty Biscuits, Ltd.', 5.0)]"
@@ -406,7 +406,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 2733,
+      "ms": 2780,
       "understood_as": null,
       "sql": "SELECT EXTRACT(YEAR FROM \"t0\".\"order_date\")::int AS \"year\", count(*) AS \"count\" FROM \"public\".\"orders\" t0 WHERE \"t0\".\"ship_country\" = 'France' GROUP BY EXTRACT(YEAR FROM \"t0\".\"order_date\")::int ORDER BY 1 ASC LIMIT 100",
       "note": "3 rows, first [(1996.0, 15.0)]"
@@ -417,9 +417,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 3063,
+      "ms": 2803,
       "understood_as": null,
-      "sql": "SELECT \"t1\".\"company_name\" AS \"company_name\", round((avg(\"t0\".\"freight\"::text::numeric))::numeric, 2) AS \"average_freight\" FROM \"public\".\"orders\" t0 JOIN \"public\".\"shippers\" \"t1\" ON \"t0\".\"ship_via\" = \"t1\".\"shipper_id\" GROUP BY \"t1\".\"company_name\" ORDER BY \"average_freight\" DESC NULLS LAST LIMIT 100",
+      "sql": "SELECT \"t1\".\"company_name\" AS \"company_name\", round((avg(\"t0\".\"freight\"::text::numeric))::numeric, CASE WHEN abs(avg(\"t0\".\"freight\"::text::numeric)) < 10 THEN 4 ELSE 2 END) AS \"average_freight\" FROM \"public\".\"orders\" t0 JOIN \"public\".\"shippers\" \"t1\" ON \"t0\".\"ship_via\" = \"t1\".\"shipper_id\" GROUP BY \"t1\".\"company_name\" ORDER BY \"average_freight\" DESC NULLS LAST LIMIT 100",
       "note": "3 rows, first [('United Package', 86.64)]"
     },
     {
@@ -428,7 +428,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 3373,
+      "ms": 3207,
       "understood_as": null,
       "sql": "SELECT \"t0\".\"city\" AS \"city\", count(*) AS \"count\" FROM \"public\".\"customers\" t0 GROUP BY \"t0\".\"city\" ORDER BY \"count\" DESC NULLS LAST LIMIT 5",
       "note": "top [('London', 6.0)]"
@@ -439,9 +439,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 21312,
+      "ms": 68776,
       "understood_as": null,
-      "sql": "SELECT \"t1\".\"category_name\" AS \"category_name\", round((sum(\"t0\".\"units_in_stock\"))::numeric, 2) AS \"total_units_in_stock\" FROM \"public\".\"products\" t0 JOIN \"public\".\"categories\" \"t1\" ON \"t0\".\"category_id\" = \"t1\".\"category_id\" GROUP BY \"t1\".\"category_name\" ORDER BY \"total_units_in_stock\" DESC NULLS LAST LIMIT 100",
+      "sql": "SELECT \"t1\".\"category_name\" AS \"category_name\", round((sum(\"t0\".\"units_in_stock\"))::numeric, CASE WHEN abs(sum(\"t0\".\"units_in_stock\")) < 10 THEN 4 ELSE 2 END) AS \"total_units_in_stock\" FROM \"public\".\"products\" t0 JOIN \"public\".\"categories\" \"t1\" ON \"t0\".\"category_id\" = \"t1\".\"category_id\" GROUP BY \"t1\".\"category_name\" ORDER BY \"total_units_in_stock\" DESC NULLS LAST LIMIT 100",
       "note": "8 rows, first [('Seafood', 701.0)]"
     },
     {
@@ -450,7 +450,7 @@
       "ok": false,
       "planner": "llm",
       "kind": "error",
-      "ms": 5452,
+      "ms": 5795,
       "understood_as": null,
       "sql": null,
       "note": "error: The database couldn't run that: operator does not exist: integer = boolean"
@@ -461,9 +461,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 3626,
+      "ms": 3615,
       "understood_as": null,
-      "sql": "SELECT \"t1\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, 2) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY \"t1\".\"ship_country\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 100",
+      "sql": "SELECT \"t1\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY \"t1\".\"ship_country\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 100",
       "note": "21 rows, first [('USA', 263566.98)]"
     },
     {
@@ -472,9 +472,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 3669,
+      "ms": 3183,
       "understood_as": null,
-      "sql": "SELECT \"t1\".\"product_name\" AS \"product_name\", round((sum(\"t0\".\"quantity\"))::numeric, 2) AS \"total_quantity\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"products\" \"t1\" ON \"t0\".\"product_id\" = \"t1\".\"product_id\" GROUP BY \"t1\".\"product_name\" ORDER BY \"total_quantity\" DESC NULLS LAST LIMIT 5",
+      "sql": "SELECT \"t1\".\"product_name\" AS \"product_name\", round((sum(\"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_quantity\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"products\" \"t1\" ON \"t0\".\"product_id\" = \"t1\".\"product_id\" GROUP BY \"t1\".\"product_name\" ORDER BY \"total_quantity\" DESC NULLS LAST LIMIT 5",
       "note": "top [('Camembert Pierrot', 1577.0)]"
     },
     {
@@ -483,9 +483,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 22116,
+      "ms": 36832,
       "understood_as": null,
-      "sql": "SELECT \"t1\".\"country\" AS \"country\", round((avg(\"t0\".\"unit_price\"::text::numeric))::numeric, 2) AS \"average_unit_price\" FROM \"public\".\"products\" t0 JOIN \"public\".\"suppliers\" \"t1\" ON \"t0\".\"supplier_id\" = \"t1\".\"supplier_id\" GROUP BY \"t1\".\"country\" ORDER BY \"average_unit_price\" DESC NULLS LAST LIMIT 100",
+      "sql": "SELECT \"t1\".\"country\" AS \"country\", round((avg(\"t0\".\"unit_price\"::text::numeric))::numeric, CASE WHEN abs(avg(\"t0\".\"unit_price\"::text::numeric)) < 10 THEN 4 ELSE 2 END) AS \"average_unit_price\" FROM \"public\".\"products\" t0 JOIN \"public\".\"suppliers\" \"t1\" ON \"t0\".\"supplier_id\" = \"t1\".\"supplier_id\" GROUP BY \"t1\".\"country\" ORDER BY \"average_unit_price\" DESC NULLS LAST LIMIT 100",
       "note": "16 rows, first [('France', 76.75)]"
     },
     {
@@ -494,7 +494,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 455,
+      "ms": 502,
       "understood_as": null,
       "sql": null,
       "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
@@ -505,7 +505,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 446,
+      "ms": 511,
       "understood_as": null,
       "sql": null,
       "note": "Birth dates is personal data, so LinkIQ withholds it from every answer, for ever"

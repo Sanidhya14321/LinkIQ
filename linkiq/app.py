@@ -11,9 +11,13 @@ only its own request, never the server.
 """
 from __future__ import annotations
 
+import csv
+import io
+import json
 import logging
 import os
 import re
+import time
 import uuid
 from pathlib import Path
 
@@ -391,6 +395,19 @@ def delete_conversation(cid: str, w: Who = Depends(who)):
     return {"ok": True}
 
 
+@app.get("/api/turns/{turn}/export")
+def export_turn(turn: str, format: str = "csv", w: Who = Depends(who)):
+    """An answer as csv, json or md, rows recomputed (up to 1,000) under your current access."""
+    body, media, name = service.export_turn(w, turn, format)
+    return PlainTextResponse(body, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.get("/api/conversations/{cid}/export")
+def export_conversation(cid: str, format: str = "md", w: Who = Depends(who)):
+    body, media, name = service.export_conversation(w, cid, format)
+    return PlainTextResponse(body, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @app.get("/api/conversations/{cid}/summary")
 def summary(cid: str, w: Who = Depends(who)):
     return service.summary(w, cid)
@@ -450,6 +467,31 @@ def upload_csv(data: dict = JSON, w: Who = Depends(who)):
     _datasets_on()
     require(w.via == "session", 403, "session_only", "Upload from the web app.")
     return datasets.import_csv(data.get("name") or "", data.get("text") or "", data.get("key"), w.id, w.email, uuid.uuid4().hex)
+
+
+@app.post("/api/workspaces/{ws}/system/snapshot")
+def snapshot_system(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    """A system tool's result, saved as a dataset table: joinable with databases, askable, exportable, an MCP tool.
+    Runs the read-only tool exactly as a call would (URL checks, schema, personal data withheld or masked); the new
+    dataset is profiled again like any upload. Refresh it by taking a new snapshot."""
+    _datasets_on()
+    require(w.via == "session", 403, "session_only", "Take snapshots from the web app.")
+    name, tool, arguments = body_of(data, "name", "tool", "arguments")
+    require(arguments is None or isinstance(arguments, dict), 422, "invalid_input", "Inputs must be an object.")
+    require(workspaces.get(ws) and workspaces.get(ws)["kind"] == "system", 404, "not_a_system", "That isn't a connected system.")
+    result = service.systems.call(w, ws, str(tool or ""), arguments or {})
+    require(result["rows"], 422, "empty", "That call returned no rows, so there's nothing to save.")
+    buf = io.StringIO()
+    out = csv.DictWriter(buf, fieldnames=result["columns"], extrasaction="ignore")
+    out.writeheader()
+    for row in result["rows"]:
+        out.writerow({k: (json.dumps(v) if isinstance(v, (dict, list)) else v) for k, v in row.items()})
+    source = {"system": ws, "label": workspaces.get(ws)["label"], "tool": tool, "arguments": arguments or {},
+              "call": result.get("call"), "rows": len(result["rows"]), "taken": time.time()}
+    made = datasets.import_csv(name or "", buf.getvalue(), None, w.id, w.email, uuid.uuid4().hex, source=source)
+    store.audit(ws, w.id, "system.snapshot", tool=tool, rows=len(result["rows"]), dataset=made.get("workspace"))
+    service.index.build_async(made["workspace"])
+    return made | {"source": source, "withheld_columns": result.get("withheld_columns"), "masked": result.get("masked")}
 
 
 @app.get("/api/datasets/{ws}/profile")

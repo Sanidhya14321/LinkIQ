@@ -111,8 +111,20 @@ def ask_anything(question: str, conversation: str | None = None, workspace: str 
     follow-ups."""
     out = _call("POST", "/api/ask", json={"question": question, "conversation": conversation, "workspace": workspace})
     keep = ("kind", "message", "interpreted", "columns", "rows", "sql", "sources", "capped", "conversation", "routed",
-            "workspace_label")
+            "workspace_label", "turn")
     return {k: out[k] for k in keep if k in out}
+
+
+@mcp.tool()
+def export_answer(turn: str, format: str = "md") -> str:
+    """Export an answer (the `turn` from ask or ask_anything) as `md` (a report with the table, SQL and sources),
+    `csv` or `json`. Rows are recomputed in full (up to 1,000) under your access."""
+    r = httpx.get(f"{URL}/api/turns/{turn}/export", params={"format": format},
+                  headers={"Authorization": f"Bearer {TOKEN}"}, timeout=180)
+    if r.status_code >= 400:
+        err = r.json().get("error", {}) if "json" in r.headers.get("content-type", "") else {}
+        raise ValueError(f"{err.get('code', r.status_code)}: {err.get('message', 'export failed')}")
+    return r.text
 
 
 @mcp.tool()
@@ -130,7 +142,7 @@ def ask(workspace: str, question: str, conversation: str | None = None) -> dict:
     """Answer a question about a workspace's data in plain English, e.g. "top 5 genres by revenue". Returns rows,
     the SQL that ran and the tables used. Pass `conversation` from a previous answer for follow-ups ("only Brazil")."""
     out = _call("POST", f"/api/workspaces/{workspace}/ask", json={"question": question, "conversation": conversation})
-    keep = ("kind", "message", "interpreted", "columns", "rows", "sql", "sources", "capped", "conversation", "planner")
+    keep = ("kind", "message", "interpreted", "columns", "rows", "sql", "sources", "capped", "conversation", "planner", "turn")
     return {k: out[k] for k in keep if k in out}
 
 

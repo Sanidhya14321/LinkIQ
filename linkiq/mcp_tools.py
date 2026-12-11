@@ -27,7 +27,7 @@ from .auth import Denied, Who, require
 
 log = logging.getLogger("linkiq.mcp_tools")
 
-FIXED = {"workspaces", "describe", "ask", "ask_anything", "search", "find_columns", "match_values", "suggest_questions", "saved_tools",
+FIXED = {"workspaces", "describe", "ask", "ask_anything", "export_answer", "search", "find_columns", "match_values", "suggest_questions", "saved_tools",
          "run_saved_tool", "system_tools", "call_system_tool", "refresh_tools"}
 FILTER_OPS = ["=", "!=", ">", ">=", "<", "<=", "in", "contains", "year", "between"]
 MAX_ROWS = 200

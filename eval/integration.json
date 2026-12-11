@@ -1,0 +1,327 @@
+{
+  "when": "2026-12-11 06:18",
+  "passed": 21,
+  "total": 21,
+  "checks": [
+    {
+      "check": "HTTPS: connect ECB exchange rates (OpenAPI 3)",
+      "ok": true,
+      "detail": {
+        "id": "ecb_rates_6",
+        "label": "ECB rates",
+        "kind": "system",
+        "tools": 5,
+        "enabled": 5,
+        "needs_review": 0
+      }
+    },
+    {
+      "check": "HTTPS: tool call returns the live rates (equal to calling the API directly)",
+      "ok": true,
+      "detail": {
+        "truth": {
+          "CHF": 0.9324,
+          "GBP": 0.83418,
+          "INR": 100.7088,
+          "JPY": 174.98,
+          "USD": 1.0855
+        },
+        "rows": [
+          {
+            "amount": 1.0,
+            "base": "EUR",
+            "date": "2026-12-10",
+            "rates.CHF": 0.9324,
+            "rates.GBP": 0.83418,
+            "rates.INR": 100.7088,
+            "rates.JPY": 174.98,
+            "rates.USD": 1.0855
+          }
+        ],
+        "cols": [
+          "amount",
+          "base",
+          "date",
+          "rates.CHF",
+          "rates.GBP",
+          "rates.INR",
+          "rates.JPY",
+          "rates.USD"
+        ]
+      }
+    },
+    {
+      "check": "save an API call as a team tool, run it (same rows)",
+      "ok": true,
+      "detail": {
+        "ran": [
+          {
+            "amount": 1.0,
+            "base": "EUR",
+            "date": "2026-12-10",
+            "rates.CHF": 0.9324,
+            "rates.GBP": 0.83418,
+            "rates.INR": 100.7088,
+            "rates.JPY": 174.98,
+            "rates.USD": 1.0855
+          }
+        ]
+      }
+    },
+    {
+      "check": "a saved API call with inputs that don't fit the tool is refused",
+      "ok": true,
+      "detail": {
+        "error": {
+          "code": "invalid_name",
+          "message": "Name it with 2\u201349 letters, digits or spaces."
+        }
+      }
+    },
+    {
+      "check": "snapshot: API rows saved as a dataset table, one row per day (lineage records the call)",
+      "ok": true,
+      "detail": {
+        "rows": 64,
+        "days": 64,
+        "ws": "ecb_q1_e1f1"
+      }
+    },
+    {
+      "check": "snapshot is a workspace you can ask",
+      "ok": true,
+      "detail": {
+        "kind": "dataset",
+        "label": "ECB Q1 e1f1",
+        "tables": [
+          {
+            "table": "ds_ecb_q1_e1f1.ecb_q1_e1f1",
+            "rows": 64,
+            "columns": [
+              {
+                "name": "ecb_q1_e1f1_id",
+                "type": "bigint",
+                "withheld": false,
+                "masked": false
+              },
+              {
+                "name": "date",
+                "type": "date",
+                "withheld": false,
+                "masked": false
+              },
+              {
+                "name": "gbp",
+                "type": "numeric",
+                "withheld": false,
+                "masked": false
+              },
+              {
+                "name": "usd",
+                "type": "numeric",
+                "withheld": false,
+                "masked": false
+              },
+              {
+                "name": "amount",
+                "type": "numeric",
+                "withheld": false,
+                "masked": false
+              },
+              {
+                "name": "base",
+                "type": "text",
+                "withheld": false,
+                "masked": false
+              },
+              {
+                "name": "start_date",
+                "type": "date",
+                "withheld": false,
+                "masked": false
+              },
+              {
+                "name": "end_date",
+                "type": "date",
+                "withheld": false,
+                "masked": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "check": "plain HTTP: connect httpbin.org over http:// (Swagger 2.0 converted; host on the admin allowlist)",
+      "ok": true,
+      "detail": {
+        "id": "httpbin_4",
+        "label": "httpbin",
+        "kind": "system",
+        "tools": 73,
+        "enabled": 48,
+        "needs_review": 25
+      }
+    },
+    {
+      "check": "plain HTTP: call returns the same data as the API (GET http://httpbin.org/json)",
+      "ok": true,
+      "detail": {
+        "call": "GET http://httpbin.org/json",
+        "rows": [
+          {
+            "slideshow.author": "Yours Truly",
+            "slideshow.date": "date of publication",
+            "slideshow.slides": "[{\"title\": \"Wake up to WonderWidgets!\", \"type\": \"all\"}, {\"items\": [\"Why <em>WonderWidgets</em> are great\", \"Who <em>buys</em> WonderWidgets\"], \"title\": \"Overview\", \"type\": \"all\"}]",
+            "slideshow.title": "Sample Slide Show"
+          }
+        ]
+      }
+    },
+    {
+      "check": "plain HTTP to a host not on the allowlist is refused",
+      "ok": true,
+      "detail": {
+        "error": {
+          "code": "https_only",
+          "message": "Use https://. Plain http is allowed only for localhost during development, or for hosts an admin lists in LINKIQ_SYSTEMS_HTTP_HOSTS."
+        }
+      }
+    },
+    {
+      "check": "ask the API snapshot in plain English (count = rows saved)",
+      "ok": true,
+      "detail": {
+        "kind": "answer",
+        "rows": [
+          {
+            "count": 64
+          }
+        ],
+        "msg": null
+      }
+    },
+    {
+      "check": "ask the snapshot: average USD equals the mean computed from the API",
+      "ok": true,
+      "detail": {
+        "truth": 1.052131,
+        "got": [
+          1.0521
+        ],
+        "kind": "answer",
+        "msg": null
+      }
+    },
+    {
+      "check": "ask the snapshot: the day with the lowest USD matches the API",
+      "ok": true,
+      "detail": {
+        "truth": "2025-01-13",
+        "rows": [
+          {
+            "date": "2025-01-13",
+            "total_usd": 1.0198
+          },
+          {
+            "date": "2025-01-14",
+            "total_usd": 1.0245
+          },
+          {
+            "date": "2025-01-16",
+            "total_usd": 1.0272
+          }
+        ],
+        "kind": "answer"
+      }
+    },
+    {
+      "check": "ask everything finds the API snapshot among databases and systems",
+      "ok": true,
+      "detail": {
+        "kind": "clarify",
+        "ws": null,
+        "msg": "Which source should answer this? It could be ECB Q1 e1f1 or ECB rates or httpbin."
+      }
+    },
+    {
+      "check": "answers carry a turn id for export",
+      "ok": true,
+      "detail": "dict_keys(['question', 'interpreted', 'trace', 'planner', 'workspace', 'workspace_label', 'kind', 'plan', 'rows', 'columns', 'sql', 'capped', 'tables', 'scope', 'sources', 'withheld', 'ms', 'turn', 'conversation'])"
+    },
+    {
+      "check": "export CSV (attachment, header + rows)",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "head": "count\r\n64\r\n"
+      }
+    },
+    {
+      "check": "export JSON (rows, SQL, sources)",
+      "ok": true,
+      "detail": [
+        "question",
+        "interpreted",
+        "workspace",
+        "workspace_label",
+        "columns",
+        "rows",
+        "sql",
+        "call",
+        "sources",
+        "withheld",
+        "masked",
+        "scope",
+        "capped",
+        "created"
+      ]
+    },
+    {
+      "check": "export Markdown report (table, SQL, source)",
+      "ok": true,
+      "detail": "# how many rows are there\n\n| count |\n|---|\n| 64 |\n\n**Source:** ECB Q1 e1f1 (ds_ecb_q1_e1f1.ecb_q1_e1f1)\n\n```sql\nSELECT count(*) AS \"count\" FROM \"ds_ecb_q1_e1f1\".\"ecb_q1_e1f1\" t0 ORDER BY \"count\" DESC NULLS LAST LIMIT 1000\n```\n\n_Read-only. Personal columns withheld; personal details inside text maske"
+    },
+    {
+      "check": "export a whole conversation as a report",
+      "ok": true,
+      "detail": "# how many rows are there\n\n## how many rows are there\n\n| count |\n|---|\n| 64 |\n\n**Source:** ECB Q1 e1f1 (ds_ecb_q1_e1f1.ecb_q1_e1f1)\n\n```sql\nSELECT count(*) AS \"count\" FROM \"ds_ecb_q1_e1f1\".\"ecb_q1_e1f"
+    },
+    {
+      "check": "someone else can't export your answer",
+      "ok": true,
+      "detail": 404
+    },
+    {
+      "check": "generated MCP tools include the snapshot table, the saved API call and the live API tools",
+      "ok": true,
+      "detail": [
+        "ecb_q1_e1f1_ecb_q1_e1f1",
+        "ecb_rates_get_latest",
+        "ecb_rates_get_date",
+        "ecb_rates_get_start_date",
+        "ecb_rates_get_start_date_end_date",
+        "ecb_rates_get_currencies",
+        "httpbin_get_absolute_redirect_n",
+        "httpbin_get_anything",
+        "httpbin_get_anything_anything",
+        "httpbin_get_base64_value",
+        "httpbin_get_basic_auth_user_passwd",
+        "httpbin_get_bearer",
+        "httpbin_get_brotli",
+        "httpbin_get_bytes_n",
+        "httpbin_get_cache",
+        "httpbin_get_cache_value",
+        "httpbin_get_cookies",
+        "httpbin_get_cookies_delete",
+        "httpbin_get_cookies_set",
+        "httpbin_get_cookies_set_name_value"
+      ]
+    },
+    {
+      "check": "export over a personal token (what the MCP export_answer tool calls)",
+      "ok": true,
+      "detail": "# how many rows are there\n\n| count |\n|---|\n| 64 |\n\n**Source:** ECB Q1 e1f1 (ds_ecb_q1_e1f1.ecb_q1_e1f1)\n\n```sql\nSELECT count(*) AS \"count\" FROM \"ds_ecb_q1_e1f1\".\"ecb_q1_e1f1\" t0 ORDER BY \"count\" DESC "
+    }
+  ]
+}

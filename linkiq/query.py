@@ -198,7 +198,9 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
             # each value as stored in decimal (its shortest text form), so totals are exact
             inner = S.SQL(" * ").join(S.SQL("{}::text::numeric").format(p[0]) if p[1] == "real" else p[0] for p in parts)
             expr = (S.SQL("count(DISTINCT {})").format(inner) if op == "count_distinct" else
-                    S.SQL("round(({}({}))::numeric, 2)").format(S.SQL(op), inner) if op in ("sum", "avg") else
+                    # 2 decimals, or 4 below 10 (exchange rates, ratios, scores): 1.0521 must not become 1.05
+                    S.SQL("round(({0}({1}))::numeric, CASE WHEN abs({0}({1})) < 10 THEN 4 ELSE 2 END)").format(S.SQL(op), inner)
+                    if op in ("sum", "avg") else
                     S.SQL("{}({})").format(S.SQL(op), inner))
             default = f"{op}_{'_'.join(p[2] for p in parts)}"
         label = m.get("as") if NAME.match(str(m.get("as") or "")) else default

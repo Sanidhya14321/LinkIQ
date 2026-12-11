@@ -284,10 +284,53 @@ def _fn_name(text: str) -> str:
     return re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9_-]", "_", text)).strip("_")[:64] or "tool"
 
 
+def from_swagger2(spec: dict, spec_url: str) -> dict:
+    """Swagger 2.0 as the OpenAPI 3 subset LinkIQ reads: servers from host/basePath/schemes, parameter types into
+    `schema`, a JSON `body` parameter into `requestBody`, definitions into components. formData is dropped (not JSON)."""
+    import copy
+    spec = json.loads(json.dumps(spec).replace('"#/definitions/', '"#/components/schemas/'))
+    fetched = urlsplit(spec_url)
+    schemes = spec.get("schemes") or [fetched.scheme or "https"]
+    scheme = fetched.scheme if fetched.scheme in schemes else schemes[0]  # the scheme the spec was read over, if offered
+    host = spec.get("host") or fetched.netloc
+    out = {"openapi": "3.0.0", "info": spec.get("info") or {}, "servers": [{"url": f"{scheme}://{host}{spec.get('basePath') or ''}"}],
+           "components": {"schemas": spec.get("definitions") or {}, "parameters": {}}, "paths": {}}
+
+    def param(p):
+        if not isinstance(p, dict) or p.get("in") in ("formData", "body"):
+            return p
+        p = copy.copy(p)
+        if p.get("type") == "array" and p.get("in") == "query":  # Swagger 2 arrays are comma-joined unless "multi"
+            p.setdefault("explode", p.pop("collectionFormat", "csv") == "multi")
+        p.setdefault("schema", {k: p.pop(k) for k in ("type", "format", "enum", "items", "default") if k in p} or {"type": "string"})
+        return p
+    for name, p in (spec.get("parameters") or {}).items():
+        out["components"]["parameters"][name] = param(p)
+    for path, item in (spec.get("paths") or {}).items():
+        if not isinstance(item, dict):
+            continue
+        new = {"parameters": [param(p) for p in item.get("parameters") or []]}
+        for method, op in item.items():
+            if method == "parameters" or not isinstance(op, dict):
+                continue
+            op = copy.copy(op)
+            params = op.get("parameters") or []
+            bodies = [p for p in params if isinstance(p, dict) and p.get("in") == "body"]
+            op["parameters"] = [param(p) for p in params if not (isinstance(p, dict) and p.get("in") in ("body", "formData"))]
+            if bodies:
+                op["requestBody"] = {"required": bool(bodies[0].get("required")),
+                                     "content": {"application/json": {"schema": bodies[0].get("schema") or {}}}}
+            new[method] = op
+        out["paths"][path] = new
+    return json.loads(json.dumps(out).replace('"#/parameters/', '"#/components/parameters/'))
+
+
 def openapi_tools(spec: dict, spec_url: str, base_url: str | None = None) -> tuple[str, list[dict]]:
-    """(base URL, tools) from an OpenAPI 3 document."""
+    """(base URL, tools) from an OpenAPI 3 document (Swagger 2.0 is converted first)."""
+    if isinstance(spec, dict) and str(spec.get("swagger", "")).startswith("2"):
+        spec = from_swagger2(spec, spec_url)
     require(isinstance(spec, dict) and str(spec.get("openapi", "")).startswith("3"), 422, "invalid_spec",
-            "That isn't an OpenAPI 3 document. Use the JSON version of the spec.")
+            "That isn't an OpenAPI 3 or Swagger 2.0 document. Use the JSON version of the spec.")
     base = base_url or ((spec.get("servers") or [{}])[0].get("url") or "/")
     base = urljoin(spec_url, base)
     tools, seen = [], set()
@@ -309,7 +352,8 @@ def openapi_tools(spec: dict, spec_url: str, base_url: str | None = None) -> tup
                 props[p["name"]] = schema
                 if p.get("required") or p["in"] == "path":
                     required.append(p["name"])
-                params.append({"name": p["name"], "in": p["in"]})
+                explode = p.get("explode", (p.get("style") or "form") == "form") if p["in"] == "query" else False
+                params.append({"name": p["name"], "in": p["in"], "explode": bool(explode)})
             body = _inline(op.get("requestBody") or {}, spec)
             json_body = (body.get("content") or {}).get("application/json") if isinstance(body, dict) else None
             if json_body is not None:
@@ -338,10 +382,16 @@ def openapi_request(base: str, tool: dict, args: dict) -> tuple[str, str, dict, 
         if p["name"] not in args or args[p["name"]] is None:
             continue
         v = args[p["name"]]
+        if isinstance(v, bool):
+            v = "true" if v else "false"
+        if isinstance(v, (list, tuple)):  # OpenAPI: path arrays are comma-joined; query arrays repeat unless explode is false
+            v = [("true" if x else "false") if isinstance(x, bool) else x for x in v]
+            if p["in"] == "path" or not p.get("explode", True):
+                v = ",".join(map(str, v))
         if p["in"] == "path":
             path = path.replace("{" + p["name"] + "}", quote(str(v), safe=""))
         else:
-            query[p["name"]] = ("true" if v else "false") if isinstance(v, bool) else v
+            query[p["name"]] = v
     require("{" not in path, 422, "missing_input", "Fill in every path input.")
     url = base.rstrip("/") + "/" + path.lstrip("/")
     return tool["call"]["method"], url, query, args.get("body") if tool["call"]["body"] else None
@@ -361,8 +411,23 @@ def _flat(obj: dict, prefix: str = "", depth: int = 0) -> dict:
     return out
 
 
+def _keyed(obj, field: str = "", parent: dict | None = None) -> list[dict] | None:
+    """A map of records keyed by date or id ({"2025-01-02": {"USD": 1.03}, ...}) as one row per key. The key becomes a
+    column (`date` when every key is a date), and the parent's plain fields (base, amount) are repeated on each row."""
+    if not isinstance(obj, dict) or len(obj) < 2 or not all(isinstance(v, dict) for v in obj.values()):
+        return None
+    dates = all(re.fullmatch(r"\d{4}-\d{2}-\d{2}([T ][\d:.]+Z?)?", str(k)) for k in obj)
+    name = "date" if dates else (f"{field.rstrip('s')}_key" if field else "key")
+    shared = {k: v for k, v in (parent or {}).items() if k != field and not isinstance(v, (dict, list))}
+    return [{name: k, **_flat(v), **{k2: v2 for k2, v2 in shared.items() if k2 not in v}} for k, v in obj.items()]
+
+
 def tabulate(data) -> tuple[list[str], list[dict], bool]:
     """(columns, rows, capped) from whatever JSON a tool returned."""
+    if isinstance(data, dict) and not any(isinstance(v, list) and v for v in data.values()):
+        keyed = _keyed(data) or next((_keyed(v, k, data) for k, v in data.items() if _keyed(v)), None)
+        if keyed:
+            data = keyed
     if isinstance(data, dict):
         lists = [v for v in data.values() if isinstance(v, list) and v and all(isinstance(x, dict) for x in v)]
         if len(data) == 1 and isinstance(next(iter(data.values())), list):

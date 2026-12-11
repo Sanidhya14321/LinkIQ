@@ -36,6 +36,8 @@ MAX = re.compile(r"\b(max(?:imum)?|highest single|largest single|biggest single)
 MIN = re.compile(r"\b(min(?:imum)?|smallest single|lowest single)\b", re.I)
 RANKING = re.compile(r"\b(most|least|highest|lowest|top|best|worst|biggest|largest|smallest|leading)\b", re.I)
 TOP = re.compile(r"\b(top|best|highest|most|largest|biggest)\s+(\d{1,3})\b", re.I)
+LOW = re.compile(r"\b(least|lowest|fewest|smallest|worst|bottom|cheapest|weakest|slowest)\b", re.I)
+HIGH = re.compile(r"\b(most|highest|top|best|biggest|largest|greatest|leading|strongest|fastest|priciest)\b", re.I)
 BOTTOM = re.compile(r"\b(bottom|worst|lowest|least|smallest)\s+(\d{1,3})\b", re.I)
 GRAIN = re.compile(r"\b(?:by|per|each|every|over)\s+(year|quarter|month|week|day)s?\b|\b(yearly|annual(?:ly)?|quarterly|monthly|weekly|daily)\b|\bover time\b", re.I)
 BY = re.compile(r"\b(?:by|per|for each|for every|across|split by|broken down by|grouped by|in each|each|every)\s+(.+?)(?=\s+(?:for|in|where|with|during|since|from|top|limit|only|ordered|sorted)\b|[?.!,]|$)", re.I)
@@ -213,6 +215,8 @@ class Planner:
     def rules(self, meta: dict, tables: list[str], question: str, filters: list[dict]) -> dict | None:
         sch = Schema(meta)
         q = question.lower()
+        if LOW.search(q) and HIGH.search(q):
+            return None  # "highest and lowest", "best of the worst": two directions, so the LLM or a question decides
         grain = None
         if m := GRAIN.search(question):
             grain = (m.group(1) or GRAIN_WORDS.get((m.group(2) or "").lower().rstrip("ly"), None)
@@ -438,8 +442,8 @@ class Planner:
         elif grain == "year" and year_col:
             plan["group_by"] = [year_col] + [d for d in dims if d != year_col]
             plan["sort"] = "label"
-        if top and BOTTOM.search(q):
-            plan["order"] = "asc"
+        if (top and BOTTOM.search(q)) or (LOW.search(q) and plan["group_by"] and RANKING.search(q)):
+            plan["order"] = "asc"  # "which date had the lowest usd": smallest first, with or without a number
         for cmp in compares:
             plan["filters"].append(cmp)
         for f in filters:

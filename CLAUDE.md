@@ -4,7 +4,7 @@ LinkIQ: ask PostgreSQL databases in plain English, merge datasets and prepare ML
 Superlinked SIE (local `sie-server`). Built for a hackathon sponsored by Superlinked. Licence: Apache-2.0. Public repo:
 https://github.com/Sanidhya14321/LinkIQ.
 
-**Features:** `docs/FEATURES.md` lists the 22 Superlinked features. All are done, and each has its evidence on its
+**Features:** `docs/FEATURES.md` lists the 24 Superlinked features. All are done, and each has its evidence on its
 status line. For new work, add a feature there first, then implement, prove it in `scripts/check_features.py`, and
 update its status line.
 
@@ -21,6 +21,7 @@ make check-real                 # 34 questions vs SQL ground truth (Chinook + Wo
 make demo-db                    # linkiq_demo.tickets (amt_usd/ctry/csat, notes with emails/phones)
 make check-features             # 35 end-to-end checks, one or more per feature (needs make dev + demo-db); writes eval/features.json
 make check-real-world          # F19-F22 on real data + public APIs (ECB rates, weather.gov, DeepWiki), two people, costs
+make check-integration          # F23/F24: ECB (HTTPS) + httpbin (plain HTTP, LINKIQ_SYSTEMS_HTTP_HOSTS=httpbin.org) -> tool, saved tool, dataset, ask, export, MCP
 make check-mcp-tools           # F18: generated MCP tools over stdio (needs make dev + make demo-system), 15 checks
 make check-search / check-mcp   # search recall per mode; MCP over stdio with a fresh token
 make lint                       # ruff (also runs in CI with the unit tests: .github/workflows/ci.yml)

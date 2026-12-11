@@ -1,6 +1,6 @@
 // The signed-out page (Impeccable "Persuade" mode): the offer, the action in its working form (sign up right in the
 // hero), and proof only this product can show: a real answer with its evidence, and measured results.
-import { $, api, esc, icon, toast } from "./ui.js";
+import { $, api, icon, toast, codeBlock } from "./ui.js";
 import { themeSwitch, mountThemeSwitch } from "./theme.js";
 
 const REPO = "https://github.com/Sanidhya14321/LinkIQ";
@@ -43,8 +43,8 @@ export function renderLanding(mode, onAuthed) {
   document.body.classList.add("land");
   $("#root").innerHTML = `
   <div class="land">
-    <div class="wrap">
-      <header class="bar">
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="wrap bar">
         <a class="brand" href="#"><span class="mark" aria-hidden="true"></span>LinkIQ</a>
         <nav aria-label="Page">
           <a href="#evidence">Evidence</a><a href="#how">How it works</a><a href="#systems">Systems</a><a href="#results">Results</a>
@@ -52,7 +52,9 @@ export function renderLanding(mode, onAuthed) {
           ${themeSwitch()}
           <a class="btn small" href="#${mode === "signup" ? "login" : "signup"}" id="swtop">${mode === "signup" ? "Sign in" : "Create account"}</a>
         </nav>
-      </header>
+    </header>
+    <main id="main" tabindex="-1">
+    <div class="wrap">
       <div class="hero">
         <div>
           <h1>Ask your company's data in plain English. Check every answer.</h1>
@@ -89,7 +91,7 @@ export function renderLanding(mode, onAuthed) {
             <span class="sep"></span><span>planned by rules</span><span class="sep"></span><span class="num">151 ms</span>
             <span class="sep"></span><span class="redact">${icon("eye-off", 11)}17 personal columns withheld</span>
           </div>
-          <details open><summary>SQL that ran (read-only)</summary><pre>${esc(SQL)}</pre></details>
+          <details open><summary>SQL that ran (read-only)</summary>${codeBlock(SQL, {label: "Copy SQL"})}</details>
         </div>
         <div class="a answer-card">
           <div class="small muted caption">A note from a support ticket, as LinkIQ shows it:</div>
@@ -145,6 +147,7 @@ export function renderLanding(mode, onAuthed) {
         <a class="btn" href="${REPO}" rel="noopener">${icon("external-link", 16)} Read the code</a></div>
     </div></section>
 
+    </main>
     <div class="wrap"><footer><div class="row">
       <span><a class="brand" href="#"><span class="mark" aria-hidden="true"></span>LinkIQ</a></span>
       <span>Apache-2.0 · runs locally, SIE telemetry off · <a href="${REPO}/blob/main/LICENSE" rel="noopener">Licence</a> ·
