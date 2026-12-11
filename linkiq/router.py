@@ -87,10 +87,13 @@ class Router:
         scores = self.sie.safe(self.sie.rerank, question, [cards[ws] for ws in short])
         detail = {sources[w]["label"]: round(float(cos[ids.index(w)]), 3) for w in short}
         model = f"{self.sie.models['embed']} + {self.sie.models['rerank']}"
+        # F26: what dense and rerank say about each source, for the orchestrator (no further SIE calls)
+        evidence = {"dense": list(by_dense), "rerank": None}
         if not scores:
-            return {"choices": short, "trace": {"step": "route", "how": f"{self.sie.models['embed']} (reranker off): ambiguous",
-                                                "dense": detail}}
+            return {"choices": short, "evidence": evidence,
+                    "trace": {"step": "route", "how": f"{self.sie.models['embed']} (reranker off): ambiguous", "dense": detail}}
         ranked = [w for _, w in sorted(zip(scores, short), key=lambda x: -x[0])]
+        evidence["rerank"] = ranked
         top, second = sorted(scores, reverse=True)[:2]
         lead = (top - second) / (abs(top) + abs(second) + 1e-9)  # scale-free: works for logits and probabilities
         trace = {"step": "route", "how": model, "dense": detail,
@@ -100,11 +103,11 @@ class Router:
         if len(covered) >= 2 and ranked[0] in covered:  # the words can't tell them apart: a reranker's confidence
             # on a short, generic question is not evidence enough (it picked World Bank for "total by country")
             order = [w for w in ranked if w in covered] + [w for w in covered if w not in ranked]
-            return {"choices": order[:3], "trace": trace | {"result": f"ambiguous: {len(covered)} sources cover every "
+            return {"choices": order[:3], "evidence": evidence, "trace": trace | {"result": f"ambiguous: {len(covered)} sources cover every "
                                                                       f"word of the question (rerank lead {lead:.2f})"}}
         if ranked[0] == by_dense[0] and lead >= 0.2:
-            return {"workspace": ranked[0], "trace": trace | {"result": f"{sources[ranked[0]]['label']} (lead {lead:.2f})"}}
-        return {"choices": ranked[:3], "trace": trace | {"result": f"ambiguous (lead {lead:.2f}; dense and rerank "
+            return {"workspace": ranked[0], "evidence": evidence, "trace": trace | {"result": f"{sources[ranked[0]]['label']} (lead {lead:.2f})"}}
+        return {"choices": ranked[:3], "evidence": evidence, "trace": trace | {"result": f"ambiguous (lead {lead:.2f}; dense and rerank "
                                                                   f"{'agree' if ranked[0] == by_dense[0] else 'disagree'})"}}
 
 

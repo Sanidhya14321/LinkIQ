@@ -198,6 +198,21 @@ def test_conversations_close_when_access_ends(tmp_path):
     svc.delete_conversation(gone, cid)
 
 
+def test_cross_source_conversations_close_when_any_source_is_revoked(tmp_path):
+    from linkiq.auth import Who
+    svc = _service(tmp_path)
+    both = Who("u_beta", "beta@beta.com", "Beta", "session", {"w": "member", "rates": "member"})
+    cid = svc._save_turn(both, "w", None, "revenue in euros", {"kind": "answer", "rows": [{"x": 1}], "steps": [
+        {"id": "s1", "workspace": "w", "rows": [{"x": 1}]}, {"id": "s2", "workspace": "rates", "rows": [{"rate": 0.9}]}]})
+    assert svc.conversation(both, cid)["turns"]
+    gone = Who(both.id, both.email, both.name, "session", {"w": "member"})  # access to the rates source was removed
+    for call in (lambda: svc.conversation(gone, cid), lambda: svc.summary(gone, cid)):
+        with pytest.raises(Denied) as e:
+            call()
+        assert e.value.code == "no_access"
+    svc.delete_conversation(gone, cid)
+
+
 def test_suggestions_are_not_shared_between_views_of_one_source(tmp_path):
     svc = _service(tmp_path)
     view = _partner(columns={"public.invoice": ["invoice_id", "invoice_date", "total"]}).scopes["w"].view(META)
@@ -221,7 +236,7 @@ def test_cross_source_steps_plan_on_the_partners_view(tmp_path):
     svc.planner = Spy()
     with pytest.raises(Stop):
         Orchestrator(svc)._step(_partner(tables=["public.invoice"]), {"workspace": "w", "question": "revenue", "id": "s1",
-                                                                       "label": "Chinook"}, "revenue", "join", {}, None, None)
+                                                                       "label": "Chinook"}, "revenue", {"join"}, None, None)
     assert seen["meta"]["shared"] == ["public.invoice"] and not seen["meta"]["values"].get("public.genre")
 
 

@@ -281,7 +281,10 @@ MCP `export_answer`; checked in `make check-integration` and `tests/test_export.
 **Status:** done (2026-12-11): `make check-orchestrator` 12/12 right, 0 wrong (`eval/orchestrator.json`): 8 cross-source
 answers equal to SQL + the live ECB API (convert, filter, join), 3 questions that must ask back (no source currency, no
 currencies, no year) and a personal-data refusal; plus export, row rules in every step, one-source routing unchanged
-and MCP `ask_anything`; 21 unit tests in `tests/test_orchestrator.py`.
+and MCP `ask_anything`; 21 unit tests in `tests/test_orchestrator.py`. Second pass (gaps below): 29/29 right, 0 asked
+back, 0 wrong, 4/4 checks: 3 questions that name no source (1 answer, 2 ask back), a 3-step DAG (convert, then join),
+an `after` step (the ECB rate on a date read from Tickets), 7 currency phrasings (5 answers, 2 ask back), 5 follow-ups
+(4 answers, 1 ask back); about 140 SIE credits per cross-source answer, 94 per follow-up; 55 unit tests.
 - **What:** "Northwind revenue by ship country converted from USD to EUR at the latest ECB rate", or "World Bank
   population in 2020 of the countries Northwind ships to": questions no single source can answer. Ask everything
   (F19) notices a question that spans two or more sources, splits it into a small DAG of steps (a sub-question to a
@@ -300,6 +303,20 @@ and MCP `ask_anything`; 21 unit tests in `tests/test_orchestrator.py`.
 - **Build:** `linkiq/orchestrator.py`, hooked into `Service.ask_all` (POST `/api/ask`, MCP `ask_anything`); the answer
   has `steps` and `combine`, exports re-run every step under current access; `make check-orchestrator`
   (`eval/orchestrator.json`) on World Bank + Northwind + live ECB rates.
+- **Gaps closed (2026-12-11, second pass):** (1) *unnamed sources*: a question that names none starts a cross-source
+  answer when no single source knows its words but exactly one set of two or three does, each bringing schema words of
+  its own (a profiled value alone never counts), and the router's best two sources (SIE dense + rerank, computed once)
+  include one of them; several sets, or a conversion the evidence doesn't back, ask which sources. (2) *3+ steps*:
+  `then` adds combines applied in order to the running result (e.g. convert, then join); `after` lets a system step
+  take inputs (text, dates) from an earlier step's rows; fixed repair rules make a rate step a `convert` (first), and
+  give "the rate on the opened date of ticket 50" its own date step. (3) *follow-ups* in a cross-source conversation
+  ("only Germany", "by year instead", "in pounds instead") change the stored DAG where they apply (steps whose source
+  holds the value, steps that group, the rate step), then re-validate and re-run it; other short follow-ups are
+  expanded and decomposed again. (4) *currencies*: `linkiq/currency.py` maps names and symbols to ISO codes by a fixed
+  table ("euros", "€", "USD→EUR", "pounds" only in a money context); names several currencies share ("dollars",
+  "pesos", "¥") ask back; the source currency is stated or read off a column name (`amt_usd`) when exactly one code
+  appears, and the converted columns are checked against it. (5) *cost*: a question that names a source skips the
+  router call (guard first, then the orchestrator; the router only if it isn't cross-source).
 - **What:** any answer as CSV (all rows up to 1,000, spreadsheet formulas neutralised), JSON (rows, SQL, sources, row
   rules) or a Markdown report (table, SQL, source, your row rules); a whole conversation as a report. Rows are
   recomputed at export time under the person's current access, so a row rule or a revoked share applies to old

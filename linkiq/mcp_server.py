@@ -113,7 +113,7 @@ def ask_anything(question: str, conversation: str | None = None, workspace: str 
     latest ECB rate”) is answered in checked steps, listed in `steps`, with the way they were combined in `combine`."""
     out = _call("POST", "/api/ask", json={"question": question, "conversation": conversation, "workspace": workspace})
     keep = ("kind", "message", "interpreted", "columns", "rows", "sql", "sources", "capped", "conversation", "routed",
-            "workspace_label", "turn", "combine")
+            "workspace_label", "turn", "combine", "combines")
     res = {k: out[k] for k in keep if k in out}
     if out.get("steps"):  # F26: a question that needed several sources: each step, what ran, and how it was combined
         res["steps"] = [{k: s.get(k) for k in ("id", "label", "question", "sql", "call", "rows")} for s in out["steps"]]

@@ -43,6 +43,7 @@ AGGREGATE = re.compile(r"\b(total|sum|average|avg|mean|count|how many|number of|
                        r"lowest|top|bottom|biggest|largest|smallest|by|per|each|over time|trend|revenue|sales)\b", re.I)
 LOW = re.compile(r"\b(least|lowest|fewest|smallest|worst|bottom|cheapest|weakest|slowest)\b", re.I)
 HIGH = re.compile(r"\b(most|highest|top|best|biggest|largest|greatest|leading|strongest|fastest|priciest)\b", re.I)
+ORDERING = re.compile(r"\b(latest|newest|most recent|earliest|oldest|least recent|last|first|least|lowest|fewest|smallest|bottom|cheapest|most|highest|top|biggest|largest|greatest)\b", re.I)
 BOTTOM = re.compile(r"\b(bottom|worst|lowest|least|smallest)\s+(\d{1,3})\b", re.I)
 GRAIN = re.compile(r"\b(?:by|per|each|every|over)\s+(year|quarter|month|week|day)s?\b|\b(yearly|annual(?:ly)?|quarterly|monthly|weekly|daily)\b|\bover time\b", re.I)
 BY = re.compile(r"\b(?:by|per|for each|for every|across|split by|broken down by|grouped by|in each|each|every)\s+(.+?)(?=\s+(?:for|in|where|with|during|since|from|top|limit|only|ordered|sorted)\b|[?.!,]|$)", re.I)
@@ -837,6 +838,13 @@ class Planner:
                 continue
             if w not in out:
                 out.append(w)
+        if not plan.get("metrics") and not plan.get("time_grain"):
+            # A listing has no order: "the latest opened date" as a listing with LIMIT 1 returns any row, often the
+            # earliest. Ordering words are analysis vocabulary elsewhere, but a listing can't honour them.
+            for w in ORDERING.findall(question):
+                w = w.lower()
+                if not any(_like(root(x), v) for x in w.split() for v in vocab) and w not in out:
+                    out.append(w)
         return out
 
     @staticmethod

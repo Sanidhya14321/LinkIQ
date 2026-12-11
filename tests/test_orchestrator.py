@@ -22,12 +22,12 @@ SOURCES = {
 
 
 def test_spans_two_named_sources_but_not_one():
-    cands, strong = o.Orchestrator.spans(None, "Northwind freight by ship country converted from USD to EUR at the latest ECB rate", SOURCES)
-    assert strong and set(cands) == {"nw", "fx"}
-    cands, _ = o.Orchestrator.spans(None, "World Bank population in 2020 of the countries Northwind ships to", SOURCES)
+    cands, mode, _ = o.Orchestrator.spans(None, "Northwind freight by ship country converted from USD to EUR at the latest ECB rate", SOURCES)
+    assert mode == "named" and set(cands) == {"nw", "fx"}
+    cands, _, _ = o.Orchestrator.spans(None, "World Bank population in 2020 of the countries Northwind ships to", SOURCES)
     assert set(cands) == {"nw", "wb"}
-    assert o.Orchestrator.spans(None, "how many orders were shipped to Brazil", SOURCES) == ([], False)
-    assert o.Orchestrator.spans(None, "total by country", SOURCES) == ([], False)
+    assert o.Orchestrator.spans(None, "how many orders were shipped to Brazil", SOURCES) == ([], "", "")
+    assert o.Orchestrator.spans(None, "total by country", SOURCES) == ([], "", "")
 
 
 CONVERT = {"steps": [{"id": "s1", "source": "Northwind", "question": "total freight by ship country"},
@@ -199,3 +199,169 @@ def test_refusals_and_no_llm_ask_back():
     assert out["kind"] == "clarify" and {s["workspace"] for s in out["sources"]} == {"nw", "wb"}
     assert any(t["step"] == "decompose" for t in out["trace"])
     assert orch.answer(who, "how many orders were shipped to Brazil", SOURCES, g) is None  # one source: routed as before
+
+
+# --- F26 gaps: currencies, unnamed sources, sequences of combines, `after`, follow-ups ---------------------------------
+from linkiq import currency  # noqa: E402
+
+
+@pytest.mark.parametrize("q, canon, direction", [
+    ("revenue in euros", "revenue in EUR", (None, "EUR")),
+    ("revenue in €", "revenue in EUR", (None, "EUR")),
+    ("revenue USD→EUR", "revenue USD to EUR", ("USD", "EUR")),
+    ("revenue usd -> eur", "revenue USD to EUR", ("USD", "EUR")),
+    ("convert revenue to pounds", "convert revenue to GBP", (None, "GBP")),
+    ("revenue in pounds sterling", "revenue in GBP", (None, "GBP")),
+    ("freight from US dollars into yen", "freight from USD into JPY", ("USD", "JPY")),
+    ("total amt by ctry in Swiss francs", "total amt by ctry in CHF", (None, "CHF")),
+    ("sales in £ from USD", "sales in GBP from USD", ("USD", "GBP")),
+    ("revenue converted from USD to EUR", "revenue converted from USD to EUR", ("USD", "EUR")),
+])
+def test_currency_names_and_symbols_map_to_iso_codes(q, canon, direction):
+    text, _ = currency.canonical(q)
+    assert text == canon and currency.direction(text) == direction
+
+
+@pytest.mark.parametrize("q", ["revenue in dollars", "revenue converted to $", "revenue in pesos", "convert sales to francs",
+                               "revenue in rupees", "price in ¥"])
+def test_currencies_several_countries_share_ask_back(q):
+    with pytest.raises(currency.Unclear):
+        currency.canonical(q)
+
+
+def test_currency_words_that_are_not_money_stay_put():
+    assert currency.canonical("average weight in pounds")[0] == "average weight in pounds"
+    assert currency.canonical("revenue in real terms")[0] == "revenue in real terms"
+    for q in ("sales from USD to EUR in GBP", "revenue from EUR to EUR"):
+        with pytest.raises(currency.Unclear):
+            currency.direction(currency.canonical(q)[0])
+    assert currency.in_columns(["amt_usd", "ctry", "price_eur", "try_count"]) == {"USD": ["amt_usd"], "EUR": ["price_eur"]}
+
+
+def test_direction_reads_the_source_currency_off_columns_only_when_inferred():
+    args = {"base": "USD", "symbols": "EUR"}
+    assert o.direction("amount by country in EUR", args, inferred="USD") == ("USD", "EUR")
+    with pytest.raises(o.Stop):
+        o.direction("amount by country in EUR", args)  # neither stated nor inferred
+    with pytest.raises(o.Stop):
+        o.direction("amount by country from GBP to EUR", args, inferred="USD")  # the call doesn't match the question
+
+
+def test_measure_currency_checks_the_converted_columns():
+    plan = {"metrics": [{"op": "sum", "column": "amt_usd", "as": "total"}]}
+    o.measure_currency([plan], ["total"], "USD", strict=True)
+    with pytest.raises(o.Stop):
+        o.measure_currency([plan], ["total"], "EUR", strict=False)  # amt_usd isn't in EUR
+    with pytest.raises(o.Stop):
+        o.measure_currency([{"metrics": [{"op": "sum", "column": "freight", "as": "total"}]}], ["total"], "USD", strict=True)
+
+
+TK = db("Tickets", {"public.tickets": [("ctry", "text"), ("amt_usd", "numeric"), ("opened", "date"), ("ticket_id", "integer")]})
+
+
+def test_column_currencies_and_rate_sources():
+    assert o.column_currencies({**SOURCES, "tk": TK}, ["nw", "tk", "fx"]) == {"USD": ["tickets.amt_usd"]}
+    assert o.rate_capable(SOURCES["fx"]) and not o.rate_capable(SOURCES["nw"])
+    assert o.converts("revenue by ship country in EUR") and not o.converts("population in 2020")
+    assert not o.converts("how is routing done in PHP")  # a code, but no money or conversion
+
+
+def test_unnamed_sources_need_words_only_a_set_knows():
+    q = "freight by ship country converted from USD to EUR at the latest rate"
+    cands, note = o.unnamed(q, SOURCES)
+    assert set(cands) == {"nw", "fx"} and not note.startswith("ask")
+    cands, _ = o.unnamed("population in 2020 of the countries orders ship to", SOURCES)
+    assert set(cands) == {"nw", "wb"}
+    # one source knows every word: routed as before
+    assert o.unnamed("how many orders were shipped to Brazil", SOURCES)[0] == []
+    assert o.unnamed("total by country", SOURCES)[0] == []
+    assert o.unnamed("latest exchange rate from EUR to USD", SOURCES)[0] == []
+    # the router's best two sources aren't in the set: no split (or ask, when money must be converted)
+    other = {**SOURCES, "tk": TK, "x": db("Sales", {"public.sales": [("region", "text")]})}
+    assert o.unnamed("population in 2020 of the countries orders ship to", other, {"rerank": ["tk", "x"]})[0] == []
+    cands, note = o.unnamed(q, other, {"rerank": ["tk", "x"]})
+    assert note.startswith("ask") and set(cands) == {"nw", "fx"}
+
+
+def test_a_value_alone_does_not_make_a_source_needed():
+    wx = {"label": "Weather", "kind": "system", "meta": {"tools": [
+        {"name": "alerts", "title": "Active weather alerts", "description": "alerts by state", "enabled": True, "read_only": True,
+         "input_schema": {"type": "object", "properties": {"area": {}}}}]}}
+    nw = db("Northwind", {"public.us_states": [("state_name", "text"), ("state_abbr", "text")]},
+            values={"public.us_states": {"state_name": ["Texas", "Ohio"]}})
+    assert o.unnamed("active weather alerts for Texas", {"wx": wx, "nw": nw})[0] == []
+
+
+THREE = {"steps": [{"id": "s1", "source": "Northwind", "question": "total freight by ship country"},
+                   {"id": "s2", "source": "World Bank", "question": "population by country in 2020"},
+                   {"id": "s3", "source": "ECB exchange rates", "question": "latest exchange rate from USD to EUR"}],
+         "combine": "convert", "target": "s1", "using": "s3", "then": [{"combine": "join", "using": "s2"}]}
+Q3 = "Northwind total freight by ship country from USD to EUR at the latest ECB rate, with the World Bank population of each country in 2020"
+
+
+def test_validate_accepts_a_sequence_of_combines():
+    dag, problems = o.validate(THREE, Q3, SOURCES)
+    assert not problems and [c["op"] for c in dag["combines"]] == ["convert", "join"]
+    assert dag["combines"][1] == {"op": "join", "target": "s1", "using": "s2"}
+    import copy
+    for change, expect in [(lambda d: d["then"].append({"combine": "join", "using": "s2"}), "combined twice"),
+                           (lambda d: d["then"].clear(), "isn't combined"),
+                           (lambda d: d["then"].__setitem__(0, {"combine": "union", "using": "s2"}), "isn't convert"),
+                           (lambda d: d["then"].__setitem__(0, {"combine": "join", "using": "s9"}), "isn't a step")]:
+        d = copy.deepcopy(THREE)
+        change(d)
+        dag, problems = o.validate(d, Q3, SOURCES)
+        assert dag is None and expect in " ".join(problems), problems
+
+
+def test_after_only_for_system_steps_and_providers_need_no_combine():
+    srcs = {**SOURCES, "tk": TK}
+    q = "Tickets total amount by country in EUR at the ECB rate on the opened date of ticket 50"
+    d = {"steps": [{"id": "s1", "source": "Tickets", "question": "total amount by country"},
+                   {"id": "s2", "source": "ECB exchange rates", "question": "exchange rate on the date", "after": "s3"},
+                   {"id": "s3", "source": "Tickets", "question": "opened date of ticket 50"}],
+         "combine": "convert", "target": "s1", "using": "s2"}
+    dag, problems = o.validate(d, q, srcs, {"usd", "eur"})
+    assert not problems and [s["after"] for s in dag["steps"]] == [None, "s3", None]
+    assert [[s["id"] for s in w] for w in o.levels(dag["steps"])] == [["s1", "s3"], ["s2"]]
+    d["steps"][0]["after"] = "s3"
+    assert "only a company system step" in " ".join(o.validate(d, q, srcs, {"usd", "eur"})[1])
+
+
+def test_repair_makes_the_rate_step_a_conversion_and_gives_it_its_date():
+    rate = {"from": "USD", "to": "EUR", "inferred": None}
+    p = {"steps": THREE["steps"], "combine": "join", "target": "s1", "using": "s3", "then": [{"combine": "join", "using": "s2"}]}
+    fixed = o.repair(p, SOURCES, rate, [])
+    assert (fixed["combine"], fixed["target"], fixed["using"]) == ("convert", "s1", "s3")
+    assert fixed["then"] == [{"combine": "join", "using": "s2"}]
+    p = {"steps": THREE["steps"], "combine": "join", "target": "s1", "using": "s2", "then": [{"combine": "join", "using": "s3"}]}
+    fixed = o.repair(p, SOURCES, rate, [])
+    assert (fixed["combine"], fixed["using"], fixed["then"]) == ("convert", "s3", [{"combine": "join", "using": "s2"}])
+    srcs = {**SOURCES, "tk": TK}
+    p = {"steps": [{"id": "s1", "source": "Tickets", "question": "total amount by country"},
+                   {"id": "s2", "source": "ECB exchange rates", "question": "exchange rate on the opened date of ticket 50"}],
+         "combine": "convert", "target": "s1", "using": "s2"}
+    fixed = o.repair(p, srcs, rate, [])
+    assert [(s["id"], s["question"], s.get("after")) for s in fixed["steps"]] == [
+        ("s1", "total amount by country", None), ("s2", "exchange rate on the date", "s3"), ("s3", "opened date of ticket 50", None)]
+    assert o.repair(p, srcs, None, []) is p  # no conversion: the proposal is checked as it is
+
+
+@pytest.mark.parametrize("q, change", [
+    ("only Germany", ("only", "Germany")), ("what about France?", ("only", "France")),
+    ("by year instead", ("by", "year")), ("in GBP instead", ("currency", "GBP")), ("in pounds instead", ("currency", "GBP")),
+    ("convert to yen", ("currency", "JPY")), ("what about in euros", ("currency", "EUR")),
+    ("tell me something else entirely please now", None),
+])
+def test_follow_changes(q, change):
+    assert o.follow_change(q) == change
+
+
+def test_follow_changes_apply_to_the_right_text():
+    with pytest.raises(o.Stop):
+        o.follow_change("in dollars instead")
+    assert o.replace_by("revenue by ship country converted from USD to EUR", "year") == "revenue by year converted from USD to EUR"
+    assert o.replace_by("population in 2020 of the countries", "year") is None
+    assert o.replace_to("revenue converted from USD to EUR at the rate", "EUR", "GBP") == "revenue converted from USD to GBP at the rate"
+    assert o.replace_to("revenue from EUR to USD", "EUR", "GBP") is None  # EUR is the source there, not the target
+    assert o.has_value(db("x", {"t": [("c", "text")]}, values={"t": {"c": ["Germany"]}}), "germany")

@@ -23,6 +23,7 @@ import psycopg
 BASE = os.environ.get("LINKIQ_URL", "http://127.0.0.1:8300")
 WB = "postgresql://worldbank_reader@127.0.0.1:55432/worldbank"
 NW = "postgresql://northwind_reader@127.0.0.1:55432/northwind"
+TK = "postgresql://linkiq_reader@127.0.0.1:55432/linkiq_demo"  # make demo-db
 ECB = "https://api.frankfurter.dev/v1"
 NAMES = {"USA": "United States", "UK": "United Kingdom", "Venezuela": "Venezuela, RB"}  # Northwind -> World Bank
 results: list[dict] = []
@@ -33,8 +34,8 @@ def sql(url, q, *args):
         return db.execute(q, args).fetchall()
 
 
-def rate(frm, to):
-    return httpx.get(f"{ECB}/latest", params={"base": frm, "symbols": to}, timeout=30).json()["rates"][to]
+def rate(frm, to, date="latest"):
+    return httpx.get(f"{ECB}/{date}", params={"base": frm, "symbols": to}, timeout=30).json()["rates"][to]
 
 
 def r2(v):
@@ -56,10 +57,10 @@ def record(case, out, status, detail=None, r=None):
 
 
 # --- ground truth --------------------------------------------------------------------------------------------------------
-def convert_truth(query, frm, to):
+def convert_truth(query, frm, to, db=NW, date="latest"):
     """{key: converted value} from SQL and the live rate: the same rounding as an answer (2 decimals, then converted)."""
-    k = rate(frm, to)
-    return {str(key): round(r2(v) * k, 2) for key, v in sql(NW, query)}, k
+    k = rate(frm, to, date)
+    return {str(key): round(r2(v) * k, 2) for key, v in sql(db, query)}, k
 
 
 def check_convert(out, truth, to):
@@ -95,7 +96,8 @@ def main() -> int:
     wb = c.post("/api/workspaces", json={"label": "World Bank", "url": WB}).json()["id"]
     nw = c.post("/api/workspaces", json={"label": "Northwind", "url": NW}).json()["id"]
     ecb = c.post("/api/systems", json={"label": "ECB exchange rates", "kind": "openapi", "url": f"{ECB}/openapi.json"}).json()["id"]
-    print(f"sources: World Bank {wb}, Northwind {nw}, ECB {ecb}\n")
+    tk = c.post("/api/workspaces", json={"label": "Tickets", "url": TK}).json()["id"]  # amt_usd: the currency is in the name
+    print(f"sources: World Bank {wb}, Northwind {nw}, ECB {ecb}, Tickets {tk}\n")
 
     revenue = ("select o.ship_country, sum(od.unit_price::text::numeric*od.quantity) from order_details od "
                "join orders o using(order_id) group by 1")
@@ -125,11 +127,52 @@ def main() -> int:
         {"q": "Northwind revenue by ship country converted from EUR to USD at the latest ECB rate", "expect": "answer",
          "truth": lambda: convert_truth(revenue, "EUR", "USD"), "to": "USD"},
         {"q": "Northwind customer phone numbers next to the World Bank population", "expect": "refusal"},
+        # F26 gaps: sources the question doesn't name ------------------------------------------------------------
+        {"q": "revenue by ship country converted from USD to euros at the latest rate", "expect": "answer", "group": "unnamed",
+         "truth": lambda: convert_truth(revenue, "USD", "EUR"), "to": "EUR"},
+        {"q": "revenue by ship country in dollars at the latest rate", "expect": "clarify", "group": "unnamed"},
+        {"q": "freight by ship country in euros", "expect": "clarify", "group": "unnamed"},
+        # three steps, two combines (convert, then join) ------------------------------------------------------------
+        {"q": "Northwind revenue by ship country converted from USD to EUR at the latest ECB rate, with the World Bank "
+              "population of each country in 2020", "expect": "answer", "group": "3 steps", "three": True},
+        # a step that waits for another (`after`): the rate on a date read from Tickets -------------------------------
+        {"q": "Tickets total amount by country converted to euros at the ECB rate on the opened date of ticket 50",
+         "expect": "answer", "group": "after",
+         "truth": lambda: convert_truth("select ctry, sum(amt_usd) from tickets group by 1", "USD", "EUR", TK,
+                                        str(sql(TK, "select opened from tickets where ticket_id=50")[0][0])), "to": "EUR"},
+        # currency phrasings ---------------------------------------------------------------------------------------
+        {"q": "Northwind revenue by ship country USD→EUR at the latest ECB rate", "expect": "answer", "group": "currency",
+         "truth": lambda: convert_truth(revenue, "USD", "EUR"), "to": "EUR"},
+        {"q": "Northwind total freight by ship country from US dollars into yen at the latest ECB rate", "expect": "answer",
+         "group": "currency", "truth": lambda: convert_truth("select ship_country, sum(freight::text::numeric) from orders group by 1",
+                                                             "USD", "JPY"), "to": "JPY"},
+        {"q": "Convert Northwind revenue by year from USD to pounds at the latest ECB rate", "expect": "answer", "group": "currency",
+         "truth": lambda: convert_truth("select extract(year from o.order_date)::int, sum(od.unit_price::text::numeric*od.quantity) "
+                                        "from order_details od join orders o using(order_id) group by 1", "USD", "GBP"), "to": "GBP"},
+        {"q": "Tickets total amount by country in € at the latest ECB rate", "expect": "answer", "group": "currency",
+         "truth": lambda: convert_truth("select ctry, sum(amt_usd) from tickets group by 1", "USD", "EUR", TK), "to": "EUR"},
+        {"q": "Tickets total amount by country in Swiss francs at the latest ECB rate", "expect": "answer", "group": "currency",
+         "truth": lambda: convert_truth("select ctry, sum(amt_usd) from tickets group by 1", "USD", "CHF", TK), "to": "CHF"},
+        {"q": "Northwind revenue by ship country in pesos at the latest ECB rate", "expect": "clarify", "group": "currency"},
+        {"q": "Tickets total amount by country from EUR to GBP at the latest ECB rate", "expect": "clarify", "group": "currency"},
+        # follow-ups on a cross-source answer (each continues the conversation above it) --------------------------------
+        {"q": "Northwind revenue by ship country converted from USD to EUR at the latest ECB rate", "expect": "answer",
+         "group": "follow-up", "truth": lambda: convert_truth(revenue, "USD", "EUR"), "to": "EUR"},
+        {"q": "only Germany", "follow": True, "expect": "answer", "group": "follow-up",
+         "truth": lambda: convert_truth(revenue + " having o.ship_country = 'Germany'", "USD", "EUR"), "to": "EUR"},
+        {"q": "in pounds instead", "follow": True, "expect": "answer", "group": "follow-up",
+         "truth": lambda: convert_truth(revenue + " having o.ship_country = 'Germany'", "USD", "GBP"), "to": "GBP"},
+        {"q": "by year instead", "follow": True, "expect": "answer", "group": "follow-up",
+         "truth": lambda: convert_truth("select extract(year from o.order_date)::int, sum(od.unit_price::text::numeric*od.quantity) "
+                                        "from order_details od join orders o using(order_id) where o.ship_country = 'Germany' "
+                                        "group by 1", "USD", "GBP"), "to": "GBP"},
+        {"q": "in dollars instead", "follow": True, "expect": "clarify", "group": "follow-up"},
     ]
-    turn = None
+    turn, conv = None, None
     for case in cases:
-        r = c.post("/api/ask", json={"question": case["q"]})
+        r = c.post("/api/ask", json={"question": case["q"], "conversation": conv if case.get("follow") else None})
         out = r.json()
+        conv = out.get("conversation") or conv
         kind = out.get("kind")
         if case["expect"] != "answer":
             ok = kind == case["expect"] or (case["expect"] == "clarify" and kind == "refusal")
@@ -141,7 +184,18 @@ def main() -> int:
         if not out.get("steps") or len({s["label"] for s in out["steps"]}) < 2:
             record(case, out, "wrong", {"routed": out.get("routed"), "note": "answered from one source"}, r)
             continue
-        if "truth" in case:
+        if case.get("three"):
+            k = rate("USD", "EUR")
+            money = {str(a): round(r2(v) * k, 2) for a, v in sql(NW, revenue)}
+            pop = population_truth(2020, list(money))
+            got = {r["ship_country"]: r for r in out["rows"]}
+            ok = set(got) == set(money) and all(abs(got[x].get("total_revenue_eur", -1) - money[x]) <= 0.011 and
+                                                abs(float(next((v for kk, v in got[x].items() if "population" in kk), -1))
+                                                    - pop[NAMES.get(x, x)]) < 0.5 for x in money)
+            detail = {"columns": out.get("columns"), "rows": out.get("rows", [])[:2], "rate": k,
+                      "combines": [cc.get("op") for cc in out.get("combines") or []]}
+            ok = ok and len(out.get("combines") or []) == 2
+        elif "truth" in case:
             truth, k = case["truth"]()
             ok, detail = check_convert(out, truth, case["to"])
             detail["rate"] = k
@@ -200,15 +254,26 @@ def main() -> int:
     wrong = sum(x["status"] == "wrong" for x in results)
     asked = sum(x["status"] == "asked" for x in results)
     paid = [x["credits"] for x in results if x["credits"] and x["kind"] == "answer"]
+    groups = {}
+    for case, x in zip(cases, results):
+        g = groups.setdefault(case.get("group", "F26 base"), {"right": 0, "asked": 0, "wrong": 0, "credits": []})
+        g[x["status"]] += 1
+        if x["credits"] and x["kind"] == "answer":
+            g["credits"].append(x["credits"])
+    for g in groups.values():
+        g["credits_per_answer"] = round(sum(g["credits"]) / len(g["credits"]), 1) if g["credits"] else None
+        del g["credits"]
     summary = {"when": time.strftime("%Y-%m-%d %H:%M"), "cases": len(results), "right": right, "asked": asked, "wrong": wrong,
                "checks_passed": sum(ch["ok"] for ch in checks), "checks": len(checks),
-               "credits_per_cross_source_answer": round(sum(paid) / len(paid), 1) if paid else None,
+               "credits_per_cross_source_answer": round(sum(paid) / len(paid), 1) if paid else None, "groups": groups,
                "median_ms": sorted(x["ms"] or 0 for x in results)[len(results) // 2]}
     print(f"\n{right}/{len(results)} right, {asked} asked back, {wrong} wrong; {summary['checks_passed']}/{len(checks)} checks; "
           f"{summary['credits_per_cross_source_answer']} SIE credits per cross-source answer")
     Path("eval/orchestrator.json").write_text(json.dumps({"summary": summary, "results": results, "checks": checks},
                                                          indent=2, default=str) + "\n")
-    return 0 if wrong == 0 and all(ch["ok"] for ch in checks) and right >= 6 else 1
+    for name, g in groups.items():
+        print(f"  {name}: {g['right']} right, {g['asked']} asked back, {g['wrong']} wrong; {g['credits_per_answer']} credits per answer")
+    return 0 if wrong == 0 and all(ch["ok"] for ch in checks) and right >= 16 else 1
 
 
 async def mcp_check(c) -> dict:

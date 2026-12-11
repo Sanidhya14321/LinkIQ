@@ -432,3 +432,12 @@ def test_invented_text_filter_does_not_place_a_qualifier():
     assert "big" in Planner.loose_words(meta, "how many big customers per country", plan)
     plan["filters"] = [{"column": "country", "op": "=", "value": "Germany"}]
     assert "germany" not in [w.lower() for w in Planner.loose_words(meta, "how many customers in Germany", plan)]
+
+
+def test_listing_cannot_honour_an_ordering_word():
+    from linkiq.planner import Planner
+    meta = {"tables": {"public.tickets": COLS(("ticket_id", "integer"), ("opened", "date"), ("ctry", "text"))},
+            "pii": {}, "fks": [], "values": {}, "rows": {"public.tickets": 50}, "shared": ["public.tickets"]}
+    plan = {"table": "public.tickets", "columns": ["opened"], "limit": 1}
+    assert "latest" in Planner.loose_words(meta, "the latest opened date", plan)
+    assert "oldest" in Planner.loose_words(meta, "show the oldest opened dates", {**plan, "limit": 5})

@@ -383,13 +383,13 @@ function traceHtml(trace) {
 
 // F26: an answer from several sources: each step (its source, sub-question, what ran) and how they were combined.
 function stepsHtml(t) {
-  const c = t.combine || {};
-  const how = c.op === "convert" ? `converted ${(c.converted || []).join(", ")} from ${c.from} to ${c.to} at ${c.rate}`
+  const how = c => c.op === "convert" ? `converted ${(c.converted || []).join(", ")} from ${c.from} to ${c.to} at ${c.rate}`
     : c.op === "union" ? "stacked the rows" : `${c.op} on ${(c.key || []).join(" = ")}${c.matched?.length ? ` (matched ${c.matched.join("; ")})` : ""}`;
+  const all = t.combines || (t.combine ? [t.combine] : []);
   return `<details open><summary>Steps (${t.steps.length} sources, combined in LinkIQ)</summary><ol class="steps">${t.steps.map(s => `
     <li><b>${esc(s.id)} · ${esc(s.label)}</b> <q>${esc(s.question)}</q> <span class="muted small">${plural(s.rows, "row")} · ${esc(s.model || "")} · ${fmtNum(s.ms)} ms</span>
       ${s.sql ? codeBlock(s.sql, {label: "Copy SQL"}) : codeBlock(`${s.call}\n${JSON.stringify(s.tool?.arguments || {}, null, 2)}`, {label: "Copy call"})}</li>`).join("")}
-    <li><b>combine</b> ${esc(how)}</li></ol></details>`;
+    ${all.map((c, i) => `<li><b>${all.length > 1 ? `combine ${i + 1}` : "combine"}</b> ${esc(how(c))}</li>`).join("")}</ol></details>`;
 }
 
 function turnHtml(t, i) {

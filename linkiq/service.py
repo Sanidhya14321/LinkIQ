@@ -66,9 +66,12 @@ class Service:
         from . import guard
         sources = {ws: self.view(who, ws, info) for ws in who.roles if (info := self.ws.get(ws))}
         routing = None
-        if not conversation and not workspace and len(sources) > 1:
+        from .orchestrator import named
+        if not conversation and not workspace and len(sources) > 1 and not named(question, sources):
             # The guard and the router run side by side (both are SIE calls; routing only embeds and ranks the
-            # question, it never acts on it). Nothing reads the question further unless the guard passes.
+            # question, it never acts on it). Nothing reads the question further unless the guard passes. The
+            # router's evidence also tells the orchestrator which sources a question that names none needs (F26).
+            # A question that names a source skips this: the orchestrator may answer it without any routing.
             import contextvars
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(2) as pool:
@@ -86,16 +89,23 @@ class Service:
         if conversation:
             conv = self.store.one("SELECT workspace FROM conversations WHERE id=? AND user_id=?", (conversation, who.id))
             require(conv, 404, "no_conversation", "That conversation isn't yours.")
-            out = self.ask(who, conv["workspace"], question, conversation, guarded=guard_step)
-            out["trace"].insert(0, {"step": "route", "how": "follow-up: same source as the conversation"})
-            return out
+            last = self._last_answer(conversation)
+            if last and last.get("dag"):  # F26: a follow-up on a cross-source answer changes its steps, not one source
+                out = self.orchestrator.follow_up(who, question, conversation, last, sources, guard_step)
+                if out is not None:
+                    return out
+                conversation = None  # a question of its own: answered afresh below, in a new conversation
+            else:
+                out = self.ask(who, conv["workspace"], question, conversation, guarded=guard_step)
+                out["trace"].insert(0, {"step": "route", "how": "follow-up: same source as the conversation"})
+                return out
         if workspace:
             out = self.ask(who, workspace, question, guarded=guard_step)
             out["trace"].insert(0, {"step": "route", "how": "your choice of source"})
             return out
         require(sources, 404, "no_sources", "Connect a database or a system first.")
-        if len(sources) > 1:  # F26: a question that needs several sources at once gets checked steps and one combine
-            multi = self.orchestrator.answer(who, question, sources, guard_step)
+        if len(sources) > 1:  # F26: a question that needs several sources at once gets checked steps and combines
+            multi = self.orchestrator.answer(who, question, sources, guard_step, (routing or {}).get("evidence"))
             if multi is not None:
                 return multi
         from .router import describe_choices
@@ -275,6 +285,15 @@ class Service:
             return out
         return self._finish_system_turn(who, ws, conversation, question, out, started)
 
+    def _last_answer(self, conversation: str) -> dict | None:
+        """The latest answer in a conversation (stored response), if its latest turns hold one."""
+        for t in self.store.all("SELECT question, response FROM turns WHERE conversation=? ORDER BY created DESC LIMIT 4",
+                                (conversation,)):
+            r = json.loads(t["response"])
+            if r.get("kind") == "answer":
+                return r | {"question": t["question"]}
+        return None
+
     def _save_turn(self, who: Who, ws: str, conversation: str | None, question: str, out: dict) -> str:
         now = time.time()
         stored = {k: v for k, v in out.items() if k != "rows"} | {"rows": out.get("rows", [])[:200]}
@@ -301,7 +320,7 @@ class Service:
         require(r.get("kind") == "answer", 422, "not_an_answer", "Only answers can be exported.")
         if r.get("dag"):  # F26: every step again (stored plans and calls, no model), under today's access
             fresh = self.orchestrator.rerun(who, r | {"question": row["question"]})
-            r |= {k: fresh[k] for k in ("rows", "columns", "capped", "scope", "steps", "combine", "masked", "withheld")}
+            r |= {k: fresh[k] for k in ("rows", "columns", "capped", "scope", "steps", "combine", "combines", "masked", "withheld")}
         elif r.get("plan") and self.ws.get(row["workspace"])["kind"] != "system":
             fresh = self.run_plan(who, row["workspace"], dict(r["plan"], limit=1000))
             r |= {k: fresh[k] for k in ("rows", "columns", "sql", "capped", "scope") if k in fresh}
@@ -316,7 +335,7 @@ class Service:
             return rows_csv(r.get("columns") or [], r.get("rows") or []), "text/csv", f"{name}.csv"
         if fmt == "json":
             keep = ("question", "interpreted", "workspace", "workspace_label", "columns", "rows", "sql", "call", "sources",
-                    "withheld", "masked", "scope", "capped", "created", "steps", "combine")
+                    "withheld", "masked", "scope", "capped", "created", "steps", "combine", "combines")
             return json.dumps({k: r.get(k) for k in keep}, indent=2, default=str), "application/json", f"{name}.json"
         require(fmt == "md", 422, "bad_format", "Export as csv, json or md.")
         return turn_markdown(r), "text/markdown", f"{name}.md"
@@ -355,6 +374,10 @@ class Service:
                 "You no longer have access to the source of that conversation.")
         turns = [json.loads(t["response"]) | {"id": t["id"], "created": t["created"]} for t in self.store.all(
             "SELECT * FROM turns WHERE conversation=? ORDER BY created", (cid,))]
+        if current:  # F26: a cross-source turn holds rows of every source it read, not only the home one
+            others = {s.get("workspace") for t in turns for s in t.get("steps") or [] if isinstance(s, dict)} - {None}
+            require(all(who.can_read(w) for w in others), 403, "no_access",
+                    "You no longer have access to one of the sources this conversation read.")
         return conv | {"turns": turns}
 
     def update_conversation(self, who: Who, cid: str, title: str | None = None, pinned: bool | None = None) -> None:
@@ -856,8 +879,7 @@ def turn_markdown(r: dict, level: int = 1) -> str:
     for s in r.get("steps") or []:  # F26: an answer from several sources lists every step
         out += ["", f"**Step {s.get('id')} · {s.get('label')}:** {s.get('question')}"]
         out += ["", "```sql", s["sql"], "```"] if s.get("sql") else ["", "```", str(s.get("call") or ""), "```"]
-    if r.get("combine"):
-        c = r["combine"]
+    for c in r.get("combines") or ([r["combine"]] if r.get("combine") else []):  # F26: in order
         out += ["", f"**Combined:** {c.get('op')} of {c.get('target')} with {c.get('using') or 'every step'}"
                 + (f" on {' = '.join(c['key'])}" if c.get("key") else "")
                 + (f" at {c['rate']:g} ({c.get('from')} → {c.get('to')})" if c.get("rate") else "")]

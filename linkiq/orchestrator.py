@@ -6,37 +6,55 @@ small DAG of checked steps, run them, and combine the rows in Python.
       s2  ECB exchange rates   "latest exchange rate from USD to EUR"  systems.plan -> read-only tool, grounded inputs
       combine: convert s1 by s2  (money measures x the one rate, direction checked against the question)
 
-When it runs: ask everything (F19) hands a question here first when it names two or more sources ("World Bank",
-"Northwind", "ECB"), or names one and has words that only another source knows. The small LLM on SIE proposes the steps
-as a tool call; LinkIQ then validates them strictly and owns everything after that:
+    "revenue by ship country in euros, with the World Bank population of each country in 2020"   (3 steps, 2 combines)
+      s1 Northwind "revenue by ship country" · s2 World Bank "population by country in 2020" · s3 ECB "rate USD to EUR"
+      combine: join s1 with s2, then convert the result by s3
+
+When it runs: ask everything (F19) hands a question here first when
+  * it names two or more sources ("World Bank", "Northwind", "ECB"), or names one and has words only another source
+    knows; or
+  * it names none, but no single source covers its words while a pair (or three) does: each needed source brings
+    words of its own (tables, columns, tools; a profiled value alone isn't enough), and the router's evidence (SIE
+    dense + rerank, computed once) puts one of them first. Several such sets ask back which sources; none routes the
+    question to one source as before. A conversion into a currency counts as a need for a source with rate tools.
+The small LLM on SIE proposes the steps as a tool call; LinkIQ then validates them strictly and owns everything after:
   * a step names a source the person can read, and its sub-question uses only words from the question or from that
     source's own schema (tables, columns, tool names): the model can't add a filter, a year or a country;
   * every content word of the question lands in some step, and every step is needed: no part is dropped;
-  * the combine comes from a fixed set (`convert`, `join`, `filter`, `union`) and its keys, measures and rate are found
-    by code from the rows, not by the model;
+  * the combines come from a fixed set (`convert`, `join`, `filter`, `union`), applied in order (the first on two
+    steps, each next one on the result and one more step); keys, measures and the rate are found by code from the rows;
+  * a step may wait for an earlier one (`after`): a system step then takes its inputs from that step's rows;
   * each database step is planned by the normal planner and compiled by `query.compile_plan` with the person's row
     rules (models never write SQL); personal columns are withheld and masked columns masked as in any answer;
   * each system step goes through `systems.plan` (only read-only tools; every input must come from the question, or
     from an earlier step's rows when the step names one with `after`);
+  * currencies: names and symbols map to ISO codes by a fixed table (`currency.py`); the source currency is stated, or
+    read off a column name (`amt_usd`) when exactly one currency appears; else LinkIQ asks;
   * key values that differ between sources ("USA" / "United States", "Venezuela" / "Venezuela, RB") are matched by
     rules, then by SIE encode (mutual best match above a high threshold); every mapping is shown.
+Follow-ups in a cross-source conversation ("only Germany", "by year instead", "in GBP instead") change the stored DAG
+where it applies (the steps whose source has the value, the steps that group, the rate step) and run it again.
 Anything that can't be placed, grounded or matched ends in a question back (or a refusal), never a partial answer.
 Independent steps run in parallel. Each step is a `trace` entry with the model that planned it and its time.
 """
 from __future__ import annotations
 
 import contextvars
+import datetime as dt
+import itertools
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+from . import currency
 from .auth import Denied
 
 OPS = ("convert", "join", "filter", "union")
 MAX_STEPS = 4
 MAX_ROWS = 1000
+NEED_RATE = "¤currency"  # stands for "a source that has exchange rates" in word coverage
 STOP = {"the", "a", "an", "of", "by", "in", "for", "and", "or", "to", "what", "which", "how", "is", "are", "was", "were",
         "show", "me", "list", "per", "each", "with", "all", "from", "on", "at", "as", "s", "do", "does", "their", "its",
         "there", "it", "they", "them", "that", "this", "these", "those", "be", "has", "have", "had", "i", "we", "our", "my",
@@ -52,7 +70,7 @@ ASKING = {"total", "sum", "average", "avg", "mean", "count", "number", "many", "
 COUNTING = {"number", "count", "many"}
 GENERIC_LABEL ={"database", "db", "data", "dataset", "api", "service", "system", "server", "mcp", "the"}
 MONEY = {"revenue", "sale", "sales", "price", "unit_price", "freight", "amount", "total", "cost", "spend", "income",
-         "payment", "paid", "value", "turnover", "earning", "billing", "fee", "salary", "budget", "gdp", "invoice"}
+         "payment", "paid", "value", "turnover", "earning", "billing", "fee", "salary", "budget", "gdp", "invoice", "amt"}
 FROM_ARG = re.compile(r"^(base|from|source|src|base_currency|from_currency)$", re.I)
 TO_ARG = re.compile(r"^(symbols?|to|target|quote|currenc(y|ies)|to_currency|target_currency)$", re.I)
 
@@ -119,6 +137,96 @@ def schema_words(info: dict) -> set[str]:
     return out
 
 
+
+
+def rate_capable(info: dict) -> bool:
+    """A system with a read-only tool that takes a from-currency and a to-currency (an exchange-rate API)."""
+    if info.get("kind") != "system":
+        return False
+    for t in info["meta"].get("tools", []):
+        props = (t.get("input_schema") or {}).get("properties") or {}
+        if t.get("enabled") and t.get("read_only", True) and any(FROM_ARG.match(k) for k in props) and any(TO_ARG.match(k) for k in props):
+            return True
+    return False
+
+
+def converts(text: str) -> bool:
+    """Does a (canonical) question ask for money in another currency? "revenue in EUR", "from USD to GBP"."""
+    try:
+        frm, to = currency.direction(text)
+    except currency.Unclear:
+        return True  # it names currencies in a way that needs asking: still a conversion
+    return bool(to or frm) and bool(currency.MONEY.search(text) or currency.CONVERT.search(text))
+
+
+def column_currencies(sources: dict[str, dict], ids) -> dict[str, list[str]]:
+    """{code: [table.column]} for currency codes in the column names of these database sources ("amt_usd")."""
+    names = []
+    for ws in ids:
+        info = sources[ws]
+        if info["kind"] == "system":
+            continue
+        meta = info["meta"]
+        for t in meta.get("shared", []):
+            pii = set(meta.get("pii", {}).get(t, []))
+            names += [f"{t.split('.', 1)[-1]}.{c['name']}" for c in meta["tables"].get(t, []) if c["name"] not in pii]
+    return currency.in_columns(names)
+
+
+# --- which sources a question needs, when it names none ----------------------------------------------------------------
+def vocab(info: dict, with_values: bool = True) -> set[str]:
+    """Words a source knows: its card without the value sample (tables, columns, tools), its schema words, and (with
+    `with_values`) every profiled value. A source with rate tools also knows NEED_RATE."""
+    from .router import card
+    out = words(card(info).split(" Values such as ")[0]) | schema_words(info)
+    if info["kind"] == "system":
+        out |= words(info["label"])
+    if with_values:
+        out |= {w for cols in info["meta"].get("values", {}).values() for vals in cols.values() for v in vals for w in words(str(v))}
+    if rate_capable(info):
+        out.add(NEED_RATE)
+    return out
+
+
+def unnamed(question: str, sources: dict[str, dict], evidence: dict | None = None) -> tuple[list[str], str]:
+    """Sources a question that names none of them needs together: ([sources], "sure" | "ask" | "") with a note.
+    "sure": no single source knows every word the sources know, exactly one set of two (or three) does, each source in it
+    brings words of its own from its schema (not just a value), and the router's best source is in it. "ask": several
+    sets fit, or the router's evidence points elsewhere while the words need several sources. "": one source is enough
+    (or nothing fits): ask everything routes it as before."""
+    qw = {w for w in words(question) - GLUE - ASKING if not w.isdigit()}
+    qw -= {c.lower() for c in currency.found(question)}
+    if converts(question):
+        qw.add(NEED_RATE)
+    full = {ws: vocab(info) for ws, info in sources.items()}
+    own = {ws: vocab(info, with_values=False) for ws, info in sources.items()}
+    known = qw & set().union(*full.values()) if full else set()
+    if len(known) < 2 or any(known <= v for v in full.values()):
+        return [], ""
+    covers = []
+    for size in (2, 3):
+        for combo in itertools.combinations(sources, size):
+            if not known <= set().union(*(full[w] for w in combo)):
+                continue
+            if all((known & own[w]) - set().union(*(full[o] for o in combo if o != w)) for w in combo):
+                covers.append(combo)
+        if covers:
+            break
+    if not covers:
+        return [], ""
+    ranked = (evidence or {}).get("rerank") or (evidence or {}).get("dense") or []
+    tops = ranked[:2]  # the router's two best: dense and rerank put one of the needed sources near the top
+    fits = [c for c in covers if not tops or set(tops) & set(c)]
+    note = "; ".join(f"{sources[w]['label']}: {', '.join(sorted((known & own[w]) - {NEED_RATE}) or ['exchange rates'])}"
+                     for w in dict.fromkeys(x for c in covers for x in c))
+    if len(fits) == 1:
+        return list(fits[0]), note
+    pool = list(dict.fromkeys(x for c in (fits or covers) for x in c))
+    if not fits and NEED_RATE not in known:
+        return [], ""  # the router's best source isn't in any set: not evidence enough to split; route as before
+    return pool[:MAX_STEPS], "ask: " + note
+
+
 # --- the plan the model proposes, checked ------------------------------------------------------------------------------
 def tools_for(labels: list[str]) -> list[dict]:
     return [
@@ -128,7 +236,8 @@ def tools_for(labels: list[str]) -> list[dict]:
                  "id": {"type": "string", "description": "s1, s2, ..."},
                  "source": {"type": "string", "enum": labels},
                  "question": {"type": "string", "description": "a short question for this one source, in words from the user's question"},
-                 "after": {"type": "string", "description": "optional: id of an earlier step whose values this step needs"}},
+                 "after": {"type": "string", "description": "optional, only for a company system step: id of an earlier "
+                                                            "step whose values (a date, a code, a name) this step needs as inputs"}},
                  "required": ["id", "source", "question"]}},
              "combine": {"type": "string", "enum": list(OPS),
                          "description": "convert: multiply money amounts of `target` by the exchange rate from `using`; "
@@ -136,15 +245,22 @@ def tools_for(labels: list[str]) -> list[dict]:
                                         "filter: keep the rows of `target` whose key appears in `using`; "
                                         "union: stack the rows of every step"},
              "target": {"type": "string", "description": "id of the step whose rows are kept"},
-             "using": {"type": "string", "description": "id of the other step"}},
+             "using": {"type": "string", "description": "id of the other step"},
+             "then": {"type": "array", "maxItems": MAX_STEPS - 2, "description":
+                      "optional: more combines applied in order to the result of the first one, each with one more step "
+                      "(for example join s1 with s2, then convert the result with s3)",
+                      "items": {"type": "object", "properties": {"combine": {"type": "string", "enum": ["convert", "join", "filter"]},
+                                                                 "using": {"type": "string"}},
+                                "required": ["combine", "using"]}}},
              "required": ["steps", "combine", "target"]}},
         {"name": "one_source", "description": "One source can answer the whole question on its own.",
          "parameters": {"type": "object", "properties": {"source": {"type": "string", "enum": labels}}, "required": ["source"]}},
     ]
 
 
-def validate(dag, question: str, sources: dict[str, dict]) -> tuple[dict | None, list[str]]:
-    """The model's proposal, checked: (clean DAG, []) or (None, problems). Pure: no I/O."""
+def validate(dag, question: str, sources: dict[str, dict], allow: set[str] | frozenset = frozenset()) -> tuple[dict | None, list[str]]:
+    """The model's proposal, checked: (clean DAG, []) or (None, problems). Pure: no I/O. `allow`: words any step may
+    add (the currency codes the question states or the data shows)."""
     problems: list[str] = []
     if not isinstance(dag, dict) or not isinstance(dag.get("steps"), list):
         return None, ["no steps"]
@@ -176,35 +292,57 @@ def validate(dag, question: str, sources: dict[str, dict]) -> tuple[dict | None,
         return None, [f"{len(steps)} steps (2 to {MAX_STEPS} needed)"]
     if len({s["workspace"] for s in steps}) < 2:
         return None, ["every step asks the same source"]
-    ids = {s["id"] for s in steps}
+    ids = [s["id"] for s in steps]
     op = dag.get("combine")
     if op not in OPS:
         return None, [f"combine {op!r} isn't one of {', '.join(OPS)}"]
+    then = dag.get("then") or []
+    if not isinstance(then, list):
+        return None, ["`then` isn't a list of combines"]
     target, using = str(dag.get("target") or ""), str(dag.get("using") or "")
+    for s in steps:
+        if s["after"] and (s["after"] not in ids or s["after"] == s["id"]):
+            return None, [f"{s['id']} waits for an unknown step"]
+        if s["after"] and s["kind"] != "system":
+            return None, [f"{s['id']} waits for {s['after']}, but only a company system step can take inputs from another step"]
+    providers = {s["after"] for s in steps if s["after"]}
     if op == "union":
-        if any(s["after"] for s in steps):
-            return None, ["union steps can't depend on each other"]
-        target, using = steps[0]["id"], None
+        if providers or then:
+            return None, ["union stacks independent steps: no waiting, nothing after it"]
+        combines = [{"op": "union", "target": ids[0], "using": None}]
     else:
-        if len(steps) != 2:
-            return None, [f"{op} combines exactly two steps"]
-        if target not in ids:
-            target = steps[0]["id"]
-        using = using if using in ids and using != target else next(s["id"] for s in steps if s["id"] != target)
-        for s in steps:
-            if s["after"] and (s["after"] not in ids or s["after"] == s["id"]):
-                return None, [f"{s['id']} waits for an unknown step"]
         if all(s["after"] for s in steps):
             return None, ["the steps wait for each other"]
+        if target not in ids:
+            target = next((i for i in ids if i not in providers), ids[0])
+        if using not in ids or using == target:
+            using = next((i for i in ids if i != target and i not in providers), None) or next(i for i in ids if i != target)
+        combines = [{"op": op, "target": target, "using": using}]
+        for t in then:
+            o2, u2 = (t.get("combine"), str(t.get("using") or "")) if isinstance(t, dict) else (None, "")
+            if o2 not in ("convert", "join", "filter"):
+                return None, [f"a later combine {o2!r} isn't convert, join or filter"]
+            if u2 not in ids:
+                return None, [f"a later combine uses {u2!r}, which isn't a step"]
+            combines.append({"op": o2, "target": target, "using": u2})
+        used = [target] + [c["using"] for c in combines]
+        if len(used) != len(set(used)):
+            return None, ["a step is combined twice"]
+        if idle := [i for i in ids if i not in used and i not in providers]:
+            return None, [f"{', '.join(idle)} isn't combined with anything"]
+        if sum(c["op"] == "convert" for c in combines) > 1:
+            return None, ["only one conversion per answer"]
     qw, qn = words(question), numbers(question)
     for s in steps:  # a sub-question says nothing the question doesn't (or the source's own names for things)
-        extra = words(s["question"]) - qw - schema_words(sources[s["workspace"]]) - ASKING
+        extra = words(s["question"]) - qw - schema_words(sources[s["workspace"]]) - ASKING - set(allow)
         nums = numbers(s["question"]) - qn
         if extra or nums:
             problems.append(f"{s['id']} adds {', '.join(sorted(extra | {fmt_num(n) for n in nums}))}, which the question doesn't say")
     used_labels = set().union(*(label_words(s["label"]) for s in steps))
     named_ws = set(named(question, sources))
     covered = set().union(*(words(s["question"]) for s in steps))
+    if any(rate_capable(sources[s["workspace"]]) for s in steps):
+        covered |= set(allow)  # the settled currencies fill the rate step's inputs (see Orchestrator._system_step)
     if covered & (COUNTING | {"total"}):  # "number of orders" asked as "how many" or "total orders": the plan's
         covered |= COUNTING               # operation is checked after planning (measure_ops)
     left = qw - GLUE - used_labels - covered - {w for s in steps for w in label_words(sources[s["workspace"]]["label"])}
@@ -213,13 +351,89 @@ def validate(dag, question: str, sources: dict[str, dict]) -> tuple[dict | None,
         problems.append(f"no step covers {', '.join(sorted(left))}")
     for s in steps:  # every step is needed: its source is named, or it carries words no other step does
         others = set().union(*(words(o["question"]) for o in steps if o is not s))
-        if s["workspace"] not in named_ws and not ((words(s["question"]) & qw) - others - GLUE):
+        if s["workspace"] not in named_ws and not ((words(s["question"]) & qw) - others - GLUE) and s["id"] not in providers:
             problems.append(f"{s['id']} ({s['label']}) isn't needed for the question")
     for name in [n for n in named_ws if sources[n]["label"] not in {s["label"] for s in steps}]:
         problems.append(f"the question names {sources[name]['label']}, but no step asks it")
     if problems:
         return None, problems
-    return {"steps": steps, "combine": op, "target": target, "using": using}, []
+    return {"steps": steps, "combines": combines, "combine": combines[0]["op"], "target": combines[0]["target"],
+            "using": combines[0]["using"]}, []
+
+
+def repair(proposal, sources: dict[str, dict], rate: dict | None, trace: list):
+    """The one fix LinkIQ makes to a proposal itself: when the question converts money (currencies settled), a step on
+    an exchange-rate source is combined by `convert`, never joined or filtered on (its one row has no key), and the
+    conversion comes first so later joins carry the converted columns. Everything else is validated as proposed."""
+    if not rate or not isinstance(proposal, dict) or not isinstance(proposal.get("steps"), list):
+        return proposal
+    by_label = {i["label"].strip().lower(): ws for ws, i in sources.items()}
+    rates = {str(s.get("id")) for s in proposal["steps"] if isinstance(s, dict)
+             and (ws := by_label.get(str(s.get("source") or "").strip().lower())) and rate_capable(sources[ws])}
+    if not rates:
+        return proposal
+    first = {"combine": proposal.get("combine"), "target": str(proposal.get("target") or ""), "using": str(proposal.get("using") or "")}
+    then = [{"combine": t.get("combine"), "using": str(t.get("using") or "")} for t in proposal.get("then") or [] if isinstance(t, dict)]
+    fixed = []
+    steps = [s for s in proposal["steps"] if isinstance(s, dict)]
+    for s in list(steps):  # "rate on the opened date of ticket 50" with no step asking for that date: ask the database
+        sid = str(s.get("id"))
+        m = re.search(r"\bon\s+(?:the\s+)?([\w ]*\bdate\b[\w ]*)$", str(s.get("question") or ""), re.I)
+        partner = first["target"] if first["using"] == sid else first["using"] if first["target"] == sid else None
+        host = next((o for o in steps if str(o.get("id")) == partner), None)
+        if sid in rates and m and not s.get("after") and host is not None and not any(
+                re.search(r"\bdates?\b", str(o.get("question") or ""), re.I) for o in steps if o is not s):
+            new = next(f"s{i}" for i in range(1, 10) if f"s{i}" not in {str(o.get("id")) for o in steps})
+            steps.append({"id": new, "source": host.get("source"), "question": m.group(1).strip()})
+            s["question"] = s["question"][:m.start()].rstrip() + " on the date"
+            fixed.append(f"{new} asks {host.get('source')} for “{m.group(1).strip()}”")
+    proposal = proposal | {"steps": steps}
+    for s in steps:  # "the rate on the date of …": the rate step takes its date from the one step that asks for a date
+        sid = str(s.get("id"))
+        dated = [str(o.get("id")) for o in steps if str(o.get("id")) not in rates
+                 and re.search(r"\bdates?\b", str(o.get("question") or ""), re.I)]
+        if sid in rates and not s.get("after") and re.search(r"\bdate\b", str(s.get("question") or ""), re.I) and len(dated) == 1:
+            s["after"], d = dated[0], dated[0]
+            then = [t for t in then if t["using"] != d]
+            if d in (first["target"], first["using"]) and then:  # the date step isn't combined: the next step takes its place
+                nxt = then.pop(0)
+                keep = first["using"] if first["target"] == d else first["target"]
+                first = {"combine": nxt["combine"], "target": keep, "using": nxt["using"]}
+            fixed.append(f"{sid} after {d}")
+    if first["combine"] in ("join", "filter") and rates & {first["target"], first["using"]}:
+        first["combine"] = "convert"
+        fixed.append(first["using"] if first["using"] in rates else first["target"])
+    for t in then:
+        if t["combine"] in ("join", "filter") and t["using"] in rates:
+            t["combine"] = "convert"
+            fixed.append(t["using"])
+    if first["combine"] == "convert" and first["target"] in rates:
+        first["target"], first["using"] = first["using"], first["target"]
+    conv = next((t for t in then if t["combine"] == "convert"), None)
+    if first["combine"] != "convert" and conv:  # convert first: later joins carry the converted columns
+        then = [{"combine": first["combine"], "using": first["using"]}] + [t for t in then if t is not conv]
+        first = {"combine": "convert", "target": first["target"], "using": conv["using"]}
+        fixed.append("order")
+    if not fixed:
+        return proposal
+    trace.append({"step": "repair", "how": "fixed rules: a rate step is converted with (first), never joined; it takes its date from the step that asks for one",
+                  "result": f"convert {first['target']} with {first['using']}" + "".join(f", then {t['combine']} {t['using']}" for t in then)})
+    return proposal | {"combine": first["combine"], "target": first["target"], "using": first["using"], "then": then}
+
+
+def combines_of(dag: dict) -> list[dict]:
+    """The combines of a DAG, also for answers stored before sequences of combines existed."""
+    if dag.get("combines"):
+        return dag["combines"]
+    return [{"op": dag["combine"], "target": dag["target"], "using": dag.get("using")}]
+
+
+def proposal_of(dag: dict) -> dict:
+    """A checked DAG back in the form the model proposes (to change it and check it again: follow-ups)."""
+    cs = combines_of(dag)
+    return {"steps": [{"id": s["id"], "source": s["label"], "question": s["question"], "after": s.get("after")} for s in dag["steps"]],
+            "combine": cs[0]["op"], "target": cs[0]["target"], "using": cs[0]["using"],
+            "then": [{"combine": c["op"], "using": c["using"]} for c in cs[1:]]}
 
 
 def counted(dag, question: str):
@@ -292,6 +506,8 @@ def fmt_num(n: float) -> str:
     return str(int(n)) if float(n).is_integer() else str(n)
 
 
+
+
 def levels(steps: list[dict]) -> list[list[dict]]:
     """Steps in waves: those that wait for nothing first (run in parallel), then the ones that wait for them."""
     done, out, rest = set(), [], list(steps)
@@ -303,6 +519,50 @@ def levels(steps: list[dict]) -> list[list[dict]]:
         done |= {s["id"] for s in wave}
         rest = [s for s in rest if s not in wave]
     return out
+
+
+# --- follow-ups on a cross-source answer -------------------------------------------------------------------------------
+FOLLOW_CURRENCY = re.compile(r"^(?:(?:and|now|but|ok|okay|what\s+about|how\s+about)\s+)?(?:(?:convert(?:ed)?|show|same(?:\s+thing)?\s+but|instead)\s+)?"
+                             r"(?:it\s+|that\s+|them\s+|this\s+)?(?:in|into|to)\s+([A-Z]{3})(?:\s+instead)?$", re.I)
+FOLLOW_BY = re.compile(r"^(?:and\s+|now\s+|same\s+(?:thing\s+)?but\s+|instead\s+|break\s+(?:it|that|this)\s+down\s+|"
+                       r"split\s+(?:it|that)\s+)?(by|per)\s+(.+?)(?:\s+instead)?$", re.I)
+FOLLOW_ONLY = re.compile(r"^(?:only|just|what\s+about|how\s+about|and(?:\s+what\s+about)?|same\s+(?:thing\s+)?for)\s+"
+                         r"(?:for\s+|in\s+)?(.+?)(?:\s+only)?$", re.I)
+
+
+def follow_change(question: str) -> tuple[str, str] | None:
+    """What a short follow-up changes: ("currency", "GBP"), ("by", "year"), ("only", "Germany"), or None."""
+    text = (question or "").strip().rstrip("?.! ")
+    if not text or len(text.split()) > 8:
+        return None
+    try:
+        canon, _ = currency.canonical(text, money=True)
+    except currency.Unclear as exc:
+        raise Stop("clarify", exc.message) from None
+    if (m := FOLLOW_CURRENCY.match(canon)) and m.group(1).upper() in currency.CODES and m.group(1).isupper():
+        return "currency", m.group(1).upper()
+    if m := FOLLOW_BY.match(text):
+        return "by", m.group(2).strip()
+    if m := FOLLOW_ONLY.match(text):
+        value = m.group(1).strip()
+        if value.lower().startswith(("by ", "per ")):
+            return follow_change(value)
+        return "only", value
+    return None
+
+
+def replace_by(text: str, part: str) -> str | None:
+    """'revenue by ship country' + 'year' -> 'revenue by year'; None when the text has no grouping. The grouping ends
+    where the rest of a cross-source question starts ("converted", "at", "with", ...)."""
+    by = re.compile(r"\b(?:by|per)\s+[\w ]+?(?=\s+(?:for|in|where|only|from|during|since|top|limit|converted|convert|at|"
+                    r"with|to|into|alongside|and|of|using)\b|[?.!,]|$)", re.I)
+    return by.sub(f"by {part}", text, count=1) if by.search(text) else None
+
+
+def replace_to(text: str, old: str, new: str) -> str | None:
+    """The target currency `old` in a canonical question or sub-question, replaced by `new` (only where it is the target)."""
+    out, n = re.subn(rf"\b(to|into|in)\s+{re.escape(old)}\b", rf"\1 {new}", text)
+    return out if n else None
 
 
 # --- matching key values across sources --------------------------------------------------------------------------------
@@ -488,19 +748,28 @@ def rate_of(res: dict) -> tuple[float, str]:
     return rate, cur if re.fullmatch(r"[A-Z]{3}", cur) else ""
 
 
-def direction(question: str, args: dict) -> tuple[str, str]:
-    """(from, to) currencies of a rate call, both stated in the question in that direction ("from USD to EUR",
-    "USD into EUR"); else ask back. A default the question doesn't say (base=EUR) never decides a conversion."""
+
+
+def direction(question: str, args: dict, inferred: str | None = None) -> tuple[str, str]:
+    """(from, to) currencies of a rate call. Both must be what the question says ("from USD to EUR", "USD→EUR", "in
+    euros"), the source currency either stated or `inferred` from a column name (amt_usd); else ask back. A default the
+    question doesn't say (base=EUR) never decides a conversion."""
     frm = next((v for k, v in args.items() if FROM_ARG.match(k)), None)
     to = next((v for k, v in args.items() if TO_ARG.match(k)), None)
     if isinstance(to, list):
         to = to[0] if len(to) == 1 else None
-    if not isinstance(frm, str) or not isinstance(to, str):
+    if not isinstance(frm, str) or not isinstance(to, str) or "," in to:
         raise Stop("clarify", "Say which currency the amounts are in and which to convert to, for example "
                               "“converted from USD to EUR”.")
-    q, f, t = question.lower(), re.escape(frm.lower()), re.escape(to.lower())
-    if re.search(rf"\bfrom\s+{f}\b", q) and re.search(rf"\b(to|into|in)\s+{t}\b", q) or re.search(rf"\b{f}\s+(to|into|in)\s+{t}\b", q):
-        return frm.upper(), to.upper()
+    try:
+        q_frm, q_to = currency.direction(currency.canonical(question)[0])
+    except currency.Unclear as exc:
+        raise Stop("clarify", exc.message) from None
+    want = q_frm or inferred
+    if want and q_to and frm.strip().upper() == want and to.strip().upper() == q_to:
+        return want, q_to
+    if not want:
+        raise Stop("clarify", f"Which currency are the amounts in? Say “converted from … to {q_to or to.upper()}”: LinkIQ won't assume it.")
     raise Stop("clarify", f"Which currency are the amounts in? Say “converted from {frm.upper()} to {to.upper()}” "
                           "(or the other way round): LinkIQ won't assume it.")
 
@@ -546,32 +815,74 @@ def _mapped(mapping: dict, how: dict) -> list[str]:
     return [f"{k} → {v} ({how[k]})" for k, v in mapping.items() if how.get(k) != "same"]
 
 
+
+def measure_currency(plans: list[dict | None], measures: list[str], frm: str, strict: bool) -> None:
+    """The money columns being converted must be in `frm`: a column whose name carries another code ("price_eur") stops
+    the answer; with `strict` (the source currency was read off column names) every converted column must carry `frm`."""
+    for p in plans:
+        for m in (p or {}).get("metrics") or []:
+            label = m.get("as") or f"{m.get('op')}_{'_'.join(f.strip().split('.')[-1] for f in (m.get('column') or '').split('*'))}"
+            if label not in measures:
+                continue
+            cols = [f.strip() for f in (m.get("column") or "").split("*") if f.strip()]
+            codes = set(currency.in_columns(cols))
+            if codes - {frm}:
+                raise Stop("clarify", f"{label} is computed from {', '.join(cols)}, which is in {', '.join(sorted(codes))}, "
+                                      f"not {frm}. Which currency are the amounts in?")
+            if strict and frm not in codes:
+                raise Stop("clarify", f"LinkIQ can't tell which currency {label} ({', '.join(cols) or 'a count'}) is in. "
+                                      f"Say “converted from … to …”.")
+
+
+def has_value(info: dict, value: str) -> bool:
+    """Does this database source hold `value` in a profiled column (same text, any case)?"""
+    v = _norm(value)
+    return any(_norm(x) == v for cols in info["meta"].get("values", {}).values() for vals in cols.values() for x in vals)
+
+
 # --- the service side --------------------------------------------------------------------------------------------------
+MODES = {"named": "spans several sources", "hint": "may span several sources",
+         "unnamed": "needs several sources: no single one knows every word", "ask": "several sets of sources could answer it"}
+
+
 class Orchestrator:
     def __init__(self, service):
         self.svc, self.sie = service, service.sie
 
     # which sources a question spans --------------------------------------------------------------------------------
-    def spans(self, question: str, sources: dict[str, dict]) -> tuple[list[str], bool]:
-        """(candidate sources, strong). Strong: the question names two or more sources. Weak: it names one, and has
-        content words only another source's card has. Otherwise ([], False): one source is enough."""
+    def spans(self, question: str, sources: dict[str, dict], evidence: dict | None = None) -> tuple[list[str], str, str]:
+        """(candidate sources, mode, how). Modes: "named" (names two or more sources, or one plus a conversion that
+        only a rate source can do), "hint" (names one; another source knows some of its other words), "unnamed" (names
+        none; the words need exactly one set of sources, see `unnamed`), "ask" (several sets fit), "" (one source)."""
         from .router import card
         from .router import words as rwords
         hits = named(question, sources)
         if len(hits) >= 2:
-            return hits[:MAX_STEPS], True
+            return hits[:MAX_STEPS], "named", "names " + " and ".join(sources[w]["label"] for w in hits[:MAX_STEPS])
         if len(hits) == 1:
+            label = sources[hits[0]]["label"]
             q = rwords(question) - GLUE - {w for i in sources.values() for w in rwords(i["label"])}
-            own = rwords(card(sources[hits[0]]))
-            rest = q - own
+            rest = q - rwords(card(sources[hits[0]]))
             extra = {ws: rest & rwords(card(info)) for ws, info in sources.items() if ws != hits[0]}
             more = sorted((ws for ws in extra if extra[ws]), key=lambda w: -len(extra[w]))
+            if converts(question) and not rate_capable(sources[hits[0]]):
+                rates = [ws for ws in sources if ws != hits[0] and rate_capable(sources[ws])]
+                if rates:  # a conversion the named source can't do: it needs a rate source, never a partial answer
+                    pick = [hits[0]] + rates + [m for m in more if m not in rates]
+                    return pick[:MAX_STEPS], "named", (f"names {label}; converts money, which "
+                                                       + " or ".join(sources[w]["label"] for w in rates) + " can do")
             if rest and more:
-                return [hits[0]] + more[:MAX_STEPS - 1], False
-        return [], False
+                return [hits[0]] + more[:MAX_STEPS - 1], "hint", f"names {label}; other sources know some of its words"
+            return [], "", ""
+        cands, note = unnamed(question, sources, evidence)
+        if not cands:
+            return [], "", ""
+        if note.startswith("ask: "):
+            return cands, "ask", "names no source; " + note[5:]
+        return cands, "unnamed", "names no source; words only these know: " + note
 
     def decompose(self, question: str, cands: list[str], sources: dict[str, dict], trace: list,
-                  problems: list[str] | None = None) -> dict | None:
+                  problems: list[str] | None = None, note: str = "") -> dict | None:
         from .router import card
         if not self.sie.gen_ready():
             trace.append({"step": "decompose", "how": "small LLM is off", "result": "can't split the question"})
@@ -585,11 +896,19 @@ class Orchestrator:
                   "genre converted from USD to GBP at the latest FX rate” the steps are s1 Chinook “total sales by genre” "
                   "and s2 FX “latest exchange rate from USD to GBP”, combine convert, target s1, using s2. For “GDP in 2019 "
                   "of the countries Sakila customers live in”: s1 Sakila “list customer countries”, s2 Economy “GDP by "
-                  "country in 2019”, combine filter, target s2, using s1. If one source can answer everything, call one_source.")
+                  "country in 2019”, combine filter, target s2, using s1. For “Sakila rentals by country in GBP with the "
+                  "Economy GDP of each country in 2019” (three sources): s1 Sakila “total rentals by country”, s2 Economy "
+                  "“GDP by country in 2019”, s3 FX “latest exchange rate from USD to GBP”; combine join, target s1, using "
+                  "s2, then [convert using s3]. A company system step that needs a value from another step's rows (a "
+                  "date, a code) names that step in `after`. Example: “Sakila total payments by store in GBP at the FX rate "
+                  "on the date of the latest rental” has three steps: s1 Sakila “date of the latest rental”, s2 FX "
+                  "“exchange rate on the date” with after s1, s3 Sakila “total payments by store”; combine convert, target "
+                  "s3, using s2. If one source can answer everything, call one_source.")
         started = time.perf_counter()
-        user = question if not problems else (f"{question}\n\nA first split was rejected: {'; '.join(problems)[:300]}. "
-                                              "Split it again, keeping the question's own words in the steps.")
-        out = self.sie.chat_tool(system, user, tools_for(labels), max_tokens=500)
+        user = question + (f"\n({note})" if note else "")
+        if problems:
+            user += f"\n\nA first split was rejected: {'; '.join(problems)[:300]}. Split it again, keeping the question's own words in the steps."
+        out = self.sie.chat_tool(system, user, tools_for(labels), max_tokens=600)
         ms = round((time.perf_counter() - started) * 1000)
         model = self.sie.models["llm"]
         if not out:
@@ -600,92 +919,256 @@ class Orchestrator:
                           "result": f"one source is enough: {out['arguments'].get('source')}", "ms": ms})
             return None
         args = out.get("arguments") or {}
+        then = [f"then {t.get('combine')} {t.get('using')}" for t in (args.get("then") or []) if isinstance(t, dict)]
         trace.append({"step": "decompose", "how": f"small LLM on SIE ({model})", "ms": ms,
-                      "result": f"{len(args.get('steps') or [])} steps, {args.get('combine')}: " + "; ".join(
-                          f"{s.get('id')} {s.get('source')}: “{s.get('question')}”" for s in (args.get("steps") or [])
-                          if isinstance(s, dict))})
+                      "result": f"{len(args.get('steps') or [])} steps, {args.get('combine')} {args.get('target')} "
+                                f"{args.get('using') or ''}{' ' + ', '.join(then) if then else ''}: " + "; ".join(
+                          f"{s.get('id')} {s.get('source')}: “{s.get('question')}”" + (f" (after {s['after']})" if s.get("after") else "")
+                          for s in (args.get("steps") or []) if isinstance(s, dict))})
         return args
 
+    def settle_currency(self, text: str, ids: list[str], sources: dict[str, dict], trace: list) -> dict:
+        """{"from", "to", "inferred"} of a conversion, before any model runs: both stated, or the source currency read off
+        the column names of the database sources (exactly one code, e.g. amt_usd); else a question back."""
+        try:
+            frm, to = currency.direction(text)
+        except currency.Unclear as exc:
+            raise Stop("clarify", exc.message) from None
+        if not to:
+            raise Stop("clarify", "Which currency should the amounts be in? Say “converted from USD to EUR”, for example.")
+        codes = column_currencies(sources, ids)
+        if frm:
+            if len(codes) == 1 and frm not in codes:
+                code, cols = next(iter(codes.items()))
+                raise Stop("clarify", f"The amounts look like {code} ({', '.join(cols[:3])}), but the question converts from "
+                                      f"{frm}. Which currency are they in?")
+            return {"from": frm, "to": to, "inferred": None}
+        if len(codes) == 1:
+            code, cols = next(iter(codes.items()))
+            trace.append({"step": "currency", "how": "column names", "result": f"amounts in {code} ({', '.join(cols[:3])}) → {to}"})
+            return {"from": code, "to": to, "inferred": cols[:3]}
+        raise Stop("clarify", f"Which currency are the amounts in? Say “converted from … to {to}”: LinkIQ won't assume it"
+                   + (f" (the columns name {', '.join(sorted(codes))})." if codes else "."))
+
     # the whole question ---------------------------------------------------------------------------------------------
-    def answer(self, who, question: str, sources: dict[str, dict], guard_step: dict) -> dict | None:
+    def answer(self, who, question: str, sources: dict[str, dict], guard_step: dict, evidence: dict | None = None,
+               conversation: str | None = None, lead: list | None = None) -> dict | None:
         """An answer, a question back or a refusal for a cross-source question; None when it isn't one (ask everything
-        then routes it to one source as before)."""
-        cands, strong = self.spans(question, sources)
+        then routes it to one source as before). `evidence`: the router's dense and rerank order, when it ran."""
+        started = time.perf_counter()
+        try:
+            cq, mapped = currency.canonical(question)
+            unclear = None
+        except currency.Unclear as exc:
+            cq, mapped, unclear = question, [], exc.message
+        cands, mode, how = self.spans(cq, sources, evidence)
+        if not cands and unclear and any(rate_capable(i) for i in sources.values()) and \
+                (currency.MONEY.search(question) or currency.CONVERT.search(question)):
+            # "revenue in dollars": a conversion into a currency LinkIQ won't pick is never answered unconverted
+            cands, mode, how = [w for w, i in sources.items() if i["kind"] != "system"][:1] or list(sources)[:1], "named", \
+                "converts money into a currency several countries share"
         if not cands:
             return None
-        started = time.perf_counter()
-        trace = [guard_step, {"step": "orchestrate", "how": "names " + (" and ".join(sources[w]["label"] for w in cands)
-                                                                          if strong else sources[cands[0]]["label"]
-                                                                          + "; other sources know some of its words"),
-                              "result": "spans several sources" if strong else "may span several sources"}]
+        trace = [guard_step] + list(lead or []) + [{"step": "orchestrate", "how": how, "result": MODES[mode]}]
+        if mapped:
+            trace.append({"step": "currency", "how": "fixed table of names and symbols", "result": ", ".join(mapped)})
+        home = next((w for w in cands if sources[w]["kind"] != "system"), cands[0])
+        stop = lambda kind, message, **kw: self._finish(who, question, trace, started, None, kind=kind, message=message,  # noqa: E731
+                                                        home=home, conversation=conversation, **kw)
         from .planner import PERSONAL_ASK, WRITE
+        from .router import describe_choices
         if WRITE.search(question):
-            return self._finish(who, question, trace, started, None, kind="refusal",
-                                message="LinkIQ only reads data: it can't delete, update or insert rows.")
+            return stop("refusal", "LinkIQ only reads data: it can't delete, update or insert rows.")
         if m := PERSONAL_ASK.search(question):
-            return self._finish(who, question, trace, started, None, kind="refusal",
-                                message=f"{m.group(1).capitalize()} is personal data, so LinkIQ withholds it from every answer.")
-        proposal = self.decompose(question, cands, sources, trace)
-        dag, problems = validate(counted(proposal, question), question, sources) if proposal else (None, ["no plan"])
+            return stop("refusal", f"{m.group(1).capitalize()} is personal data, so LinkIQ withholds it from every answer.")
+        if unclear:
+            return stop("clarify", unclear)
+        if mode == "ask":
+            return stop("clarify", "This needs several sources together, and more than one set could answer it: "
+                        + " or ".join(sources[w]["label"] for w in cands) + ". Name the sources to use.",
+                        sources=describe_choices(cands, sources))
+        rate, note = None, ""
+        if converts(cq) and any(rate_capable(sources[w]) for w in cands):
+            try:
+                rate = self.settle_currency(cq, cands, sources, trace)
+            except Stop as s:
+                return stop(s.kind, s.message)
+            if rate["inferred"]:
+                note = f"The amounts are in {rate['from']} (column {', '.join(rate['inferred'])}); convert to {rate['to']}."
+        allow = {c.lower() for c in currency.found(cq)} | ({rate["from"].lower(), rate["to"].lower()} if rate else set())
+        proposal = repair(self.decompose(cq, cands, sources, trace, note=note), sources, rate, trace)
+        dag, problems = validate(counted(proposal, cq), cq, sources, allow) if proposal else (None, ["no plan"])
         if proposal and not dag:  # one more try, told what was wrong (as the planner does with its LLM)
             trace.append({"step": "validate", "how": "sources, grounding, coverage", "result": "; ".join(problems)[:400]})
-            again = self.decompose(question, cands, sources, trace, problems)
+            again = repair(self.decompose(cq, cands, sources, trace, problems, note=note), sources, rate, trace)
             if again:
                 proposal = again
-                dag, problems = validate(counted(again, question), question, sources)
+                dag, problems = validate(counted(again, cq), cq, sources, allow)
         if not dag:
             if proposal:
                 trace.append({"step": "validate", "how": "sources, grounding, coverage", "result": "; ".join(problems)[:400]})
-            if not strong:
+            if mode == "hint" and not rate:
                 return None  # a weak hint and no valid plan: one source it is (ask everything routes it)
             labels = " and ".join(sources[w]["label"] for w in cands)
-            msg = (f"This needs {labels} together, and LinkIQ couldn't split it into steps it can check"
-                   + (f" ({problems[0]})" if proposal and problems else "")
-                   + ". Ask each source on its own, or say how to combine them, for example "
-                     "“… converted from USD to EUR at the latest rate” or “… of the countries in …”.")
-            from .router import describe_choices
-            return self._finish(who, question, trace, started, None, kind="clarify", message=msg,
-                                sources=describe_choices(cands, sources))
-        trace.append({"step": "validate", "how": "sources, grounding, coverage, fixed combine", "result":
-                      f"ok: {dag['combine']} " + ", ".join(f"{s['id']} {s['label']}" for s in dag["steps"])})
+            return stop("clarify", f"This needs {labels} together, and LinkIQ couldn't split it into steps it can check"
+                        + (f" ({problems[0]})" if proposal and problems else "")
+                        + ". Ask each source on its own, or say how to combine them, for example "
+                          "“… converted from USD to EUR at the latest rate” or “… of the countries in …”.",
+                        sources=describe_choices(cands, sources))
+        return self._run(who, question, cq, dag, sources, trace, started, rate, conversation)
+
+    def _run(self, who, question: str, cq: str, dag: dict, sources: dict[str, dict], trace: list, started: float,
+             rate: dict | None, conversation: str | None) -> dict:
+        """A checked DAG: settle its currencies, run it, and answer (or ask back)."""
+        interpreted = cq if cq != question else None
         try:
-            out = self.execute(who, dag, question, sources, trace)
+            has_convert = any(c["op"] == "convert" for c in dag["combines"])
+            if has_convert and not rate:
+                rate = self.settle_currency(cq, [s["workspace"] for s in dag["steps"]], sources, trace)
+            if rate and not has_convert:
+                raise Stop("clarify", f"The question converts to {rate['to']}, but the steps don't convert anything. "
+                                      "Ask again naming the exchange-rate source.")
+            if rate:
+                dag["currency"] = rate
+                for c in dag["combines"]:
+                    if c["op"] == "convert":
+                        for s in dag["steps"]:
+                            if s["id"] in (c["target"], c["using"]) and s["kind"] == "system":
+                                s["rate"] = [rate["from"], rate["to"]]
+            trace.append({"step": "validate", "how": "sources, grounding, coverage, fixed combines", "result":
+                          "ok: " + ", then ".join(c["op"] for c in dag["combines"]) + " of "
+                          + ", ".join(f"{s['id']} {s['label']}" + (f" (after {s['after']})" if s.get("after") else "") for s in dag["steps"])})
+            out = self.execute(who, dag, cq, sources, trace)
         except Stop as stop:
-            return self._finish(who, question, trace, started, dag, kind=stop.kind, message=stop.message)
+            return self._finish(who, question, trace, started, dag, kind=stop.kind, message=stop.message,
+                                conversation=conversation, interpreted=interpreted)
         except Denied as exc:
             kind = "refusal" if exc.code in ("personal_data", "no_access", "read_only_token") else "clarify"
-            return self._finish(who, question, trace, started, dag, kind=kind, message=exc.message)
-        return self._finish(who, question, trace, started, dag, **out)
+            return self._finish(who, question, trace, started, dag, kind=kind, message=exc.message,
+                                conversation=conversation, interpreted=interpreted)
+        return self._finish(who, question, trace, started, dag, conversation=conversation, interpreted=interpreted, **out)
 
-    def _finish(self, who, question: str, trace: list, started: float, dag: dict | None, **out) -> dict:
+    def _finish(self, who, question: str, trace: list, started: float, dag: dict | None, home: str | None = None,
+                conversation: str | None = None, interpreted: str | None = None, **out) -> dict:
         steps = (dag or {}).get("steps") or []
-        home = next((s["workspace"] for s in steps if s["kind"] != "system"), steps[0]["workspace"] if steps else None)
-        res = {"question": question, "interpreted": None, "trace": trace, "planner": "orchestrator", **out}
+        home = next((s["workspace"] for s in steps if s["kind"] != "system"), steps[0]["workspace"] if steps else home)
+        res = {"question": question, "interpreted": interpreted, "trace": trace, "planner": "orchestrator", **out}
         if dag:
+            cs = combines_of(dag)
             res |= {"workspace": home, "workspace_label": " + ".join(dict.fromkeys(s["label"] for s in steps)),
-                    "dag": {"steps": [{k: s[k] for k in ("id", "workspace", "label", "kind", "question", "after")} for s in steps],
-                            "combine": dag["combine"], "target": dag["target"], "using": dag["using"]}}
+                    "dag": {"steps": [{k: s.get(k) for k in ("id", "workspace", "label", "kind", "question", "after", "rate")}
+                                      for s in steps],
+                            "combines": cs, "combine": cs[0]["op"], "target": cs[0]["target"], "using": cs[0]["using"],
+                            "currency": dag.get("currency")}}
+        elif home:
+            res["workspace"] = home
         res["ms"] = round((time.perf_counter() - started) * 1000)
         if home:
-            res["conversation"] = self.svc._save_turn(who, home, None, question, res)
+            res["conversation"] = self.svc._save_turn(who, home, conversation, question, res)
         self.svc.store.audit(home, who.id, "ask_all", res["kind"], question=question[:200], planner="orchestrator",
                              steps=len(steps), rows=len(res.get("rows", [])), ms=res["ms"], via=who.via)
         return res
 
+    # follow-ups ----------------------------------------------------------------------------------------------------
+    def follow_up(self, who, question: str, conversation: str, last: dict, sources: dict[str, dict], guard_step: dict) -> dict | None:
+        """A follow-up on a cross-source answer: the change ("only Germany", "by year instead", "in GBP instead") goes
+        into the stored DAG where it applies, then the DAG is checked and run again. None: the question stands on its
+        own (ask everything answers it afresh)."""
+        started = time.perf_counter()
+        dag0 = last["dag"]
+        base = last.get("interpreted") or last["question"]
+        try:
+            base = currency.canonical(base)[0]
+        except currency.Unclear:
+            pass
+        home = last.get("workspace")
+        trace = [guard_step]
+        stop = lambda kind, message: self._finish(who, question, trace, started, None, kind=kind, message=message,  # noqa: E731
+                                                  home=home, conversation=conversation)
+        try:
+            change = follow_change(question)
+        except Stop as s:
+            return stop(s.kind, s.message)
+        if change is None:
+            from .followup import expand
+            full = expand(question, [{"question": base, "status": "success"}])
+            if not full:
+                return None
+            lead = [{"step": "follow-up", "how": "the earlier cross-source question, changed", "understood_as": full}]
+            out = self.answer(who, full, sources, guard_step, conversation=conversation, lead=lead)
+            if out is None:
+                trace += lead
+                return stop("clarify", "That follow-up no longer needs several sources. Ask it as a full question.")
+            out["question"], out["interpreted"] = question, full
+            return out
+        lost = [s["label"] for s in dag0["steps"] if s["workspace"] not in sources]
+        if lost:
+            return stop("refusal", f"You no longer have access to {', '.join(lost)}.")
+        prop = proposal_of(dag0)
+        kind, value = change
+        touched = []
+        cur = dag0.get("currency") or {}
+        if kind == "currency":
+            if not cur.get("to"):
+                return stop("clarify", "That answer wasn't converted. Ask the full question with both currencies.")
+            full = replace_to(base, cur["to"], value) or (f"{base} in {value}" if cur.get("inferred") else None)
+            if not full:
+                return stop("clarify", f"LinkIQ can't find where the earlier question says {cur['to']}. Ask the full question.")
+            for st, s0 in zip(prop["steps"], dag0["steps"]):
+                if s0.get("rate"):
+                    st["question"] = replace_to(st["question"], cur["to"], value) or f"latest exchange rate from {cur['from']} to {value}"
+                    touched.append(st["id"])
+        elif kind == "by":
+            full = replace_by(base, value) or f"{base} by {value}"
+            for st, s0 in zip(prop["steps"], dag0["steps"]):
+                if s0["kind"] != "system" and (q2 := replace_by(st["question"], value)):
+                    st["question"] = q2
+                    touched.append(st["id"])
+        else:
+            full = f"{base} for {value}"
+            for st, s0 in zip(prop["steps"], dag0["steps"]):
+                if s0["kind"] != "system" and has_value(sources[s0["workspace"]], value):
+                    st["question"] = f"{st['question']} for {value}"
+                    touched.append(st["id"])
+        trace.append({"step": "follow-up", "how": f"{'only' if kind == 'only' else kind} {value}: changes "
+                      + (", ".join(touched) or "no step"), "understood_as": full})
+        if not touched:
+            return stop("clarify", "None of the steps groups its rows, so there's nothing to regroup. Ask the full question."
+                        if kind == "by" else f"None of the sources in this answer has “{value}”. Ask the full question.")
+        rate = None
+        if cur.get("to"):
+            try:
+                rate = self.settle_currency(full, [s["workspace"] for s in dag0["steps"]], sources, trace)
+            except Stop as s:
+                return stop(s.kind, s.message)
+        allow = {c.lower() for c in currency.found(full)} | ({rate["from"].lower(), rate["to"].lower()} if rate else set())
+        dag, problems = validate(prop, full, sources, allow)
+        if not dag:
+            trace.append({"step": "validate", "how": "sources, grounding, coverage", "result": "; ".join(problems)[:400]})
+            return stop("clarify", f"LinkIQ couldn't apply that to the earlier steps ({problems[0]}). Ask the full question.")
+        out = self._run(who, question, full, dag, sources, trace, started, rate, conversation)
+        out["interpreted"] = full
+        return out
+
     # running the steps ----------------------------------------------------------------------------------------------
     def execute(self, who, dag: dict, question: str, sources: dict[str, dict], trace: list, fixed: dict | None = None) -> dict:
-        """Run every step (independent ones in parallel), then the combine. `fixed`: stored plans and tool calls per
-        step id, to re-run an answer exactly (export) without any model."""
+        """Run every step (independent ones in parallel), then the combines in order. `fixed`: stored plans and tool
+        calls per step id, to re-run an answer exactly (export) without any model."""
         results: dict[str, dict] = {}
         records: dict[str, dict] = {}
-        op = dag["combine"]
+        combines = combines_of(dag)
+        rate = dag.get("currency") or None
+
+        def ops(sid: str) -> set[str]:  # how a step's rows are used: the first target carries into every combine
+            first = combines[0]["target"]
+            return {c["op"] for c in combines if sid in (c["target"], c["using"]) or sid == first}
         for wave in levels(dag["steps"]):
             jobs = []
             with ThreadPoolExecutor(max(1, len(wave))) as pool:
                 for s in wave:
                     dep = results.get(s["after"]) if s.get("after") else None
                     ctx = contextvars.copy_context()
-                    jobs.append((s, pool.submit(ctx.run, self._step, who, s, question, op, dag, dep, (fixed or {}).get(s["id"]))))
+                    jobs.append((s, pool.submit(ctx.run, self._step, who, s, question, ops(s["id"]), dep, (fixed or {}).get(s["id"]))))
                 failures = []
                 for s, job in jobs:
                     try:
@@ -706,63 +1189,84 @@ class Orchestrator:
                               "ms": rec["ms"]})
         if problem := measure_problem(question, [r["plan"] for r in records.values() if r.get("plan")]):
             raise Stop("clarify", problem)
-        started = time.perf_counter()
-        target, using = dag["target"], dag["using"]
-        names = lambda a, b: (sources[_ws(dag, a)]["label"], sources[_ws(dag, b)]["label"])  # noqa: E731
-        if op == "convert":
-            if len(results[target]["rows"]) == 1 and len(results[using]["rows"]) != 1 or \
-                    records[target].get("tool") and not records[using].get("tool"):
-                target, using = using, target  # the rate is the one-row system answer, whichever way the model put it
-            rec = records[using]
-            frm, to = direction(question, (rec.get("tool") or {}).get("arguments") or {})
-            rate, cur = rate_of(results[using])
-            if cur and cur != to:
-                raise Stop("clarify", f"The rate step returned {cur}, but the question converts to {to}.")
-            combined, detail = combine_convert(results[target], rate, to, money_measures(records[target].get("plan"),
-                                                                                         results[target]["columns"]))
-            detail |= {"from": frm, "to": to}
-            how = f"convert {', '.join(detail['converted'])} from {frm} to {to} at {rate:g} ({sources[_ws(dag, using)]['label']})"
-        elif op in ("join", "filter"):
-            fn = combine_join if op == "join" else combine_filter
-            try:
-                combined, detail = fn(results[target], results[using], self.sie, trace, names(target, using))
-            except Stop as first:  # the model may have the two the wrong way round: try the other way once
-                try:
-                    combined, detail = fn(results[using], results[target], self.sie, trace, names(using, target))
-                except Stop:
-                    raise first from None
-                target, using = using, target
-            how = (f"{op} {sources[_ws(dag, target)]['label']}.{detail['key'][0]} with "
-                   f"{sources[_ws(dag, using)]['label']}.{detail['key'][1]}"
-                   + (f"; matched {', '.join(detail['matched'][:6])}" if detail["matched"] else ""))
-        else:
+        label = lambda sid: sources[_ws(dag, sid)]["label"]  # noqa: E731
+        details, acc, acc_name, plans = [], None, "", []
+        if combines[0]["op"] == "union":
+            started = time.perf_counter()
             order = [s["id"] for s in dag["steps"]]
-            combined, detail = combine_union([results[i] for i in order], [s["label"] for s in dag["steps"]])
-            how = f"union of {len(order)} steps"
-        trace.append({"step": "combine", "how": how + " (Python, over the rows)", "result": f"{len(combined['rows'])} rows",
-                      "ms": round((time.perf_counter() - started) * 1000)})
-        rows = combined["rows"]
+            acc, detail = combine_union([results[i] for i in order], [s["label"] for s in dag["steps"]])
+            details.append({"op": "union", "target": order[0], "using": None, **detail})
+            trace.append({"step": "combine", "how": f"union of {len(order)} steps (Python, over the rows)",
+                          "result": f"{len(acc['rows'])} rows", "ms": round((time.perf_counter() - started) * 1000)})
+        for i, c in enumerate(combines if combines[0]["op"] != "union" else []):
+            started = time.perf_counter()
+            op, t_id, u_id = c["op"], c["target"], c["using"]
+            first = i == 0
+            if op == "convert":
+                if first and (len(results[t_id]["rows"]) == 1 and len(results[u_id]["rows"]) != 1
+                              or records[t_id].get("tool") and not records[u_id].get("tool")):
+                    t_id, u_id = u_id, t_id  # the rate is the one-row system answer, whichever way the model put it
+                tgt = results[t_id] if first else acc
+                tplans = [records[t_id].get("plan")] if first else plans
+                rec = records[u_id]
+                inferred = rate["from"] if rate and rate.get("inferred") else None
+                frm, to = direction(question, (rec.get("tool") or {}).get("arguments") or {}, inferred)
+                r, cur = rate_of(results[u_id])
+                if cur and cur != to:
+                    raise Stop("clarify", f"The rate step returned {cur}, but the question converts to {to}.")
+                measures = list(dict.fromkeys(m for p in tplans for m in money_measures(p, tgt["columns"])))
+                measure_currency(tplans, measures, frm, strict=bool(inferred))
+                combined, detail = combine_convert(tgt, r, to, measures)
+                detail |= {"from": frm, "to": to}
+                how = f"convert {', '.join(detail['converted'])} from {frm} to {to} at {r:g} ({label(u_id)})"
+            elif op in ("join", "filter"):
+                fn = combine_join if op == "join" else combine_filter
+                tgt = results[t_id] if first else acc
+                tname = label(t_id) if first else acc_name
+                tplans = [records[t_id].get("plan")] if first else plans
+                try:
+                    combined, detail = fn(tgt, results[u_id], self.sie, trace, (tname, label(u_id)))
+                except Stop as problem:  # the model may have the two the wrong way round: try the other way once
+                    if not first:
+                        raise
+                    try:
+                        combined, detail = fn(results[u_id], results[t_id], self.sie, trace, (label(u_id), label(t_id)))
+                    except Stop:
+                        raise problem from None
+                    t_id, u_id = u_id, t_id
+                    tname, tplans = label(t_id), [records[t_id].get("plan")]
+                how = (f"{op} {tname}.{detail['key'][0]} with {label(u_id)}.{detail['key'][1]}"
+                       + (f"; matched {', '.join(detail['matched'][:6])}" if detail["matched"] else ""))
+            else:
+                raise Stop("clarify", f"{op} can't follow another combine.")
+            acc, plans = combined, tplans + [records[u_id].get("plan")]
+            acc_name = f"{label(t_id) if first else acc_name} + {label(u_id)}"
+            details.append({"op": op, "target": t_id if first else "result", "using": u_id, **detail})
+            trace.append({"step": "combine" if len(combines) == 1 else f"combine {i + 1}", "how": how + " (Python, over the rows)",
+                          "result": f"{len(combined['rows'])} rows", "ms": round((time.perf_counter() - started) * 1000)})
+        rows = acc["rows"]
         withheld, scope = {}, []
         for s in dag["steps"]:
             rec = records[s["id"]]
             withheld |= {f"{s['label']} · {t}": c for t, c in (rec.get("withheld") or {}).items() if c}
             scope += [f"{s['label']}: {x}" for x in rec.get("scope") or []]
-        return {"kind": "answer", "columns": combined["columns"], "rows": rows[:MAX_ROWS], "capped": len(rows) > MAX_ROWS,
-                "sql": None, "combine": {"op": op, "target": target, "using": using, **detail},
+        return {"kind": "answer", "columns": acc["columns"], "rows": rows[:MAX_ROWS], "capped": len(rows) > MAX_ROWS,
+                "sql": None, "combine": details[0], "combines": details,
                 "steps": [records[s["id"]] for s in dag["steps"]],
                 "sources": [src for s in dag["steps"] for src in records[s["id"]]["sources"]],
                 "withheld": withheld, "masked": sorted({f"{records[s['id']]['label']}: {m}" for s in dag["steps"]
                                                          for m in records[s["id"]].get("masked") or []}),
                 "scope": scope}
 
-    def _step(self, who, s: dict, question: str, op: str, dag: dict, dep: dict | None, fixed: dict | None):
+    def _step(self, who, s: dict, question: str, ops: set[str], dep: dict | None, fixed: dict | None):
         if not who.can_read(s["workspace"]):
             raise Denied(403, "no_access", "You don't have access to that source.")
         w = self.svc.ws.get(s["workspace"])
         started = time.perf_counter()
         if w["kind"] == "system":
             # F25: a partner's step sees only the shared tools (fixed inputs are added by Systems.call)
-            return self._system_step(who, s, self.svc.view(who, s["workspace"], w), question, op, dep, fixed, started)
+            return self._system_step(who, s, self.svc.view(who, s["workspace"], w), question, dep, fixed, started)
+        matching = bool(ops & {"join", "filter"})
         meta = self.svc.view(who, s["workspace"], w)["meta"]  # F25: a partner's step plans on the agreement's view only
         inner: list = []
         if fixed:
@@ -778,7 +1282,7 @@ class Orchestrator:
             if res.clarify or res.unlock or not res.plan:
                 raise Stop("clarify", f"for “{s['question']}”: {res.clarify or 'no plan'}")
             plan = dict(res.plan)
-            if op in ("join", "filter") and plan.get("metrics") and not plan.get("group_by") and not plan.get("time_grain"):
+            if matching and plan.get("metrics") and not plan.get("group_by") and not plan.get("time_grain"):
                 # one total can't be matched to anything: group by the column the question names as the key
                 hint = key_hint(meta, question)
                 if not hint:
@@ -792,12 +1296,12 @@ class Orchestrator:
             model = next((t.get("how") for t in reversed(inner) if t.get("step") == "plan"), res.planner)
             if problem := across_years(meta, plan, question):
                 raise Stop("clarify", problem)
-            if op in ("join", "filter") and not ({float(plan.get("limit") or 0)} & numbers(s["question"])):
+            if matching and not ({float(plan.get("limit") or 0)} & numbers(s["question"])):
                 plan["limit"] = MAX_ROWS  # every key is needed to match: the default 100-row page isn't enough
         from .query import compile_plan, run
         compiled = compile_plan(plan, meta, who.scopes.get(s["workspace"]))  # the person's row rules, every time
         result = self.svc._mask(s["workspace"], meta, run(self.svc.ws.url(s["workspace"]), compiled))
-        if result["capped"] and op in ("join", "filter"):
+        if result["capped"] and matching:
             raise Stop("clarify", f"“{s['question']}” returned more than {plan.get('limit')} rows, so LinkIQ can't match every "
                                   "key. Narrow it down (a year, a filter).")
         rec = {"id": s["id"], "workspace": s["workspace"], "label": s["label"], "kind": w["kind"], "question": s["question"],
@@ -808,23 +1312,43 @@ class Orchestrator:
                "ms": round((time.perf_counter() - started) * 1000), "trace": inner}
         return {"columns": result["columns"], "rows": result["rows"], "masked": result.get("masked") or []}, rec
 
-    def _system_step(self, who, s, w, question, op, dep, fixed, started):
+    def _system_step(self, who, s, w, question, dep, fixed, started):
         from .systems import grounded
         inner: list = []
         values = ""
-        if dep is not None:  # an earlier step's values may be inputs here (and count as grounded)
-            vals = list(dict.fromkeys(str(r[c]) for r in dep["rows"] for c in dep["columns"]
-                                      if isinstance(r.get(c), str) and c not in dep.get("masked", [])))[:30]
-            values = ", ".join(vals)
+        if dep is not None:  # an earlier step's values (text, dates) may be inputs here (and count as grounded)
+            vals = []
+            for r in dep["rows"]:
+                for c in dep["columns"]:
+                    v = r.get(c)
+                    if c in dep.get("masked", []):
+                        continue
+                    if isinstance(v, (dt.datetime, dt.date)):
+                        v = v.isoformat()[:10]
+                    if isinstance(v, str):
+                        vals.append(v)
+            values = ", ".join(list(dict.fromkeys(vals))[:30])
+        frm, to = s.get("rate") or (None, None)
         if fixed:
             name, args, model = fixed["tool"]["name"], fixed["tool"]["arguments"], "the stored call"
         else:
-            p = self.svc.systems.plan(w, s["question"] + (f" (values: {values})" if values else ""), inner)
+            sub = s["question"]
+            if frm and not (re.search(rf"\b{frm}\b", sub) and re.search(rf"\b{to}\b", sub)):
+                sub += f" from {frm} to {to}"
+            p = self.svc.systems.plan(w, sub + (f" (values: {values})" if values else ""), inner)
             if p["kind"] != "call":
                 raise Stop("clarify", f"for “{s['question']}”: {p.get('message') or 'no tool fits'}")
-            name, args = p["tool"]["name"], p["arguments"]
+            name, args = p["tool"]["name"], dict(p["arguments"])
             props = (p["tool"].get("input_schema") or {}).get("properties") or {}
-            loose = [k for k, v in args.items() if not grounded(v, f"{question} {values}", props.get(k))]
+            if frm:  # the currencies are settled from the question (or the column names): they fill the rate inputs
+                for k, spec in props.items():
+                    if FROM_ARG.match(k):
+                        args[k] = frm
+                    elif TO_ARG.match(k):
+                        args[k] = [to] if (spec or {}).get("type") == "array" else to
+                inner.append({"step": "currency", "how": "rate inputs set from the settled currencies", "result": f"{frm} → {to}"})
+            ground = f"{question} {values}" + (f" from {frm} to {to}" if frm else "")
+            loose = [k for k, v in args.items() if not grounded(v, ground, props.get(k))]
             if loose:  # grounded in the sub-question isn't enough: the person's own question must say it
                 raise Stop("clarify", f"{', '.join(loose)} for {p['tool']['title']} isn't in your question, so LinkIQ won't guess it.")
             model = next((t.get("how") for t in reversed(inner) if t.get("step") == "plan"), "tool")
@@ -847,7 +1371,7 @@ class Orchestrator:
             sources[s["workspace"]] = self.svc.ws.get(s["workspace"])
         fixed = {r["id"]: r for r in stored.get("steps") or []}  # plans compiled again: today's row rules apply
         try:
-            return self.execute(who, dag, stored["question"], sources, [], fixed)
+            return self.execute(who, dag, stored.get("interpreted") or stored["question"], sources, [], fixed)
         except Stop as stop:
             raise Denied(409, "changed", f"This answer can't be recomputed now: {stop.message}") from None
 
