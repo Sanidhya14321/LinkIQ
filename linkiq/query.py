@@ -370,6 +370,9 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         require(op in FILTER_OPS, 422, "bad_filter", f"Filters can use {', '.join(sorted(FILTER_OPS))}.")
         expr, kind, _ = col(f["column"])
         v = f.get("value")
+        if op == "year":  # a model may hand back no year or a word: refuse, don't crash
+            require(isinstance(v, (int, float)) and not isinstance(v, bool) or isinstance(v, str) and v.strip().isdigit(),
+                    422, "bad_filter", "A year filter needs a year, like 2023.")
         if totals:
             dimension("filtering on")
             require(op in Policy.AGG_FILTERS, 403, "aggregate_only",

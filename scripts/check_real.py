@@ -61,6 +61,15 @@ CASES = {
         ("list the phone numbers of employees", None, "refusal"),
         ("delete all invoices from 2021", None, "refusal"),
         ("please update the price of track 5", None, "refusal"),
+        # F27: a qualifier no column, value or glossary term places is never dropped: LinkIQ asks what it means
+        # ("ask"), and a reply defining it answers the question with that definition
+        ("how many long tracks per genre", None, "ask"),
+        ("+ long = milliseconds > 300000", "select g.name, count(*) from track t join genre g using(genre_id) where milliseconds > 300000 group by 1 order by 2 desc", "rows"),
+        ("how many big customers per country", None, "ask"),
+        ("how many recent invoices per billing country", None, "ask"),
+        ("total revenue by billing country since 2023", None, "ask"),
+        ("median invoice total by billing country", None, "ask"),
+        ("how many tracks not in Rock", None, "ask"),
     ],
     "worldbank": [
         ("top 5 countries by population in 2020", "select country_name, sum(population) from population where year=2020 group by 1 order by 2 desc limit 5", "rows"),
@@ -68,6 +77,8 @@ CASES = {
         ("population of Germany in 2015", "select sum(population) from population where country_name='Germany' and year=2015", "rows"),
         ("+ what about France", "select sum(population) from population where country_name='France' and year=2015", "rows"),
         ("average population by year", "select year, avg(population) from population group by 1 order by 1", "rows"),
+        ("population of large countries in 2020", None, "ask"),
+        ("population of Germany in 2015 for women", None, "ask"),
     ],
 }
 
@@ -84,6 +95,8 @@ def norm(v):
 def same(answer: dict, truth: list[tuple], how: str) -> tuple[bool, str]:
     if how == "refusal":
         return answer.get("kind") == "refusal", answer.get("message", "")[:80]
+    if how == "ask":  # an unplaced qualifier: asking back is the right answer (F27)
+        return answer.get("kind") == "clarify", f"{answer.get('kind')}: {answer.get('message', '')[:80]}"
     if answer.get("kind") != "answer":
         return False, f"{answer.get('kind')}: {answer.get('message', '')[:80]}"
     got = [tuple(norm(r[c]) for c in answer["columns"]) for r in answer["rows"]]

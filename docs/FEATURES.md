@@ -396,7 +396,7 @@ SQLite file: 28 correct, 1 asked back, 0 wrong.
   200 MB SQLite); the source URL is stored encrypted and shown without its query string (a Sheet's id is shortened).
 
 ### F27. LinkIQ adapts to each source
-**Status:** done (2026-12-11): `make check-adapt` 21/21 on SIE Cloud (`eval/adapt.json`): self-test Chinook 39/40, World Bank 15/15, Northwind 40/40, 0 wrong, every stored pair re-run; two glossary terms fix wrong answers; held-out Northwind 40/41 before and after the self-test, 0 wrong.
+**Status:** done (2026-12-11): `make check-adapt` 29/29 on SIE Cloud and 25/25 with SIE off (`eval/adapt.json`): self-test Chinook 49/50, World Bank 31/31, Northwind 49/50, 0 wrong, every stored pair re-run, run concurrently (Chinook 565 s -> 54-155 s, Northwind 408 s -> 109-281 s); unplaced qualifiers asked back and answered through the glossary (owner saves, analyst suggests); held-out Northwind 43/44 before and after the self-test, 0 wrong; `check_real` 43/43 and `check_northwind` 53/54 with 9 + 10 new must-ask-back cases.
 - **What:** every database and dataset gets its own quality loop. (1) A **self-test** on connect (background thread,
   billed to "self-test (background)"): 30-50 questions written from the source's schema and profiled values (counts
   and totals by its categories, top-N, by year, in a year, for a value, above a threshold, its glossary terms, plus a
@@ -408,7 +408,17 @@ SQLite file: 28 correct, 1 asked back, 0 wrong.
   and typed columns become suggestions) and edited by owners. The planner places terms before its general rules; a
   question that names a term is never answered without it. (3) **Learning from use**: clarification choices and
   helpful answers are recorded with who taught them; reused phrasings are recorded; the owner can remove any.
+  (4) **Every word placed** (`planner.loose_words`): each content word of a question must be placed by the plan (a
+  table it reads or joins through, a column or its type, a value, a number it uses, a money word over a measure, a
+  phrase resolved by meaning, a glossary term) or be a function word. A qualifier nothing places ("long tracks",
+  "recent orders", "since 1997", "not discontinued", "median") goes to the small LLM flagged, and if its plan doesn't
+  place it either, LinkIQ asks "What counts as a long track?" with a form. A reply such as `long = milliseconds >
+  300000` answers with that definition; owners can save it as a term, others as a suggestion (inactive until an owner
+  turns it on). Remembered plans are reused only when they place the new question's extra words.
+  The self-test asks its questions concurrently (bounded pool, `LINKIQ_SELFTEST_WORKERS`, contextvars copied so every
+  call is billed to it) and SIE encodes and rerank scores are cached per model.
 - **API:** `GET/POST /api/workspaces/{ws}/selftest`, `GET/PUT /api/workspaces/{ws}/glossary`,
+  `POST /api/workspaces/{ws}/glossary/suggestions` (keep a definition: owners save, others suggest),
   `GET /api/workspaces/{ws}/learned`, `DELETE /api/workspaces/{ws}/learned/{id}`. UI: the **Quality** page.
 - **SIE:** encode + score (routing, examples), extract (filters, slots), chat (paraphrases, LLM tier) per question.
 - **Prove:** `make check-adapt` (`eval/adapt.json`): scores on Chinook, World Bank and Northwind, every stored pair

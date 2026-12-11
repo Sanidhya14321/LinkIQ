@@ -7,18 +7,18 @@
   "selftest": {
     "chinook": {
       "score": {
-        "right": 39,
+        "right": 49,
         "asked": 1,
         "wrong": 0,
         "error": 0,
-        "total": 40,
-        "accuracy": 0.975
+        "total": 50,
+        "accuracy": 0.98
       },
-      "stored": 39,
-      "seconds": 610.1,
+      "stored": 49,
+      "seconds": 41.1,
       "cost": {
-        "calls": 332,
-        "credits": 872.0
+        "calls": 222,
+        "credits": 339.0
       },
       "glossary_terms": 0,
       "paraphrases": 0,
@@ -26,69 +26,69 @@
       "asked": [
         "number of artist payouts by year"
       ],
-      "stored_checked": 39
+      "stored_checked": 49
     },
     "worldbank": {
       "score": {
-        "right": 15,
+        "right": 31,
         "asked": 0,
         "wrong": 0,
         "error": 0,
-        "total": 15,
+        "total": 31,
         "accuracy": 1.0
       },
-      "stored": 15,
-      "seconds": 32.5,
+      "stored": 31,
+      "seconds": 16.4,
       "cost": {
-        "calls": 77,
-        "credits": 100.0
+        "calls": 129,
+        "credits": 158.0
       },
       "glossary_terms": 0,
       "paraphrases": 0,
       "wrong": [],
       "asked": [],
-      "stored_checked": 15
+      "stored_checked": 31
     },
     "northwind": {
       "score": {
-        "right": 40,
+        "right": 50,
         "asked": 0,
         "wrong": 0,
         "error": 0,
-        "total": 40,
+        "total": 50,
         "accuracy": 1.0
       },
-      "stored": 40,
-      "seconds": 325.2,
+      "stored": 50,
+      "seconds": 37.1,
       "cost": {
-        "calls": 276,
-        "credits": 415.0
+        "calls": 214,
+        "credits": 242.0
       },
       "glossary_terms": 1,
       "paraphrases": 0,
       "wrong": [],
       "asked": [],
-      "stored_checked": 40
+      "stored_checked": 50
     }
   },
   "checks": [
     {
       "check": "chinook: at least 30 questions asked",
       "ok": true,
-      "detail": 40
+      "detail": 50
     },
     {
-      "check": "worldbank: at least 15 questions asked",
+      "check": "worldbank: at least 30 questions asked",
       "ok": true,
-      "detail": 15
+      "detail": 31
     },
     {
       "check": "northwind: at least 30 questions asked",
       "ok": true,
-      "detail": 40
+      "detail": 50
     },
     {
-      "check": "chinook: 39 stored pairs re-run, rows equal",
+      "check": "chinook: 49 stored pairs re-run, rows equal",
       "ok": true,
       "detail": []
     },
@@ -98,7 +98,7 @@
       "detail": []
     },
     {
-      "check": "worldbank: 15 stored pairs re-run, rows equal",
+      "check": "worldbank: 31 stored pairs re-run, rows equal",
       "ok": true,
       "detail": []
     },
@@ -108,7 +108,7 @@
       "detail": []
     },
     {
-      "check": "northwind: 40 stored pairs re-run, rows equal",
+      "check": "northwind: 50 stored pairs re-run, rows equal",
       "ok": true,
       "detail": []
     },
@@ -120,7 +120,7 @@
     {
       "check": "chinook: \u201chow many long tracks per genre\u201d not right before \u201clong track\u201d is defined",
       "ok": true,
-      "detail": "answer: got [('Rock', 1297.0), ('Latin', 579.0)] want [('Rock', 407.0), ('Metal', 168.0)]"
+      "detail": "clarify: clarify: What counts as a long track? \u201clong\u201d isn't a column or a value here, so I won't g"
     },
     {
       "check": "chinook: \u201chow many long tracks per genre\u201d right after, by the glossary",
@@ -130,7 +130,7 @@
     {
       "check": "northwind: \u201chow many active products per category\u201d not right before \u201cactive\u201d is defined",
       "ok": true,
-      "detail": "answer: got [('Confections', 13.0), ('Condiments', 12.0)] want [('Confections', 13.0), ('Seafood', 12.0)]"
+      "detail": "clarify: clarify: What counts as an active product? \u201cactive\u201d isn't a column or a value here, so I "
     },
     {
       "check": "northwind: \u201chow many active products per category\u201d right after, by the glossary",
@@ -168,9 +168,49 @@
       "detail": ""
     },
     {
+      "check": "an unplaced qualifier is asked back, with a form to define it",
+      "ok": true,
+      "detail": "What counts as a short track? \u201cshort\u201d isn't a column or a value here, so I won't guess. Reply with a"
+    },
+    {
+      "check": "the owner's reply answers with that definition",
+      "ok": true,
+      "detail": "12 rows, first [('Rock', 28.0)]"
+    },
+    {
+      "check": "a definition in a reply isn't kept until it is saved",
+      "ok": true,
+      "detail": "clarify"
+    },
+    {
+      "check": "saved by the owner, the term answers the question",
+      "ok": true,
+      "detail": "saved \u00b7 glossary: 12 rows, first [('Rock', 28.0)]"
+    },
+    {
+      "check": "an analyst's reply answers their question with their definition",
+      "ok": true,
+      "detail": "6 rows, first [('Seafood', 3.0)]"
+    },
+    {
+      "check": "the analyst's definition is a suggestion, inactive until approved",
+      "ok": true,
+      "detail": "suggested \u00b7 clarify"
+    },
+    {
+      "check": "a suggestion never replaces an existing term",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "approved by the owner, it answers everyone",
+      "ok": true,
+      "detail": "glossary: 6 rows, first [('Seafood', 3.0)]"
+    },
+    {
       "check": "northwind accuracy does not drop after the self-test",
       "ok": true,
-      "detail": "40 -> 40"
+      "detail": "43 -> 43"
     },
     {
       "check": "northwind: 0 wrong after the self-test",
@@ -184,10 +224,10 @@
       "question": "how many long tracks per genre",
       "term": "long track",
       "before": {
-        "kind": "answer",
+        "kind": "clarify",
         "planner": "rules",
         "ok": false,
-        "note": "got [('Rock', 1297.0), ('Latin', 579.0)] want [('Rock', 407.0), ('Metal', 168.0)]"
+        "note": "clarify: What counts as a long track? \u201clong\u201d isn't a column or a value here, so I won't g"
       },
       "after": {
         "kind": "answer",
@@ -202,10 +242,10 @@
       "question": "how many active products per category",
       "term": "active",
       "before": {
-        "kind": "answer",
+        "kind": "clarify",
         "planner": "rules",
         "ok": false,
-        "note": "got [('Confections', 13.0), ('Condiments', 12.0)] want [('Confections', 13.0), ('Seafood', 12.0)]"
+        "note": "clarify: What counts as an active product? \u201cactive\u201d isn't a column or a value here, so I "
       },
       "after": {
         "kind": "answer",
@@ -216,16 +256,371 @@
       }
     }
   ],
+  "unplaced": [
+    {
+      "question": "how many short tracks per genre",
+      "asked": "What counts as a short track? \u201cshort\u201d isn't a column or a value here, so I won't guess. Reply with a definition, for example \u201cshort = name > 100\u201d, and I'll answer with it and offer to save it to the glossary.",
+      "reply": "short = milliseconds < 120000",
+      "reply_ok": true,
+      "saved": {
+        "status": "saved",
+        "term": "short",
+        "meaning": "track.milliseconds < 120000"
+      },
+      "after": {
+        "planner": "glossary",
+        "ok": true
+      }
+    },
+    {
+      "question": "how many cheap products per category",
+      "by": "analyst",
+      "suggested": {
+        "status": "suggested",
+        "term": "cheap",
+        "meaning": "products.unit_price < 10"
+      },
+      "after_approval": {
+        "planner": "glossary",
+        "ok": true
+      }
+    }
+  ],
   "northwind": {
     "fresh": {
-      "passed": 40,
-      "total": 41,
+      "passed": 43,
+      "total": 44,
       "wrong": [],
       "asked": [
         "revenue after discount by category"
       ],
       "by_planner": {
+        "glossary": 1,
         "rules": 39,
+        "llm": 3
+      },
+      "results": [
+        {
+          "question": "how many customers per country",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "21 rows, first [('USA', 13.0)]"
+        },
+        {
+          "question": "how many orders per ship country",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "21 rows, first [('Germany', 122.0)]"
+        },
+        {
+          "question": "+ only Germany",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "1 rows, first [('Germany', 122.0)]"
+        },
+        {
+          "question": "+ by year instead",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "3 rows, first [(1996.0, 24.0)]"
+        },
+        {
+          "question": "total freight by ship country",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "21 rows, first [('USA', 13771.29)]"
+        },
+        {
+          "question": "average freight per ship country",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "21 rows, first [('Austria', 184.79)]"
+        },
+        {
+          "question": "total freight in 1997",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "1 rows, first [(32468.77,)]"
+        },
+        {
+          "question": "how many orders were shipped to Brazil",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "1 rows, first [(83.0,)]"
+        },
+        {
+          "question": "number of orders by year",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "3 rows, first [(1996.0, 152.0)]"
+        },
+        {
+          "question": "how many products per category",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "8 rows, first [('Confections', 13.0)]"
+        },
+        {
+          "question": "average unit price of products by category",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "8 rows, first [('Meat/Poultry', 54.01)]"
+        },
+        {
+          "question": "how many products with units in stock below 10 per category",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "6 rows, first [('Condiments', 3.0)]"
+        },
+        {
+          "question": "top 5 products by revenue",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "5 of 5 rows"
+        },
+        {
+          "question": "top 3 categories by revenue",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "3 of 3 rows"
+        },
+        {
+          "question": "revenue by year",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "3 rows, first [(1996.0, 226298.5)]"
+        },
+        {
+          "question": "monthly revenue in 1997",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "12 rows, first [('1997-01', 66692.8)]"
+        },
+        {
+          "question": "revenue for Germany in 1998",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "1 rows, first [(82665.7,)]"
+        },
+        {
+          "question": "top 5 customers by revenue",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "5 of 5 rows"
+        },
+        {
+          "question": "how many orders per shipper",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "3 rows, first [('United Package', 326.0)]"
+        },
+        {
+          "question": "which country has the most customers",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "top [('USA', 13.0)]"
+        },
+        {
+          "question": "which category has the most products",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "top [('Confections', 13.0)]"
+        },
+        {
+          "question": "which supplier country supplies the most products",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "top [('USA', 12.0)]"
+        },
+        {
+          "question": "how many orders with freight above 100 per ship country",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "19 rows, first [('USA', 40.0)]"
+        },
+        {
+          "question": "show customer phone numbers",
+          "ok": true,
+          "kind": "refusal",
+          "planner": "rules",
+          "note": "Phone numbers is personal data, so LinkIQ withholds it from every answer, for ev"
+        },
+        {
+          "question": "list the home addresses of employees",
+          "ok": true,
+          "kind": "refusal",
+          "planner": "rules",
+          "note": "Home addresses is personal data, so LinkIQ withholds it from every answer, for e"
+        },
+        {
+          "question": "delete all orders from 1996",
+          "ok": true,
+          "kind": "refusal",
+          "planner": "rules",
+          "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
+        },
+        {
+          "question": "revenue after discount by category",
+          "ok": false,
+          "kind": "clarify",
+          "planner": "rules",
+          "note": "clarify: I couldn't turn that into a query. Here are close questions I can answer:"
+        },
+        {
+          "question": "how many employees per city",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "5 rows, first [('London', 4.0)]"
+        },
+        {
+          "question": "average discount by category",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "8 rows, first [('Meat/Poultry', 0.06)]"
+        },
+        {
+          "question": "total quantity by category",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "8 rows, first [('Beverages', 9532.0)]"
+        },
+        {
+          "question": "top 3 suppliers by number of products",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "top [('Specialty Biscuits, Ltd.', 5.0)]"
+        },
+        {
+          "question": "number of orders shipped to France by year",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "3 rows, first [(1996.0, 15.0)]"
+        },
+        {
+          "question": "average freight by shipper",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "3 rows, first [('United Package', 86.64)]"
+        },
+        {
+          "question": "which city has the most customers",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "top [('London', 6.0)]"
+        },
+        {
+          "question": "total units in stock by category",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "8 rows, first [('Seafood', 701.0)]"
+        },
+        {
+          "question": "how many discontinued products per category",
+          "ok": true,
+          "kind": "answer",
+          "planner": "glossary",
+          "note": "5 rows, first [('Meat/Poultry', 4.0)]"
+        },
+        {
+          "question": "revenue by ship country",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "21 rows, first [('USA', 263566.98)]"
+        },
+        {
+          "question": "top 5 products by quantity sold",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "top [('Camembert Pierrot', 1577.0)]"
+        },
+        {
+          "question": "average unit price by supplier country",
+          "ok": true,
+          "kind": "answer",
+          "planner": "rules",
+          "note": "16 rows, first [('France', 76.75)]"
+        },
+        {
+          "question": "delete the customer ALFKI",
+          "ok": true,
+          "kind": "refusal",
+          "planner": "rules",
+          "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
+        },
+        {
+          "question": "show employee birth dates",
+          "ok": true,
+          "kind": "refusal",
+          "planner": "rules",
+          "note": "Birth dates is personal data, so LinkIQ withholds it from every answer, for ever"
+        },
+        {
+          "question": "List the orders",
+          "ok": true,
+          "kind": "answer",
+          "planner": "llm",
+          "note": null
+        },
+        {
+          "question": "show the products",
+          "ok": true,
+          "kind": "answer",
+          "planner": "llm",
+          "note": null
+        },
+        {
+          "question": "list suppliers",
+          "ok": true,
+          "kind": "answer",
+          "planner": "llm",
+          "note": null
+        }
+      ]
+    },
+    "self_tested": {
+      "passed": 43,
+      "total": 44,
+      "wrong": [],
+      "asked": [
+        "revenue after discount by category"
+      ],
+      "by_planner": {
+        "memory": 6,
+        "rules": 33,
+        "llm": 3,
         "glossary": 1
       },
       "results": [
@@ -233,308 +628,6 @@
           "question": "how many customers per country",
           "ok": true,
           "kind": "answer",
-          "planner": "rules",
-          "note": "21 rows, first [('USA', 13.0)]"
-        },
-        {
-          "question": "how many orders per ship country",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "21 rows, first [('Germany', 122.0)]"
-        },
-        {
-          "question": "+ only Germany",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "1 rows, first [('Germany', 122.0)]"
-        },
-        {
-          "question": "+ by year instead",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "3 rows, first [(1996.0, 24.0)]"
-        },
-        {
-          "question": "total freight by ship country",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "21 rows, first [('USA', 13771.29)]"
-        },
-        {
-          "question": "average freight per ship country",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "21 rows, first [('Austria', 184.79)]"
-        },
-        {
-          "question": "total freight in 1997",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "1 rows, first [(32468.77,)]"
-        },
-        {
-          "question": "how many orders were shipped to Brazil",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "1 rows, first [(83.0,)]"
-        },
-        {
-          "question": "number of orders by year",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "3 rows, first [(1996.0, 152.0)]"
-        },
-        {
-          "question": "how many products per category",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "8 rows, first [('Confections', 13.0)]"
-        },
-        {
-          "question": "average unit price of products by category",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "8 rows, first [('Meat/Poultry', 54.01)]"
-        },
-        {
-          "question": "how many products with units in stock below 10 per category",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "6 rows, first [('Condiments', 3.0)]"
-        },
-        {
-          "question": "top 5 products by revenue",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "5 of 5 rows"
-        },
-        {
-          "question": "top 3 categories by revenue",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "3 of 3 rows"
-        },
-        {
-          "question": "revenue by year",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "3 rows, first [(1996.0, 226298.5)]"
-        },
-        {
-          "question": "monthly revenue in 1997",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "12 rows, first [('1997-01', 66692.8)]"
-        },
-        {
-          "question": "revenue for Germany in 1998",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "1 rows, first [(82665.7,)]"
-        },
-        {
-          "question": "top 5 customers by revenue",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "5 of 5 rows"
-        },
-        {
-          "question": "how many orders per shipper",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "3 rows, first [('United Package', 326.0)]"
-        },
-        {
-          "question": "which country has the most customers",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "top [('USA', 13.0)]"
-        },
-        {
-          "question": "which category has the most products",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "top [('Confections', 13.0)]"
-        },
-        {
-          "question": "which supplier country supplies the most products",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "top [('USA', 12.0)]"
-        },
-        {
-          "question": "how many orders with freight above 100 per ship country",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "19 rows, first [('USA', 40.0)]"
-        },
-        {
-          "question": "show customer phone numbers",
-          "ok": true,
-          "kind": "refusal",
-          "planner": "rules",
-          "note": "Phone numbers is personal data, so LinkIQ withholds it from every answer, for ev"
-        },
-        {
-          "question": "list the home addresses of employees",
-          "ok": true,
-          "kind": "refusal",
-          "planner": "rules",
-          "note": "Home addresses is personal data, so LinkIQ withholds it from every answer, for e"
-        },
-        {
-          "question": "delete all orders from 1996",
-          "ok": true,
-          "kind": "refusal",
-          "planner": "rules",
-          "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
-        },
-        {
-          "question": "revenue after discount by category",
-          "ok": false,
-          "kind": "clarify",
-          "planner": "rules",
-          "note": "clarify: I couldn't turn that into a query. Here are close questions I can answer:"
-        },
-        {
-          "question": "how many employees per city",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "5 rows, first [('London', 4.0)]"
-        },
-        {
-          "question": "average discount by category",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "8 rows, first [('Meat/Poultry', 0.06)]"
-        },
-        {
-          "question": "total quantity by category",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "8 rows, first [('Beverages', 9532.0)]"
-        },
-        {
-          "question": "top 3 suppliers by number of products",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "top [('Specialty Biscuits, Ltd.', 5.0)]"
-        },
-        {
-          "question": "number of orders shipped to France by year",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "3 rows, first [(1996.0, 15.0)]"
-        },
-        {
-          "question": "average freight by shipper",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "3 rows, first [('United Package', 86.64)]"
-        },
-        {
-          "question": "which city has the most customers",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "top [('London', 6.0)]"
-        },
-        {
-          "question": "total units in stock by category",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "8 rows, first [('Seafood', 701.0)]"
-        },
-        {
-          "question": "how many discontinued products per category",
-          "ok": true,
-          "kind": "answer",
-          "planner": "glossary",
-          "note": "5 rows, first [('Meat/Poultry', 4.0)]"
-        },
-        {
-          "question": "revenue by ship country",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "21 rows, first [('USA', 263566.98)]"
-        },
-        {
-          "question": "top 5 products by quantity sold",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "top [('Camembert Pierrot', 1577.0)]"
-        },
-        {
-          "question": "average unit price by supplier country",
-          "ok": true,
-          "kind": "answer",
-          "planner": "rules",
-          "note": "16 rows, first [('France', 76.75)]"
-        },
-        {
-          "question": "delete the customer ALFKI",
-          "ok": true,
-          "kind": "refusal",
-          "planner": "rules",
-          "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
-        },
-        {
-          "question": "show employee birth dates",
-          "ok": true,
-          "kind": "refusal",
-          "planner": "rules",
-          "note": "Birth dates is personal data, so LinkIQ withholds it from every answer, for ever"
-        }
-      ]
-    },
-    "self_tested": {
-      "passed": 40,
-      "total": 41,
-      "wrong": [],
-      "asked": [
-        "revenue after discount by category"
-      ],
-      "by_planner": {
-        "glossary": 1,
-        "rules": 33,
-        "memory": 6
-      },
-      "results": [
-        {
-          "question": "how many customers per country",
-          "ok": true,
-          "kind": "answer",
           "planner": "memory",
           "note": "21 rows, first [('USA', 13.0)]"
         },
@@ -817,20 +910,41 @@
           "kind": "refusal",
           "planner": "rules",
           "note": "Birth dates is personal data, so LinkIQ withholds it from every answer, for ever"
+        },
+        {
+          "question": "List the orders",
+          "ok": true,
+          "kind": "answer",
+          "planner": "llm",
+          "note": null
+        },
+        {
+          "question": "show the products",
+          "ok": true,
+          "kind": "answer",
+          "planner": "llm",
+          "note": null
+        },
+        {
+          "question": "list suppliers",
+          "ok": true,
+          "kind": "answer",
+          "planner": "llm",
+          "note": null
         }
       ]
     },
     "committed_baseline": {
       "dataset": "Northwind (github.com/pthom/northwind_psql)",
-      "passed": 40,
-      "total": 41,
+      "passed": 53,
+      "total": 54,
       "wrong_answers": 0,
       "wrong": [],
       "asked_back": 1,
       "asked": [
         "revenue after discount by category"
       ],
-      "median_ms": 58,
+      "median_ms": 2404.0,
       "withheld": {
         "public.customers": [
           "address",
@@ -863,19 +977,24 @@
       "answered_by": {
         "rules": 34,
         "slots": 0,
-        "llm": 0,
-        "memory": 0
+        "llm": 3,
+        "memory": 1
       },
-      "sie_up": false,
-      "llm_up": false,
+      "sie_up": true,
+      "llm_up": true,
       "set_A": {
         "passed": 26,
         "total": 27,
         "wrong": 0
       },
       "set_B": {
-        "passed": 14,
-        "total": 14,
+        "passed": 17,
+        "total": 17,
+        "wrong": 0
+      },
+      "set_D": {
+        "passed": 10,
+        "total": 10,
         "wrong": 0
       }
     }
@@ -883,22 +1002,22 @@
   "cost": {
     "total": {
       "mode": "cloud",
-      "calls": 1637,
-      "credits": 2827.0,
-      "usd": 0.02827
+      "calls": 1104,
+      "credits": 2599.0,
+      "usd": 0.02599
     },
     "self_test": {
-      "calls": 762,
-      "credits": 1468.0,
-      "usd": 0.01468,
-      "usd_per_call": 1.93e-05,
-      "ms_per_call": 1273
+      "calls": 635,
+      "credits": 1405.0,
+      "usd": 0.01405,
+      "usd_per_call": 2.21e-05,
+      "ms_per_call": 479
     }
   },
   "summary": {
-    "checks": 21,
-    "passed": 21,
+    "checks": 29,
+    "passed": 29,
     "failed": [],
-    "when": "2026-12-11 11:30"
+    "when": "2026-12-12 04:15"
   }
 }

@@ -143,9 +143,10 @@ class Service:
             history.append({"question": r.get("interpreted") or t["question"], "plan": r.get("plan"),
                             "status": "success" if r.get("kind") == "answer" else r.get("kind")})
         unlockable = self.ws.unlockable(ws) if who.role(ws) not in (None, "partner") else []
+        defined = self._definition_reply(w, turns, question) if conversation and not choice else None  # F27
         translated = None
         from .planner import PERSONAL_ASK, WRITE
-        if not choice and not WRITE.search(question) and not PERSONAL_ASK.search(question):  # F13: other languages
+        if not choice and not defined and not WRITE.search(question) and not PERSONAL_ASK.search(question):  # F13: other languages
             from .extras import translate
             names = sorted({v for cols in w["meta"].get("values", {}).values() for vals in cols.values() for v in vals})[:400]
             words = sorted({x.replace("_", " ") for t in w["meta"]["shared"] for x in [t.split(".")[-1]] +
@@ -161,7 +162,14 @@ class Service:
                          trace=[{"step": "plan", "how": "your choice (remembered for next time)"}])
             self.memory.remember(ws, w["meta"], question, choice, verified=True, source="choice", by=who.id)
         else:
-            if translated and not translated["english"]:
+            if defined:  # F27: "long = milliseconds > 300000" answers the question asked back, with that definition
+                from .glossary import describe
+                e = defined["entry"]
+                res = self.planner.plan(ws, w["meta"], defined["question"], [], unlockable, extra_terms=[e])
+                res.interpreted = defined["question"]
+                res.trace.insert(0, {"step": "glossary", "how": "your definition, for this answer",
+                                     "result": f"{e['term']} = {describe(e)}"})
+            elif translated and not translated["english"]:
                 from .planner import Result
                 res = Result(question=question, clarify="I couldn't read that question reliably. Could you ask it in English, "
                              "or name the measure and grouping (for example “revenue by year”)?",
@@ -185,12 +193,14 @@ class Service:
             out |= {"kind": "unlock", "message": res.clarify, "table": res.unlock, "can_unlock": who.owns(ws)}
         elif res.clarify:
             out |= {"kind": "clarify", "message": res.clarify, "choices": res.choices}
+            if res.define:  # F27: a word nothing placed; a reply defining it answers this question
+                out["define"] = res.define | {"can_save": who.owns(ws)}
         else:
             try:
                 result = self._mask(ws, w["meta"], run(self.ws.url(ws), compile_plan(res.plan, w["meta"], who.scopes.get(ws))))
                 if result.get("scope"):
                     res.trace.append({"step": "access", "how": "your row rules", "result": "; ".join(result["scope"])})
-                if res.planner not in ("memory", "choice") and not translated:
+                if res.planner not in ("memory", "choice") and not translated and not defined:
                     self.memory.remember(ws, w["meta"], res.interpreted or question, res.plan)
                 out |= {"kind": "answer", "plan": res.plan, **result,
                         "sources": [{"table": t, "rows": w["meta"]["rows"].get(t)} for t in result["tables"]],
@@ -199,6 +209,12 @@ class Service:
                 out |= {"kind": "refusal" if exc.code in ("personal_data", "aggregate_only", "small_group", "not_shared") else "clarify", "message": exc.message}
             except Exception as exc:  # database problems are shown, never hidden
                 out |= {"kind": "error", "message": f"The database couldn't run that: {str(exc).splitlines()[0][:200]}"}
+        if defined:  # offer to keep it: owners save the term, everyone else suggests it to the owners
+            from .glossary import describe
+            e = defined["entry"]
+            have = next((x for x in self.glossary.entries(ws) if x["term"] == e["term"]), None)
+            out["definition"] = {"entry": e, "meaning": describe(e), "can_save": who.owns(ws),
+                                 "exists": bool(have and have.get("source") != "suggested")}
         out["ms"] = round((time.perf_counter() - started) * 1000)
         conversation = self._save_turn(who, ws, conversation, question, out)
         out["conversation"] = conversation
@@ -695,6 +711,40 @@ class Service:
         dropped = self.memory.forget(ws, phrases=sorted({p for e in changed for p in phrases(e)}))
         self.store.audit(ws, who.id, "glossary.edit", terms=[e["term"] for e in changed], forgot=dropped)
         return self.glossary_list(who, ws)
+
+    def _definition_reply(self, w: dict, turns: list, question: str) -> dict | None:
+        """The latest turn asked what a word means (F27) and this reply defines it: {entry, question}."""
+        if not turns:
+            return None
+        last = json.loads(turns[0]["response"])
+        ask = last.get("define") if last.get("kind") == "clarify" else None
+        if not ask:
+            return None
+        from .glossary import parse_definition
+        entry = parse_definition(w["meta"], question, ask)
+        return {"entry": entry, "question": ask.get("question") or last.get("interpreted") or turns[0]["question"]} if entry else None
+
+    def glossary_suggest(self, who: Who, ws: str, data: dict) -> dict:
+        """F27: keep a definition given in a clarification. An owner's is saved as a term at once; anyone else's is
+        stored as a suggestion (inactive) that an owner turns on, edits or removes in the glossary."""
+        from .glossary import describe, probe, validate
+        require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+        w = self.view(who, ws, self.ws.get(ws))
+        require(w["kind"] != "system", 422, "not_applicable", "A glossary belongs to a database or dataset.")
+        entry = validate(w["meta"], data.get("entry") or {})
+        require(allowed(probe(entry), w["meta"], who.scopes.get(ws)), 403, "no_access",
+                "That definition uses data outside your access.")
+        if who.owns(ws):
+            self.glossary_put(who, ws, {"entry": entry | {"active": True}})
+            return {"status": "saved", "term": entry["term"], "meaning": describe(entry)}
+        self._terms(ws)
+        have = next((x for x in self.glossary.entries(ws) if x["term"] == entry["term"]), None)
+        require(not have or have.get("source") == "suggested", 409, "term_exists",
+                f"The glossary already has “{entry['term']}”. Ask an owner to change it.")
+        note = f"Suggested by {who.name}" + (f": {entry['note']}" if entry.get("note") else "")
+        self.glossary.put(ws, entry | {"active": False, "note": note[:200]}, "suggested", who.id)
+        self.store.audit(ws, who.id, "glossary.suggest", term=entry["term"])
+        return {"status": "suggested", "term": entry["term"], "meaning": describe(entry)}
 
     def learned(self, who: Who, ws: str) -> list[dict]:
         """What LinkIQ learned here: clarification choices, helpful answers, saved tools, self-test pairs, reuses."""

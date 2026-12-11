@@ -8,6 +8,9 @@
    products") are wrong or asked back before the owner defines it, and match hand-written SQL after.
 4. Learning from use: a clarification choice and a thumbs-up are recorded with who taught them; a reused phrasing
    is recorded; the owner removes an item.
+4b. Unplaced words: a qualifier nothing places ("short tracks", "cheap products") is asked back, never dropped; a
+   reply defining it answers with that definition; the owner saves it as a term; an analyst's definition becomes a
+   suggestion that changes nothing until an owner turns it on.
 5. Held-out Northwind (scripts/check_northwind.py cases): accuracy on a fresh workspace vs a self-tested one. It must
    not drop, and the self-tested one must have 0 wrong answers.
 Writes eval/adapt.json.
@@ -63,7 +66,12 @@ def northwind_pass(svc: Service, who, ws: str) -> dict:
         follow = question.startswith("+ ")
         answer = svc.ask(who, ws, question[2:] if follow else question, conv if follow else None)
         conv = answer["conversation"]
-        ok, note = same(answer, truth("northwind", sql) if sql else [], how)
+        if how == "listing":  # rows of that table, no measure (as in check_northwind)
+            plan = answer.get("plan") or {}
+            ok = answer.get("kind") == "answer" and not plan.get("metrics") and str(plan.get("table", "")).split(".")[-1] == sql
+            note = None if ok else f"plan {json.dumps(plan)[:120]}"
+        else:
+            ok, note = same(answer, truth("northwind", sql) if sql else [], how)
         results.append({"question": question, "ok": ok, "kind": answer.get("kind"), "planner": answer.get("planner"), "note": note})
     wrong = [r["question"] for r in results if not r["ok"] and r["kind"] == "answer"]
     return {"passed": sum(r["ok"] for r in results), "total": len(results), "wrong": wrong,
@@ -112,8 +120,7 @@ def main() -> int:
         for r in rep["results"]:
             if r["outcome"] in ("wrong", "error"):
                 print(f"      {r['outcome']}: {r['question']}  ({r.get('note')})")
-        need = 30 if len(wss.get(ws)["meta"]["shared"]) > 1 else 15  # World Bank is one table: fewer distinct questions
-        check(f"{key}: at least {need} questions asked", s["total"] >= need, s["total"])
+        check(f"{key}: at least 30 questions asked", s["total"] >= 30, s["total"])
 
     # 2. never a stored pair whose rows didn't match ------------------------------------------------------------------------
     print("\n2. stored pairs are all verified")
@@ -169,19 +176,77 @@ def main() -> int:
 
     # 4. learning from use ------------------------------------------------------------------------------------------------
     print("\n4. learning from use")
+    if not sie.ready():  # plan memory needs embeddings (SIE encode): nothing is learned while SIE is off
+        print("  skipped: SIE is off, so plan memory (and learning from use) is off too")
+    else:
+        ws = ids["chinook"]
+        plan = {"table": "invoice", "metrics": [{"op": "sum", "column": "total"}], "group_by": ["billing_country"], "filters": [], "limit": 100}
+        svc.ask(who, ws, "money per billing place", choice=plan)
+        svc.feedback(who, ws, "what each billing country paid", plan, True)
+        again = svc.ask(who, ws, "what each billing country paid")
+        items = {r["question"]: r for r in svc.learned(who, ws)}
+        check("a clarification choice is learned, with who chose it", items.get("money per billing place", {}).get("source") == "choice"
+              and items["money per billing place"]["learned_by"] == "Checker")
+        check("a helpful answer is learned", items.get("what each billing country paid", {}).get("source") == "helpful")
+        check("reusing it is recorded", again.get("planner") == "memory" and items["what each billing country paid"]["reused"] >= 1,
+              again.get("planner"))
+        svc.forget_learned(who, ws, items["money per billing place"]["id"])
+        check("the owner removes a learned item", "money per billing place" not in {r["question"] for r in svc.learned(who, ws)})
+
+    # 4b. unplaced words: ask back, define in the reply, save (owner) or suggest (analyst) ----------------------------------
+    print("\n4b. unplaced words")
+    out["unplaced"] = []
     ws = ids["chinook"]
-    plan = {"table": "invoice", "metrics": [{"op": "sum", "column": "total"}], "group_by": ["billing_country"], "filters": [], "limit": 100}
-    svc.ask(who, ws, "money per billing place", choice=plan)
-    svc.feedback(who, ws, "what each billing country paid", plan, True)
-    again = svc.ask(who, ws, "what each billing country paid")
-    items = {r["question"]: r for r in svc.learned(who, ws)}
-    check("a clarification choice is learned, with who chose it", items.get("money per billing place", {}).get("source") == "choice"
-          and items["money per billing place"]["learned_by"] == "Checker")
-    check("a helpful answer is learned", items.get("what each billing country paid", {}).get("source") == "helpful")
-    check("reusing it is recorded", again.get("planner") == "memory" and items["what each billing country paid"]["reused"] >= 1,
-          again.get("planner"))
-    svc.forget_learned(who, ws, items["money per billing place"]["id"])
-    check("the owner removes a learned item", "money per billing place" not in {r["question"] for r in svc.learned(who, ws)})
+    short_sql = ("select g.name, count(*) from track t join genre g using(genre_id) where milliseconds < 120000 "
+                 "group by 1 order by 2 desc")
+    asked = svc.ask(who, ws, "how many short tracks per genre")
+    check("an unplaced qualifier is asked back, with a form to define it",
+          asked.get("kind") == "clarify" and (asked.get("define") or {}).get("word") == "short", asked.get("message", "")[:100])
+    reply = svc.ask(who, ws, "short = milliseconds < 120000", asked["conversation"])
+    ok, note = same(reply, truth("chinook", short_sql), "rows")
+    check("the owner's reply answers with that definition", ok and (reply.get("definition") or {}).get("can_save"), note)
+    again = svc.ask(who, ws, "how many short tracks per genre")
+    check("a definition in a reply isn't kept until it is saved", again.get("kind") == "clarify", again.get("kind"))
+    saved = svc.glossary_suggest(who, ws, {"entry": reply["definition"]["entry"]})
+    after = svc.ask(who, ws, "how many short tracks per genre")
+    ok, note = same(after, truth("chinook", short_sql), "rows")
+    check("saved by the owner, the term answers the question", saved["status"] == "saved" and ok and after.get("planner") == "glossary",
+          f"{saved['status']} · {after.get('planner')}: {note}")
+    out["unplaced"].append({"question": "how many short tracks per genre", "asked": asked.get("message"),
+                            "reply": "short = milliseconds < 120000", "reply_ok": bool(reply.get("kind") == "answer"),
+                            "saved": saved, "after": {"planner": after.get("planner"), "ok": ok}})
+    nw = ids["northwind"]
+    inv = wss.invite(who, nw, "analyst@example.com", "analyst")
+    analyst = auth.who(auth.signup("Analyst", "analyst@example.com", "check-adapt-analyst"))
+    auth.accept_invite(analyst, inv["code"])
+    analyst = auth.who(auth.login("analyst@example.com", "check-adapt-analyst"))
+    cheap_sql = ("select c.category_name, count(*) from products p join categories c using(category_id) where unit_price < 10 "
+                 "group by 1 order by 2 desc")
+    q = svc.ask(analyst, nw, "how many cheap products per category")
+    r = svc.ask(analyst, nw, "cheap means unit price below 10", q["conversation"])
+    ok, note = same(r, truth("northwind", cheap_sql), "rows")
+    check("an analyst's reply answers their question with their definition", q.get("kind") == "clarify" and ok
+          and not (r.get("definition") or {}).get("can_save"), note)
+    sug = svc.glossary_suggest(analyst, nw, {"entry": r["definition"]["entry"]})
+    listed = {e["term"]: e for e in svc.glossary_list(who, nw)}
+    still = svc.ask(who, nw, "how many cheap products per category")
+    check("the analyst's definition is a suggestion, inactive until approved", sug["status"] == "suggested"
+          and listed.get("cheap", {}).get("active") is False and listed["cheap"]["source"] == "suggested" and still.get("kind") == "clarify",
+          f"{sug['status']} · {still.get('kind')}")
+    try:
+        svc.glossary_suggest(analyst, nw, {"entry": {"term": "discontinued", "kind": "filter",
+                                                    "definition": {"table": "products", "column": "discontinued", "op": "=", "value": 0}}})
+        clobbered = True
+    except Exception as exc:  # noqa: BLE001
+        clobbered = getattr(exc, "code", "") != "term_exists"
+    check("a suggestion never replaces an existing term", not clobbered)
+    approved = {k: v for k, v in listed["cheap"].items() if k in ("term", "kind", "definition", "aliases", "note")} | {"active": True}
+    svc.glossary_put(who, nw, {"entry": approved})
+    done = svc.ask(analyst, nw, "how many cheap products per category")
+    ok, note = same(done, truth("northwind", cheap_sql), "rows")
+    check("approved by the owner, it answers everyone", ok and done.get("planner") == "glossary", f"{done.get('planner')}: {note}")
+    out["unplaced"].append({"question": "how many cheap products per category", "by": "analyst", "suggested": sug,
+                            "after_approval": {"planner": done.get("planner"), "ok": ok}})
 
     # 5. held-out Northwind: fresh workspace vs self-tested one ------------------------------------------------------------
     print("\n5. held-out Northwind")

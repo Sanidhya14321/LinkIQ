@@ -92,6 +92,22 @@ CASES_B = [
     ("list suppliers", "suppliers", "listing"),
 ]
 
+# Set D (2026-12-11, F27): qualifiers that no column, value or glossary term places. Answering without them would be a
+# wrong answer, so the right outcome is asking back ("ask"); a reply that defines the word ("+ cheap = unit_price < 10")
+# must then answer with exactly that definition. Written before the placement check was run on Northwind.
+CASES_D = [
+    ("how many active products per category", None, "ask"),
+    ("+ active = discontinued = 0", "select c.category_name, count(*) from products p join categories c using(category_id) where discontinued = 0 group by 1 order by 2 desc", "rows"),
+    ("how many cheap products per category", None, "ask"),
+    ("+ cheap means unit price below 10", "select c.category_name, count(*) from products p join categories c using(category_id) where unit_price < 10 group by 1 order by 2 desc", "rows"),
+    ("how many recent orders per ship country", None, "ask"),
+    ("top 5 big customers by revenue", None, "ask"),
+    ("average freight of late orders", None, "ask"),
+    ("total freight by ship country since 1997", None, "ask"),
+    ("how many products not discontinued per category", None, "ask"),
+    ("how many orders per ship country", "select ship_country, count(*) from orders group by 1 order by 2 desc", "rows"),
+]
+
 
 def main() -> int:
     state = Path(tempfile.mkdtemp(prefix="linkiq-northwind-"))
@@ -107,7 +123,7 @@ def main() -> int:
     print(f"SIE {'on' if sie.ready() else 'OFF'} · LLM {'on' if sie.gen_ready() else 'off'} · "
           f"{connected['tables']} tables · withheld {sum(map(len, withheld.values()))} personal columns\n")
     results, conv = [], None
-    for question, truth_sql, how, part in [(*c, "A") for c in CASES] + [(*c, "B") for c in CASES_B]:
+    for question, truth_sql, how, part in [(*c, "A") for c in CASES] + [(*c, "B") for c in CASES_B] + [(*c, "D") for c in CASES_D]:
         follow = question.startswith("+ ")
         q = question[2:] if follow else question
         started = time.perf_counter()
@@ -138,12 +154,12 @@ def main() -> int:
                "median_ms": statistics.median(r["ms"] for r in results), "withheld": withheld,
                "answered_by": {p: sum(1 for r in results if r["planner"] == p and r["kind"] == "answer") for p in ("rules", "slots", "llm", "memory")},
                "sie_up": sie.ready(), "llm_up": sie.gen_ready()}
-    for part in ("A", "B"):
+    for part in ("A", "B", "D"):
         rs = [r for r in results if r["set"] == part]
         summary[f"set_{part}"] = {"passed": sum(r["ok"] for r in rs), "total": len(rs),
                                   "wrong": sum(1 for r in rs if not r["ok"] and r["kind"] == "answer")}
     print(f"\n{passed}/{len(results)} match the SQL ground truth · {len(wrong)} wrong · {len(asked)} asked back · median {summary['median_ms']} ms"
-          f" · set A {summary['set_A']} · set B {summary['set_B']}")
+          f" · set A {summary['set_A']} · set B {summary['set_B']} · set D {summary['set_D']}")
     if wrong:
         print("wrong:", wrong)
     Path("eval").mkdir(exist_ok=True)

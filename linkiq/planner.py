@@ -72,6 +72,38 @@ TYPE_WORDS = {"nation": "country", "countri": "country", "town": "city", "kind":
 GRAIN_WORDS = {"yearly": "year", "annual": "year", "annually": "year", "quarterly": "quarter", "monthly": "month",
                "weekly": "week", "daily": "day"}
 
+# F27: every content word of a question must be placed by the plan (a table, column, value, measure, grouping, time,
+# filter, comparison or glossary term). These are the words that carry no condition of their own: grammar, asking,
+# the measure and ranking vocabulary the rules read, time grains and comparisons. A qualifier that isn't here and that
+# the plan doesn't place ("long", "recent", "active", "big", "not", "since", "median") means the plan answers another
+# question, so it is never used as is (rule 2): the LLM gets the word flagged, else LinkIQ asks what it means.
+FUNCTION_WORDS = set("""
+a an the of in on at to for from by per with within across among into onto via as and or than then also too only just
+even instead about what whats which who whom whose where when how is are was were be been being am do does did done has
+have had having will would could should can may might shall must there here it its this that these those they them
+their theirs our ours we us me my mine you your yours he she his her i
+show shows showing list lists listing display tell give gives get gets got find see know want need like let lets please
+fetch return compare comparing break broken down organised organized according grouped grouping arranged sorted ranked
+split splitting arrange
+much many number numbers count counts counted counting total totals totalled sum sums summed overall altogether combined
+together average averages avg mean typical typically max maximum min minimum highest lowest largest smallest biggest
+greatest most least fewest more less fewer top bottom best worst leading rank ranking ranks cheapest priciest fastest
+slowest strongest weakest single distinct unique different individual each every all any whole entire
+above over below under greater smaller larger higher lower equal equals exceeding exceeds exceed between
+year years yearly annual annually quarter quarters quarterly month months monthly week weeks weekly day days daily
+time times trend trends during
+amount amounts value values size sizes volume volumes figure figures level levels breakdown data record records row rows
+entry entries result results stats statistics info information details
+type types kind kinds sort sorts class format formats style styles form forms variety name names title titles label
+labels
+sold sell sells selling bought buy buys buying purchased spent spend spends spending paid pay pays made make makes
+earned earn earns brought bring brings bringing generated generate generates received receive receives contain contains
+contained exist exists
+""".split())
+# Words for money: placed by any summed or averaged numeric measure (the rules map them to the right column).
+MEASURE_WORDS = {"revenue", "revenues", "sales", "sale", "income", "turnover", "money", "earnings", "billing", "billed",
+                 "gmv", "payout", "payouts", "cost", "costs", "spend"}
+
 
 def words(text: str) -> list[str]:
     return [w for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in STOP]
@@ -87,6 +119,53 @@ def stem(w: str) -> str:
     return w[:-1] if w.endswith("s") and not w.endswith("ss") else w
 
 
+def root(w: str) -> str:
+    """A light root for matching question words with schema words: shipped/ship, categories/category, supplies/supply."""
+    w = w.lower()
+    if len(w) > 4 and w.endswith(("ies", "ied")):
+        w = w[:-3] + "y"
+    elif len(w) > 5 and w.endswith("ing"):
+        w = w[:-3]
+    elif len(w) > 4 and w.endswith("ed"):
+        w = w[:-2]
+    elif w.endswith(("sses", "xes", "ches", "shes")):
+        w = w[:-2]
+    elif len(w) > 3 and w.endswith("s") and not w.endswith(("ss", "us")):
+        w = w[:-1]
+    if len(w) > 3 and w[-1] == w[-2] and w[-1] not in "aeiouls":
+        w = w[:-1]
+    return w
+
+
+def _like(a: str, b: str) -> bool:
+    """Same root, or a shared start of 5+ letters (supply/supplier, customer/customers)."""
+    if a == b:
+        return True
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        n += 1
+    return n >= 5 and min(len(a), len(b)) >= 5
+
+
+def _abbreviates(part: str, word: str) -> bool:
+    """A column part that abbreviates the word: its letters in order from the word's first ("ctry"/country,
+    "amt"/amount, "qty"/quantity), or one or two initials then the word's start ("csat"/satisfaction, as in customer
+    satisfaction). Only ever used for columns the plan actually uses."""
+    if len(part) < 3 or len(word) < len(part) + 2 or not part.isalpha():
+        return False
+    if part[0] == word[0]:
+        it = iter(word)
+        if all(ch in it for ch in part):
+            return True
+    return any(len(part) - k >= 3 and word.startswith(part[k:]) for k in (1, 2))
+
+
+def tokens(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9]+(?:\.\d+)?", text.lower().replace(",", "")) if len(w) > 1 or w.isdigit()]
+
+
 @dataclass
 class Result:
     plan: dict | None = None
@@ -98,6 +177,7 @@ class Result:
     unlock: str | None = None
     trace: list[dict] = field(default_factory=list)
     planner: str = "rules"
+    define: dict | None = None  # F27: a word nothing placed; the person can define it (and save it to the glossary)
 
 
 VALUE_WAIT = float(os.environ.get("LINKIQ_VALUE_WAIT", "3"))  # seconds a question waits for a source's value vectors
@@ -178,7 +258,10 @@ class Planner:
                     if all(p is not None for p in parts):
                         self._values[key] = np.vstack(parts)
                         while len(self._values) > 32:
-                            self._values.pop(next(iter(self._values)))
+                            try:  # questions are planned on several threads (the app's pool, the self-test)
+                                self._values.pop(next(iter(self._values)), None)
+                            except (RuntimeError, StopIteration):
+                                break
                     self._value_jobs.pop(key, None)
                 job = self._value_jobs[key] = threading.Thread(target=contextvars.Context().run, args=(build,), daemon=True)
                 job.start()
@@ -222,8 +305,10 @@ class Planner:
                     if sims[i] >= 0.75:
                         t, c, v = cand[i]
                         found.append({"table": t, "column": c, "op": "=", "value": v, "matched_from": span})
+        replaced = []
         if latest and len(found) > 1:  # "what about France" after "...Germany...": France replaces Germany
             newest = {(f["table"], f["column"]) for f in found if str(f["value"]).lower() in latest.lower()}
+            replaced = [str(f["value"]) for f in found if (f["table"], f["column"]) in newest and str(f["value"]).lower() not in latest.lower()]
             found = [f for f in found if (f["table"], f["column"]) not in newest or str(f["value"]).lower() in latest.lower()]
         merged: dict[tuple, dict] = {}
         for f in found:  # "Brazil and Germany" on one column -> IN
@@ -238,7 +323,8 @@ class Planner:
             found.append({"table": None, "column": None, "op": "year", "value": int(y)})
         if found:
             trace.append({"step": "filters", "how": "profiled values + GLiNER (SIE extract)" if spans else "profiled values",
-                          "filters": [f"{f.get('column') or 'date'} {f['op']} {f['value']}" for f in found]})
+                          "filters": [f"{f.get('column') or 'date'} {f['op']} {f['value']}" for f in found]}
+                         | ({"replaced": replaced} if replaced else {}))
         return found
 
     # --- step 5: rules --------------------------------------------------------------------------------------------
@@ -349,16 +435,24 @@ class Planner:
                 return ("unit_price*quantity", 3)
             return best
 
+        by_meaning: dict[str, set[str]] = {}  # base table -> phrases resolved as a whole (by meaning or a glossary term)
+
         def dim_for(base: str, text: str) -> str | None:
             said = re.sub(r"\s+", " ", text.lower().strip())
             for phrase, (t, c) in pin_dims.items():  # a glossary dimension: exactly its column, if this table reaches it
                 if re.fullmatch(rf"(?:the\s+)?{re.escape(phrase)}(?:e?s)?", said):
+                    by_meaning.setdefault(base, set()).add(text)
                     return None if t not in reachable(base) else c if t == base else f"{t}.{c}"
             dw = [stem(w) for w in words(text)]
             if not dw:
                 return None
             best = lexical_dim(base, dw)
-            return best or self._semantic_dim(sch, base, text, reachable(base))
+            if best:
+                return best
+            best = self._semantic_dim(sch, base, text, reachable(base))
+            if best:  # "music style" -> genre.name: the phrase is placed as a whole (F27)
+                by_meaning.setdefault(base, set()).add(text)
+            return best
 
         fan_ok = op in ("max", "min") or bool(noun and re.search(r"\b(distinct|unique|different)\b", q))  # count(DISTINCT)
 
@@ -465,6 +559,8 @@ class Planner:
             if self.unplaced(meta, question, plan):
                 continue  # the question names a column this plan leaves out
             _, base, _, _, date_col, year_col = cand
+            if by_meaning.get(base):
+                plan["_said"] = sorted(by_meaning[base])
             if date_col and year_col and "." not in date_col and (grain == "year" or any(f["op"] == "year" for f in filters)):
                 # F10: "in 2023" could mean the opened date's year or the yr column: offer both, don't guess
                 alt = self._build(cand[:4] + (None, year_col), op, top, grain, filters, q, reachable, key, compares)
@@ -597,11 +693,12 @@ class Planner:
     def slots(self, text: str) -> str | None:
         """Structured extraction (GLiNER2 on SIE) of measure / grouping / aggregate, rewritten as a plain question."""
         key = text.strip().lower()
-        if key not in self._slots:
-            if len(self._slots) > 2000:
-                self._slots.clear()
-            self._slots[key] = self._slots_uncached(text)
-        return self._slots[key]
+        if key in self._slots:
+            return self._slots.get(key)
+        if len(self._slots) > 2000:
+            self._slots.clear()
+        val = self._slots[key] = self._slots_uncached(text)  # no read-back: another thread may clear meanwhile
+        return val
 
     def _slots_uncached(self, text: str) -> str | None:
         out = self.sie.safe(self.sie.structured, text, self.SLOTS)
@@ -645,9 +742,138 @@ class Planner:
                     missing.add(c)
         return sorted(missing)
 
+    @staticmethod
+    def loose_words(meta: dict, question: str, plan: dict, said: list[str] | tuple = ()) -> list[str]:
+        """F27: the question's content words that this plan doesn't place, in order. A word is placed when it names a
+        table the plan reads (or joins through), a column it uses (or that column's profiled type), a filter value,
+        a number the plan uses (a threshold, a year, top N), a money word over a summed measure, or a phrase the
+        rules resolved by meaning or a glossary term (`said`). Grammar and the analysis vocabulary are FUNCTION_WORDS."""
+        sch = Schema(meta)
+        try:
+            base = sch.table(str(plan.get("table") or ""))
+        except Denied:
+            return []
+        refs = [m.get("column") or "" for m in plan.get("metrics") or []] + list(plan.get("group_by") or []) + \
+            [f.get("column") or "" for f in plan.get("filters") or []] + list(plan.get("columns") or []) + \
+            [(plan.get("time_grain") or {}).get("column") or ""]
+        tables, cols = {base}, set()
+        for ref in refs:
+            for part in str(ref).split("*"):
+                part = part.strip()
+                if not part:
+                    continue
+                bits = part.split(".")
+                t = base
+                if len(bits) > 1:
+                    try:
+                        t = sch.table(".".join(bits[:-1]))
+                    except Denied:
+                        t = base
+                tables.add(t)
+                cols.add((t, bits[-1]))
+        for t in list(tables):  # the tables a join passes through: "sales of Jazz tracks" joins through track
+            if t != base:
+                try:
+                    tables |= {h[0] for h in sch.path(base, t)} | {h[2] for h in sch.path(base, t)}
+                except Denied:
+                    pass
+        vocab = {root(x) for t in tables for x in t.split(".", 1)[-1].split("_") if x}
+        types = meta.get("types", {})
+        for t, c in cols:
+            vocab |= {root(x) for x in c.lower().split("_") if x}
+            typ = ((types.get(t) or {}).get(c) or {})
+            if isinstance(typ, dict) and typ.get("type"):
+                vocab.add(root(typ["type"]))
+        if plan.get("time_grain"):
+            vocab.add(root(str(plan["time_grain"].get("grain") or "")))
+        numbers = set()
+        for f in plan.get("filters") or []:
+            vals = f.get("value") if isinstance(f.get("value"), list) else [f.get("value")]
+            fcol = str(f.get("column") or "").split(".")
+            ftab = base
+            if len(fcol) > 1:
+                try:
+                    ftab = sch.table(".".join(fcol[:-1]))
+                except Denied:
+                    ftab = base
+            known = {str(x).lower() for x in (meta.get("values", {}).get(ftab, {}) or {}).get(fcol[-1], []) or []}
+            for v in vals:
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    numbers.add(float(v))
+                    continue
+                text = str(v).strip("%").strip()
+                # A text value places words only when it is real: one of the column's profiled values, or (for a
+                # column too varied to profile) an exact match written like a name in the question ("AC/DC",
+                # "Berlin"). A model that turns a qualifier into a filter ("company like 'big'") places nothing.
+                real = text.lower() in known if known else (
+                    f.get("op") == "=" and re.search(rf"(?<![A-Za-z0-9]){re.escape(text)}(?![A-Za-z0-9])", question) is not None
+                    and (any(ch.isupper() or ch.isdigit() for ch in text)))
+                if real:
+                    vocab |= {root(x) for x in tokens(text)}
+                    numbers |= {float(x) for x in re.findall(r"\d+(?:\.\d+)?", text)}
+        if isinstance(plan.get("limit"), int) and plan.get("limit") != 100:
+            numbers.add(float(plan["limit"]))
+        summed = any(m.get("op") in ("sum", "avg", "min", "max") and m.get("column") not in (None, "*")
+                     for m in plan.get("metrics") or [])
+        said_roots = {root(w) for p in said for w in tokens(p)}
+        abbrevs = {x.lower() for _, c in cols for x in c.split("_") if x}
+        out = []
+        for w in tokens(question):
+            if re.fullmatch(r"\d+(?:\.\d+)?", w):
+                if float(w) not in numbers:
+                    out.append(w)
+                continue
+            r = root(w)
+            if w in FUNCTION_WORDS or r in FUNCTION_WORDS or r in said_roots or w in STOP:
+                continue
+            if any(_like(r, v) for v in vocab) or any(_abbreviates(v, w) for v in abbrevs):
+                continue
+            if (w in MEASURE_WORDS or r in MEASURE_WORDS) and summed:
+                continue
+            mapped = TYPE_WORDS.get(stem(w)) or TYPE_WORDS.get(r)
+            if mapped and any(_like(root(mapped), v) for v in vocab):
+                continue
+            if any(_like(root(x), v) for x in SYN.get(stem(w), ()) for v in vocab):
+                continue
+            if w not in out:
+                out.append(w)
+        return out
+
+    @staticmethod
+    def define_ask(meta: dict, question: str, words_: list[str], table: str | None) -> tuple[str, dict]:
+        """The question back for words nothing placed, and the form to define one (a glossary filter)."""
+        sch = Schema(meta)
+        word = words_[0]
+        toks = tokens(question)
+        phrase = word
+        if table and table in sch.tables and word in toks:  # "long tracks" -> "a long track"
+            i = toks.index(word)
+            tname = {root(x) for x in table.split(".", 1)[1].split("_")}
+            if i + 1 < len(toks) and root(toks[i + 1]) in tname:
+                phrase = f"{word} {stem(toks[i + 1])}"
+        cols = []
+        if table and table in sch.tables:
+            hid = set(meta.get("pii", {}).get(table, [])) | set(meta.get("mask", {}).get(table, []))
+            cols = [c for c, k in sch.tables[table].items() if c not in hid and not c.endswith("_id") and c != "id"][:12]
+        others = f" (and {', '.join('“' + w + '”' for w in words_[1:])})" if len(words_) > 1 else ""
+        msg = (f"What counts as {'an' if phrase[:1] in 'aeiou' else 'a'} {phrase}? “{word}”{others} isn't a column or a value "
+               f"here, so I won't guess. Reply with a definition, for example “{word} = "
+               f"{(cols[0] if cols else 'column')} > 100”, and I'll answer with it and offer to save it to the glossary.")
+        return msg, {"word": word, "words": words_, "phrase": phrase, "table": table, "columns": cols, "question": question}
+
+    def _loose(self, meta: dict, question: str, plan: dict | None, said=()) -> list[str]:
+        if not plan:
+            return []
+        said = list(said) + list(plan.pop("_said", []) or [])
+        for o in plan.get("_choices") or []:
+            o["plan"].pop("_said", None)
+        return self.loose_words(meta, question, plan, said)
+
     # --- the whole thing ------------------------------------------------------------------------------------------
-    def plan(self, ws: str, meta: dict, question: str, history: list[dict], unlockable: list[str], recall: bool = True) -> Result:
-        """`recall=False` skips plan memory (the self-test measures the planner itself, not what it remembers)."""
+    def plan(self, ws: str, meta: dict, question: str, history: list[dict], unlockable: list[str], recall: bool = True,
+             extra_terms: list[dict] | None = None) -> Result:
+        """`recall=False` skips plan memory (the self-test measures the planner itself, not what it remembers).
+        `extra_terms`: glossary entries for this one question only (a definition given in reply to a question back)."""
         res = Result(question=question)
         text = question.strip()
         if WRITE.search(text):
@@ -681,9 +907,10 @@ class Planner:
                 res.trace.append({"step": "unlock", "table": t})
                 return res
         terms = []
-        if self.glossary:  # F27: this workspace's own words come first; a remembered plan may predate a term's edit
+        if self.glossary or extra_terms:  # F27: this workspace's own words come first; a remembered plan may predate a term's edit
             from .glossary import describe, match
-            terms = match(self.glossary(ws), text)
+            mine = {e["term"] for e in extra_terms or []}
+            terms = match(list(extra_terms or []) + [e for e in (self.glossary(ws) if self.glossary else []) if e["term"] not in mine], text)
             if terms:
                 res.trace.append({"step": "glossary", "how": "business terms of this workspace",
                                   "result": "; ".join(f"{p} = {describe(e)}" for e, p, _ in terms)})
@@ -693,19 +920,36 @@ class Planner:
             if hit:
                 try:
                     compile_plan(hit["plan"], meta)
-                    res.plan, res.planner = hit["plan"], "memory"
-                    res.trace.append({"step": "plan", "how": f"reused from “{hit['question']}” (similarity {hit['similarity']}, SIE encode)"
-                                      + (", checked by the self-test" if hit.get("source") == "selftest" else ""),
-                                      "ms": round((time.perf_counter() - started) * 1000)})
-                    return res
+                    # F27: words the remembered question didn't have must be placed by its plan ("long tracks" never
+                    # reuses "tracks"); the words it did have were verified with it
+                    known = {root(w) for w in tokens(hit["question"])}
+                    extra = [w for w in self.loose_words(meta, text, hit["plan"]) if root(w) not in known]
+                    if extra:
+                        res.trace.append({"step": "placement", "how": "rule", "result": f"not reusing “{hit['question']}”: "
+                                          f"it doesn't place {', '.join('“' + w + '”' for w in extra)}"})
+                    else:
+                        res.plan, res.planner = hit["plan"], "memory"
+                        res.trace.append({"step": "plan", "how": f"reused from “{hit['question']}” (similarity {hit['similarity']}, SIE encode)"
+                                          + (", checked by the self-test" if hit.get("source") == "selftest" else ""),
+                                          "ms": round((time.perf_counter() - started) * 1000)})
+                        return res
                 except Denied:
                     pass
         tables = self.route(ws, meta, text, res.trace)
         filters = self.filters(meta, tables, text, res.trace, question if res.interpreted else "")
+        # a follow-up's new value replaces the old one ("what about France"): the old value's words are placed by it
+        old = [v for st in res.trace if st.get("step") == "filters" for v in st.get("replaced", [])]
         if terms:
-            return self._with_terms(ws, meta, tables, text, filters, terms, res)
+            return self._with_terms(ws, meta, tables, text, filters, terms, res, old)
         plan = self.rules(meta, tables, text, filters)
         problem = None
+        flagged: list[str] = []
+        home = plan.get("table") if plan else None  # the table a define form offers columns of
+        if plan and (loose := self._loose(meta, text, plan, old)):
+            flagged, plan = loose, None
+            res.trace.append({"step": "placement", "how": "rule", "result": "the rules' plan doesn't place "
+                              + ", ".join(f"“{w}”" for w in loose)})
+            problem = self._flag_problem(loose)
         if plan and plan.get("_choices"):
             options = plan.pop("_choices")
             for o in options:
@@ -723,7 +967,7 @@ class Planner:
             canon = self.slots(text)
             if canon and " by " in canon:
                 grouped = self.rules(meta, tables, canon, filters)
-                if grouped and grouped.get("group_by") and not grouped.get("_choices"):
+                if grouped and grouped.get("group_by") and not grouped.get("_choices") and not self._loose(meta, text, grouped, old):
                     try:
                         compile_plan(grouped, meta)
                         res.plan, res.planner = grouped, "slots"
@@ -746,7 +990,11 @@ class Planner:
         canon = self.slots(text)
         if canon and canon.lower() != text.lower():  # F5: GLiNER2 slots -> a plain question the rules can plan
             plan = self.rules(meta, tables, canon, filters)
-            if plan and not plan.get("_choices"):
+            home = home or (plan or {}).get("table")
+            loose = self._loose(meta, text, plan, old)  # placed against the person's words, not the rewrite
+            if loose:
+                flagged = flagged or loose
+            elif plan and not plan.get("_choices"):
                 try:
                     compile_plan(plan, meta)
                     res.plan, res.planner = plan, "slots"
@@ -768,6 +1016,13 @@ class Planner:
                     raise Denied(422, "unplaced", f"The plan ignores {', '.join(left)}, which the question names.")
                 if not plan.get("metrics") and (COUNT.search(text) or AVG.search(text) or re.search(r"\b(total|sum)\b", text, re.I)):
                     raise Denied(422, "unplaced", "The question asks for a count or a total, but the plan only lists rows.")
+                if plan.get("group_by") and not plan.get("time_grain") and not self._breakdown_asked(text):
+                    raise Denied(422, "unplaced", "The plan breaks the answer down by "
+                                 f"{', '.join(map(str, plan['group_by']))}, which the question doesn't ask for.")
+                if loose := self.loose_words(meta, text, plan, list(old) + self._meant_dims(meta, text, plan)):  # F27: every word
+                    flagged = flagged or loose
+                    home = home or plan.get("table")
+                    raise Denied(422, "unplaced", self._flag_problem(loose))
                 res.plan, res.planner = plan, "llm"
                 res.trace.append({"step": "plan", "how": f"small LLM on SIE ({self.sie_model()})",
                                   "ms": round((time.perf_counter() - started) * 1000), "attempt": attempt + 1})
@@ -777,6 +1032,8 @@ class Planner:
                     res.refusal = exc.message
                     return res
                 problem = exc.message
+        if flagged:  # F27: a qualifier nothing could place: ask what it means, never answer without it
+            return self._ask_define(meta, text, flagged, home or (tables[0] if tables else None), res)
         res.clarify = "I couldn't turn that into a query. Here are close questions I can answer:"
         options = self.suggest(meta, tables)
         scores = self.sie.safe(self.sie.rerank, text, options) if options else None
@@ -785,9 +1042,56 @@ class Planner:
         res.choices = options[:4]
         return res
 
+    def _meant_dims(self, meta: dict, text: str, plan: dict) -> list[str]:
+        """Breakdown phrases ("by music style") that mean the plan's grouping by the same embedding check the rules use
+        for unnamed groupings (SIE encode, similarity >= 0.6): the LLM's grouping places such a phrase as a whole."""
+        if not plan.get("group_by"):
+            return []
+        sch = Schema(meta)
+        try:
+            base = sch.table(str(plan.get("table") or ""))
+        except Denied:
+            return []
+
+        def key(ref: str) -> tuple[str, str]:
+            bits = str(ref).split(".")
+            if len(bits) == 1:
+                return (base.split(".", 1)[1], bits[0])
+            return (bits[-2], bits[-1])
+
+        grouped = {key(g) for g in plan["group_by"]}
+        reach = [base] + [t for t in sch.tables if t != base and sch.reachable(base, t)]
+        out = []
+        for m in BY.finditer(text):
+            for part in re.split(r"\s*(?:,|\band\b)\s*", m.group(1).strip()):
+                content = [w for w in tokens(part) if w not in FUNCTION_WORDS and w not in STOP]
+                if not content or set(self.loose_words(meta, part, plan)) != set(content):
+                    continue  # partly named ("big customers"): its other words must be placed on their own
+                if (hit := self._semantic_dim(sch, base, part, reach)) and key(hit) in grouped:
+                    out.append(part)
+        return out
+
+    @staticmethod
+    def _breakdown_asked(text: str) -> bool:
+        """Does the question ask for a breakdown or a ranking (so a grouped plan answers it)?"""
+        return bool(BY.search(text) or WHICH.search(text) or WHICH_MOST.search(text) or TOP.search(text) or
+                    BOTTOM.search(text) or RANKING.search(text) or GRAIN.search(text) or LISTING.search(text) or
+                    re.search(r"\b(breakdown|broken down|split|grouped|according to|organi[sz]ed)\b", text, re.I))
+
+    @staticmethod
+    def _flag_problem(loose: list[str]) -> str:
+        return (f"The question says {', '.join('“' + w + '”' for w in loose)}, which no table, column or value in the plan "
+                "places. Use a column or value whose name says it, or the plan answers a different question.")
+
+    def _ask_define(self, meta: dict, text: str, flagged: list[str], table: str | None, res: Result) -> Result:
+        res.clarify, res.define = self.define_ask(meta, text, flagged, table)
+        res.trace.append({"step": "clarify", "how": "rule: a word nothing placed",
+                          "result": ", ".join(f"“{w}”" for w in flagged)})
+        return res
+
     # --- F27: business glossary terms ----------------------------------------------------------------------------------
     def _with_terms(self, ws: str, meta: dict, tables: list[str], text: str, filters: list[dict], terms: list,
-                    res: Result) -> Result:
+                    res: Result, old: list[str] | tuple = ()) -> Result:
         """A question naming glossary terms: the rules with the terms pinned, else the small LLM told the definitions.
         Either plan must use every term as defined, or LinkIQ asks back (rule 2)."""
         pins: dict = {"measure": None, "dims": {}}
@@ -802,11 +1106,18 @@ class Planner:
             else:
                 pins["dims"][phrase] = (d["table"], d["column"])
         spans = [text[a:b].lower() for _, _, (a, b) in terms]
+        said = spans + list(old)
         kept = [f for f in filters if not any(str(f.get("value")).lower() in s for s in spans)]  # a value inside a term
         filters = kept + extra
         stripped = re.sub(r"\s+", " ", stripped).strip()
+        flagged: list[str] = []
+        home = None
         if sum(1 for e, _, _ in terms if e["kind"] == "measure") <= 1:  # two measure terms: the rules don't choose
             plan = self.rules(meta, tables, stripped, filters, pins)
+            if plan and (loose := self._loose(meta, text, plan, said)):  # F27: words beside the terms are placed too
+                flagged, home, plan = loose, plan.get("table"), None
+                res.trace.append({"step": "placement", "how": "rule", "result": "the rules' plan doesn't place "
+                                  + ", ".join(f"“{w}”" for w in loose)})
             if plan and not plan.get("_choices"):
                 try:
                     compile_plan(plan, meta)
@@ -823,7 +1134,7 @@ class Planner:
                     if exc.code == "personal_data":
                         res.refusal = exc.message
                         return res
-        problem = None
+        problem = self._flag_problem(flagged) if flagged else None
         for attempt in range(2):
             started = time.perf_counter()
             plan = self.llm(meta, tables, text, filters, problem, ws, res.trace if attempt == 0 else None, terms)
@@ -837,6 +1148,9 @@ class Planner:
                     raise Denied(422, "unplaced", "The question asks for a count or a total, but the plan only lists rows.")
                 if not self.honours(meta, plan, terms):
                     raise Denied(422, "unplaced", "The plan doesn't use the business terms as defined.")
+                if loose := self.loose_words(meta, text, plan, said):
+                    flagged, home = flagged or loose, home or plan.get("table")
+                    raise Denied(422, "unplaced", self._flag_problem(loose))
                 res.plan, res.planner = plan, "llm"
                 res.trace.append({"step": "plan", "how": f"small LLM on SIE ({self.sie_model()}), with the glossary",
                                   "ms": round((time.perf_counter() - started) * 1000), "attempt": attempt + 1})
@@ -846,6 +1160,8 @@ class Planner:
                     res.refusal = exc.message
                     return res
                 problem = exc.message
+        if flagged:
+            return self._ask_define(meta, text, flagged, home or (tables[0] if tables else None), res)
         names = ", ".join(f"“{p}”" for _, p, _ in terms)
         res.clarify = (f"Your question uses {names} from this workspace's glossary, and I couldn't build an answer that uses "
                        "it as defined. Could you name the measure and grouping (for example “revenue by year”)?")

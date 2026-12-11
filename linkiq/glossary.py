@@ -95,6 +95,59 @@ def validate(meta: dict, entry: dict) -> dict:
     return out
 
 
+DEF_OPS = {">=": ">=", "<=": "<=", "!=": "!=", "=": "=", ">": ">", "<": "<", "above": ">", "over": ">", "more than": ">",
+           "greater than": ">", "at least": ">=", "below": "<", "under": "<", "less than": "<", "at most": "<=", "is": "="}
+_OPS_RE = "|".join(re.escape(o) if not o[0].isalpha() else rf"\b{o}\b" for o in sorted(DEF_OPS, key=len, reverse=True))
+_RHS = re.compile(rf"^\s*([a-z_][a-z0-9_ .]*?)\s*({_OPS_RE})\s*(.+?)\s*\.?\s*$", re.I)
+_LHS = re.compile(r"^\s*[\"“']?([a-z][a-z0-9 '\-]{0,39}?)[\"”']?\s*(?:=|:|\bmeans\b|\bis\b)\s*(.+)$", re.I)
+
+
+def parse_definition(meta: dict, text: str, ask: dict) -> dict | None:
+    """A reply to "What counts as a long track?": `long = milliseconds > 300000`, `long means milliseconds above
+    300000`, or just `milliseconds > 300000`. Returns a glossary filter entry (validated), or None if the reply isn't
+    a definition on the asked table. The column must belong to the table the question was about."""
+    word = str(ask.get("word") or "").lower()
+    table = ask.get("table")
+    if not word or not table:
+        return None
+    sch = Schema(meta)
+    if table not in sch.tables:
+        return None
+    tries = []
+    if m := _LHS.match(text):
+        tries.append((m.group(1).strip().lower(), m.group(2)))
+    tries.append((word, text))
+    for term, rhs in tries:
+        rhs = re.sub(r"\b(?:is|are|was|were)\s+(?=(?:above|over|below|under|more|less|greater|at)\b)", "", rhs, flags=re.I)
+        m = _RHS.match(rhs)
+        if not m:
+            continue
+        col = m.group(1).strip().lower().split(".")[-1].replace(" ", "_")
+        if col not in sch.tables[table]:
+            continue
+        raw = m.group(3).strip().strip("\"“”'")
+        value: object = raw
+        if re.fullmatch(r"-?\d[\d,]*(?:\.\d+)?", raw):
+            num = float(raw.replace(",", ""))
+            value = int(num) if num.is_integer() else num
+        elif sch.tables[table][col] in NUMERIC or raw.lower() in ("true", "false"):
+            if raw.lower() not in ("true", "false"):
+                continue
+            value = raw.lower() == "true"
+        if word not in re.findall(r"[a-z0-9]+", term):
+            term = word
+        parts = term.split()
+        if len(parts) > 1 and parts[-1].endswith("s") and not parts[-1].endswith("ss"):  # "long tracks" -> "long track"
+            term = " ".join(parts[:-1] + [parts[-1][:-1]])
+        try:
+            return validate(meta, {"term": term, "kind": "filter", "definition": {"table": table, "column": col,
+                                                                                "op": DEF_OPS[m.group(2).lower()], "value": value},
+                                   "note": "Defined while answering a question."})
+        except Denied:
+            return None
+    return None
+
+
 def phrases(entry: dict) -> list[str]:
     return [entry["term"], *entry.get("aliases", [])]
 

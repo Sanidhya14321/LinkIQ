@@ -26,7 +26,7 @@ import os
 import re
 import threading
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 
 import httpx
 import numpy as np
@@ -134,6 +134,11 @@ class SIE:
         self.broken: dict[str, str] = {}  # model -> last error (e.g. not offered by this server)
         # Metering: credits and calls per feature and per model (SIE Cloud reports the charge on every response).
         self.meter: dict[tuple[str, str], list] = defaultdict(lambda: [0, 0.0, 0.0])  # (feature, model) -> calls, credits, ms
+        # Embeddings and rerank scores are deterministic per model: repeated texts (a question routed, then matched
+        # against examples; a self-test re-run) are served from memory, so they cost no call and no credit.
+        self._enc_cache: OrderedDict[tuple, np.ndarray] = OrderedDict()
+        self._score_cache: OrderedDict[tuple, list[float]] = OrderedDict()
+        self.cache_hits = 0
 
     def _auth(self, base: str) -> dict:
         """The key goes only to the configured SIE origin, never to another server."""
@@ -238,13 +243,13 @@ class SIE:
         data = r.json()
         credits = charged(r, data)
         model = body.get("model") if isinstance(body.get("model"), str) else path.split("/v1/", 1)[-1].split("/", 1)[-1]
-        with self._lock:
+        spent = SPENT.get()
+        with self._lock:  # one lock: concurrent self-test questions share one SPENT list
             m = self.meter[(FEATURE.get(), model)]
             m[0], m[1], m[2] = m[0] + 1, m[1] + credits, m[2] + ms
-        spent = SPENT.get()
-        if spent is not None:
-            spent[0] += credits
-            spent[1] += 1
+            if spent is not None:
+                spent[0] += credits
+                spent[1] += 1
         return data
 
     def costs(self) -> dict:
@@ -298,14 +303,37 @@ class SIE:
         return r
 
     # --- primitives -----------------------------------------------------------------------------------------------
+    CACHE_SIZE = 20000
+
     def encode(self, texts: list[str], is_query: bool | None = None, model: str | None = None) -> np.ndarray:
-        """Unit-length dense vectors. is_query=True for questions, False/None for the things searched."""
-        body: dict = {"items": [{"id": str(i), "text": t[:2000]} for i, t in enumerate(texts)]}
-        if is_query is not None:
-            body["params"] = {"options": {"is_query": is_query}}
-        out = self._post(self.url, f"/v1/encode/{model or self.models['embed']}", body, "encode", timeout=180)
-        vecs = np.array([it["dense"]["values"] for it in out["items"]], dtype=np.float32)
-        return vecs / np.maximum(np.linalg.norm(vecs, axis=1, keepdims=True), 1e-9)
+        """Unit-length dense vectors. is_query=True for questions, False/None for the things searched. Texts encoded
+        before by the same model (same is_query) come from the cache; only the others are sent."""
+        name = model or self.models["embed"]
+        if not texts:
+            return np.zeros((0, 0), dtype=np.float32)
+        keys =[(name, is_query, t[:2000]) for t in texts]
+        with self._lock:
+            got = {k: self._enc_cache[k] for k in keys if k in self._enc_cache}
+            for k in got:
+                self._enc_cache.move_to_end(k)
+            self.cache_hits += len(got)
+        todo = list(dict.fromkeys(k for k in keys if k not in got))
+        if todo:
+            body: dict = {"items": [{"id": str(i), "text": k[2]} for i, k in enumerate(todo)]}
+            if is_query is not None:
+                body["params"] = {"options": {"is_query": is_query}}
+            out = self._post(self.url, f"/v1/encode/{name}", body, "encode", timeout=180)
+            vecs = np.array([it["dense"]["values"] for it in out["items"]], dtype=np.float32)
+            vecs = vecs / np.maximum(np.linalg.norm(vecs, axis=1, keepdims=True), 1e-9)
+            if len(vecs) != len(todo):
+                raise ValueError("SIE encode returned another number of vectors")
+            with self._lock:
+                for k, v in zip(todo, vecs):
+                    got[k] = v
+                    self._enc_cache[k] = v
+                while len(self._enc_cache) > self.CACHE_SIZE:
+                    self._enc_cache.popitem(last=False)
+        return np.array([got[k] for k in keys], dtype=np.float32).reshape(len(keys), -1)
 
     def sparse(self, texts: list[str], is_query: bool | None = None) -> list[dict[int, float]]:
         """Sparse lexical vectors as {token id: weight}."""
@@ -324,12 +352,22 @@ class SIE:
         return result
 
     def rerank(self, query: str, docs: list[str]) -> list[float]:
+        key = (self.models["rerank"], query, tuple(d[:2000] for d in docs))
+        with self._lock:
+            if key in self._score_cache:
+                self._score_cache.move_to_end(key)
+                self.cache_hits += 1
+                return list(self._score_cache[key])
         out = self._post(self.url, f"/v1/score/{self.models['rerank']}",
                          {"query": {"text": query}, "items": [{"id": str(i), "text": d[:2000]} for i, d in enumerate(docs)]},
                          "score")
         scores = [0.0] * len(docs)
         for s in out["scores"]:
             scores[int(s["item_id"])] = float(s["score"])
+        with self._lock:
+            self._score_cache[key] = list(scores)
+            while len(self._score_cache) > 4000:
+                self._score_cache.popitem(last=False)
         return scores
 
     def entities(self, text: str, labels: list[str], threshold: float = 0.4, model: str | None = None) -> list[dict]:

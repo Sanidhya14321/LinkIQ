@@ -404,6 +404,9 @@ function turnHtml(t, i) {
     const withheld = Object.entries(t.withheld || {}).flatMap(([tb, cs]) => cs.map(c => `${tb.split(".").pop()}.${c}`));
     body = `${t.routed ? `<div class="understood">${icon("layers", 13)}Answered from <b>${esc(t.routed.label)}</b></div>` : ""}${t.interpreted ? `<div class="understood">${icon("refresh-cw", 13)}Understood as <q>${esc(t.interpreted)}</q></div>` : ""}
       <div class="answer">${redacted(sentence)}${t.capped ? ` <span class="muted small">(first ${t.rows.length} rows)</span>` : ""}</div>
+      ${t.definition ? `<div class="understood">${icon("book-open", 13)}With your definition: <b>${esc(t.definition.entry.term)}</b> = ${esc(t.definition.meaning)}
+        ${t.definition.saved ? `<span class="pill ok">${t.definition.saved === "saved" ? "saved to the glossary" : "suggested to the owners"}</span>`
+          : t.definition.exists && !t.definition.can_save ? "" : `<button class="small" data-define-save="${i}">${t.definition.can_save ? "Save to the glossary" : "Suggest to the owners"}</button>`}</div>` : ""}
       ${text != null ? `<div class="tooltext">${redacted(text)}</div>` : ""}
       ${text == null && (asTable || t.rows.length > 1) ? `<details ${asTable ? "open" : ""}><summary>${plural(t.rows.length, "row")}</summary>${tableHtml(t.columns, t.rows)}</details>` : ""}
       <div class="evidence">
@@ -437,6 +440,13 @@ function turnHtml(t, i) {
     const kl = KINDLINE[kind] || KINDLINE.clarify;
     body = `<div class="kindline">${icon(kl[0], 15)}${kl[1]}</div>
       ${t.interpreted ? `<div class="understood">${icon("refresh-cw", 13)}Understood as <q>${esc(t.interpreted)}</q></div>` : ""}<div class="answer">${esc(t.message)}</div>
+      ${t.define ? `<form class="well" data-define="${i}" style="margin-top:10px"><div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+        <b>${esc(t.define.word)}</b> =
+        <label class="sr-only" for="dc${i}">Column</label><select id="dc${i}" name="col">${t.define.columns.map(c => `<option>${esc(c)}</option>`).join("")}</select>
+        <label class="sr-only" for="do${i}">Comparison</label><select id="do${i}" name="op">${[">", ">=", "<", "<=", "=", "!="].map(o => `<option>${o}</option>`).join("")}</select>
+        <label class="sr-only" for="dv${i}">Value</label><input id="dv${i}" name="val" required placeholder="value" style="width:9em">
+        <button class="primary small" type="submit">Answer with this</button></div>
+        <p class="xs faint" style="margin-top:6px">Or reply in your own words, like “${esc(t.define.word)} = ${esc(t.define.columns[0] || "column")} &gt; 100”.</p></form>` : ""}
       ${kind === "unlock" ? (t.can_unlock ? `<div class="actions"><button class="primary" data-unlock="${esc(t.table)}">${icon("lock", 14)}Share ${esc(t.table)} and ask again</button></div>` : `<p class="small muted" style="margin-top:8px">Ask an owner of this workspace to share it.</p>`) : ""}
       ${t.sources?.length && !t.sources[0].table ? `<div class="chips" style="margin-top:12px">${t.sources.map(s => `<button data-src="${i}:${esc(s.workspace)}">${icon(s.kind === "system" ? "plug-zap" : "database", 13)}${esc(s.label)}</button>`).join("")}</div>` : ""}
       ${t.choices?.length ? `<div class="chips" style="margin-top:12px">${t.choices.map((c, k) => typeof c === "string"
@@ -476,6 +486,16 @@ function viewAsk() {
   $$("[data-snap]").forEach(b => b.onclick = () => snapshot(S.thread[+b.dataset.snap]));
   $("#cexp")?.addEventListener("click", () => download(`/api/conversations/${S.conv}/export?format=md`));
   $$("[data-goto]").forEach(b => b.onclick = () => { S.focusTable = b.dataset.goto; go("data"); });
+  $$("[data-define]").forEach(f => f.onsubmit = e => { e.preventDefault();  // F27: answer a "what counts as ...?" question
+    const t = S.thread[+f.dataset.define], d = new FormData(f);
+    ask(`${t.define.word} = ${d.get("col")} ${d.get("op")} ${String(d.get("val")).trim()}`);
+  });
+  $$("[data-define-save]").forEach(b => b.onclick = () => guard(async () => {
+    const t = S.thread[+b.dataset.defineSave];
+    const r = await api("POST", `/api/workspaces/${t.workspace || S.ws}/glossary/suggestions`, {entry: t.definition.entry});
+    t.definition.saved = r.status;
+    toast(r.status === "saved" ? `Saved “${r.term}” to the glossary.` : `Suggested “${r.term}” to the owners.`); viewAsk();
+  }));
   $$("[data-choice]").forEach(b => b.onclick = () => { const [ti, k] = b.dataset.choice.split(":").map(Number); const t = S.thread[ti]; ask(t.question, t.choices[k].plan); });
   $$("[data-good]").forEach(b => b.onclick = () => guard(async () => {
     const t = S.thread[+b.dataset.good];

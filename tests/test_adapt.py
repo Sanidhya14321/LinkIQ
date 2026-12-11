@@ -7,11 +7,11 @@ import pytest
 from linkiq import adapt
 from linkiq.adapt import SelfTest, generate, same_rows
 from linkiq.auth import Denied
-from linkiq.glossary import Glossary, match, validate
+from linkiq.glossary import Glossary, match, parse_definition, validate
 from linkiq.memory import Memory
 from linkiq.planner import Planner, Result
 from linkiq.store import Store
-from tests.test_core import META, NoSIE
+from tests.test_core import COLS, META, NoSIE
 
 FLAGGED = json.loads(json.dumps(META))
 FLAGGED["tables"]["public.track"].append({"name": "explicit", "type": "integer"})
@@ -229,3 +229,206 @@ def test_comparison_on_a_three_word_column():
     meta["tables"]["public.track"].append({"name": "units_in_stock", "type": "integer"})
     res = Planner(NoSIE()).plan("w", meta, "how many tracks with units in stock below 10 per genre", [], [])
     assert {"column": "units_in_stock", "op": "<", "value": 10.0} in res.plan["filters"]
+
+
+# --- every word of a question is placed (F27, rule 2) ----------------------------------------------------------------------
+@pytest.mark.parametrize("question, word", [
+    ("how many long tracks per genre", "long"),
+    ("how many recent invoices per billing country", "recent"),
+    ("how many big customers per country", "big"),
+    ("total revenue by billing country since 2023", "since"),
+    ("median invoice total by billing country", "median"),
+    ("how many tracks not in Rock", "not"),
+])
+def test_an_unplaced_qualifier_asks_back(question, word):
+    res = Planner(NoSIE()).plan("w", META, question, [], [])
+    assert res.plan is None and res.clarify and res.define and word in res.define["words"], (res.plan, res.clarify)
+    assert word in res.clarify and res.define["question"] == question
+    assert any(s["step"] == "clarify" and word in s.get("result", "") for s in res.trace)
+
+
+def test_the_define_form_names_the_table_and_its_safe_columns():
+    res = Planner(NoSIE()).plan("w", FLAGGED, "how many long tracks per genre", [], [])
+    assert res.define["table"] == "public.track" and res.define["phrase"] == "long track"
+    assert "milliseconds" in res.define["columns"] and "name" not in res.define["columns"]  # masked stays out
+    assert "What counts as a long track?" in res.clarify
+
+
+@pytest.mark.parametrize("question", [
+    "how many tracks per genre", "total revenue by billing country", "top 5 genres by revenue", "sales by nation",
+    "how many invoices with total above 15 per billing country", "average invoice total by billing country",
+    "revenue of Rock in 2024", "which genre has the most tracks", "number of distinct customers per billing country",
+    "monthly revenue in 2024", "total revenue for Germany and Brazil",
+])
+def test_plain_questions_place_every_word(question):
+    res = Planner(NoSIE()).plan("w", META, question, [], [])
+    assert res.plan and not res.define, (question, res.clarify)
+
+
+def test_loose_words_checks_numbers_values_and_join_paths():
+    count = {"table": "invoice", "metrics": [{"op": "count", "column": "*"}], "group_by": ["billing_country"],
+             "filters": [{"column": "total", "op": ">", "value": 15.0}]}
+    assert Planner.loose_words(META, "how many invoices with total above 15 per billing country", count) == []
+    assert Planner.loose_words(META, "how many invoices with total above 20 per billing country", count) == ["20"]
+    jazz = {"table": "invoice_line", "metrics": [{"op": "sum", "column": "unit_price*quantity"}],
+            "filters": [{"column": "genre.name", "op": "=", "value": "Jazz"}],
+            "time_grain": {"column": "invoice.invoice_date", "grain": "year"}}
+    assert Planner.loose_words(META, "sales of Jazz tracks by year", jazz) == []  # joins through track
+    assert Planner.loose_words(META, "sales of long Jazz tracks by year", jazz) == ["long"]
+    assert Planner.loose_words(META, "revenue by music style", {"table": "invoice_line", "metrics": [
+        {"op": "sum", "column": "unit_price*quantity"}], "group_by": ["genre.name"]}, said=["music style"]) == []
+
+
+def test_a_follow_up_value_replaces_the_old_one_without_asking():
+    res = Planner(NoSIE()).plan("w", META, "what about Brazil", [{"question": "total revenue for Germany", "status": "success"}], [])
+    assert res.plan and [f["value"] for f in res.plan["filters"]] == ["Brazil"]
+
+
+def test_an_llm_plan_must_place_the_flagged_word_too():
+    class Guesser(NoSIE):  # a small model that answers "long" with a threshold nobody defined
+        def ready(self): return True
+        def safe(self, fn, *a, default=None, **k): return fn(*a, **k) if fn == self.chat_json else default
+
+        def chat_json(self, *a, **k):
+            return {"table": "track", "metrics": [{"op": "count", "column": "*"}], "group_by": ["genre.name"],
+                    "filters": [{"column": "milliseconds", "op": ">", "value": 240000}]}
+
+    res = Planner(Guesser()).plan("w", META, "how many long tracks per genre", [], [])
+    assert res.plan is None and res.define and res.define["word"] == "long"
+
+
+def test_a_remembered_plan_is_not_reused_for_a_question_with_more_words(tmp_path):
+    class Vecs(VecSIE):
+        def safe(self, fn, *a, default=None, **k): return fn(*a, **k) if fn else default
+
+    mem = Memory(Store(tmp_path / "s.db"), Vecs())
+    p = Planner(NoSIE(), mem)
+    plain = {"table": "public.track", "metrics": [{"op": "count", "column": "*"}], "group_by": ["public.genre.name"],
+             "filters": [], "limit": 100}
+    mem.remember("w", META, "how many tracks per genre", plain, verified=True, source="selftest")
+    assert p.plan("w", META, "how many tracks per genre", [], []).planner == "memory"
+    hit = mem.recall("w", META, "how many long tracks per genre")
+    res = p.plan("w", META, "how many long tracks per genre", [], [])
+    assert res.planner != "memory" and res.plan is None and res.define
+    assert hit is None or any(s["step"] == "placement" for s in res.trace)
+
+
+# --- answering a question back defines a term ----------------------------------------------------------------------------
+@pytest.mark.parametrize("reply, op, value", [
+    ("long = milliseconds > 300000", ">", 300000), ("long means milliseconds above 300,000", ">", 300000),
+    ("milliseconds >= 300000", ">=", 300000), ("long tracks: milliseconds is under 60000", "<", 60000),
+])
+def test_a_reply_parses_into_a_glossary_filter(reply, op, value):
+    e = parse_definition(FLAGGED, reply, {"word": "long", "table": "public.track"})
+    assert e["kind"] == "filter" and e["term"] in ("long", "long track")
+    assert e["definition"] == {"table": "public.track", "column": "milliseconds", "op": op, "value": value}
+
+
+@pytest.mark.parametrize("reply", ["what about Brazil", "long = name = x", "long = email = a", "long = milliseconds > soon",
+                                   "long = billing_country = USA"])
+def test_a_reply_that_isnt_a_safe_definition_is_not_one(reply):
+    assert parse_definition(FLAGGED, reply, {"word": "long", "table": "public.track"}) is None  # masked, other table
+
+
+def test_a_definition_answers_once_without_joining_the_glossary():
+    p = planner_with()  # an empty glossary
+    res = p.plan("w", FLAGGED, "how many long tracks per genre", [], [], extra_terms=[validate(FLAGGED, LONG)])
+    assert res.planner == "glossary" and {"column": "milliseconds", "op": ">", "value": 300000} in res.plan["filters"]
+    assert p.plan("w", FLAGGED, "how many long tracks per genre", [], []).define  # not kept
+
+
+# --- faster self-tests --------------------------------------------------------------------------------------------------
+def test_sie_encode_and_rerank_are_cached(monkeypatch):
+    from linkiq.sie import SIE
+    sie = SIE(url="http://127.0.0.1:9", gen_url="http://127.0.0.1:9", api_key="")
+    sent = []
+
+    def post(base, path, body, kind, **k):
+        sent.append([it["text"] for it in body["items"]])
+        if kind == "score":
+            return {"scores": [{"item_id": it["id"], "score": 0.5} for it in body["items"]]}
+        return {"items": [{"dense": {"values": [float(len(it["text"])), 1.0]}} for it in body["items"]]}
+
+    monkeypatch.setattr(sie, "_post", post)
+    a = sie.encode(["one", "three"], is_query=True)
+    b = sie.encode(["three", "five", "three"], is_query=True)
+    assert sent == [["one", "three"], ["five"]] and b.shape == (3, 2) and np.allclose(a[1], b[0]) and np.allclose(b[0], b[2])
+    sie.encode(["three"], is_query=False)  # documents and queries are encoded apart
+    assert sent[-1] == ["three"]
+    assert sie.rerank("q", ["x", "y"]) == sie.rerank("q", ["x", "y"]) and len(sent) == 4
+
+
+def test_selftest_asks_concurrently_and_bills_every_call(tmp_path, monkeypatch):
+    import threading
+
+    from linkiq.sie import FEATURE, SPENT
+    cases = [{"question": f"q{i}", "kind": "count by", "plan": {"table": "invoice", "metrics": [{"op": "count", "column": "*"}],
+                                                                "group_by": [], "filters": [], "limit": 100, "i": i}} for i in range(12)]
+    monkeypatch.setattr(adapt, "generate", lambda meta, entries: cases)
+    monkeypatch.setattr(adapt, "compile_plan", lambda plan, meta, scope=None: plan)
+    monkeypatch.setattr(adapt, "run", lambda url, plan: {"columns": ["n"], "rows": [{"n": plan["i"]}], "capped": False})
+    threads, features, spent = set(), set(), [0.0, 0]
+    gate = threading.Barrier(3, timeout=5)
+
+    class Stub:
+        def plan(self, ws, meta, q, history, unlockable, recall=True):
+            threads.add(threading.get_ident())
+            features.add(FEATURE.get())
+            assert SPENT.get() is spent  # the run's own counter, on every pool thread
+            if int(q[1:]) < 3:
+                gate.wait()  # three questions in flight at once, or this times out
+            return Result(question=q, plan=dict(cases[int(q[1:])]["plan"]), planner="rules")
+
+    FEATURE.set("self-test (background)")
+    SPENT.set(spent)
+    rep = SelfTest(Store(tmp_path / "s.db"), FakeWorkspaces(), Stub(), FakeMemory(), NoSIE(), FakeGlossary()).run("w", paraphrase=False)
+    assert rep["score"]["right"] == 12 and len(threads) >= 3 and features == {"self-test (background)"}
+    assert [r["question"] for r in rep["results"]] == [f"q{i}" for i in range(12)]  # reported in question order
+
+
+def test_single_table_sources_get_thirty_questions():
+    meta = {"tables": {"public.population": COLS(("country_name", "text"), ("country_code", "text"), ("year", "integer"),
+                                                 ("population", "bigint"))},
+            "pii": {}, "fks": [], "rows": {"public.population": 17460},
+            "values": {"public.population": {"country_name": ["Brazil", "France", "Germany", "India", "Japan", "Kenya",
+                                                              "Mexico", "Norway", "Peru", "Spain"]}}}
+    meta["shared"] = ["public.population"]
+    cases = generate(meta, [], limit=50)
+    assert len(cases) >= 30, [c["question"] for c in cases]
+    assert {"value stats", "two values", "bottom", "in a year"} <= {c["kind"] for c in cases}
+    assert any(f.get("op") == "in" for c in cases for f in c["plan"]["filters"])
+
+
+def test_abbreviated_columns_place_their_words():
+    meta = {"tables": {"public.tickets": COLS(("ticket_id", "integer"), ("ctry", "text"), ("csat", "integer"), ("amt_usd", "numeric"))},
+            "pii": {}, "fks": [], "values": {}, "rows": {"public.tickets": 50}}
+    meta["shared"] = ["public.tickets"]
+    plan = {"table": "tickets", "metrics": [{"op": "avg", "column": "csat"}], "group_by": ["ctry"]}
+    assert Planner.loose_words(meta, "average satisfaction per country", plan) == []
+    assert Planner.loose_words(meta, "average satisfaction per big country", plan) == ["big"]
+
+
+def test_an_llm_plan_may_not_add_a_breakdown_nobody_asked_for():
+    class Grouper(NoSIE):
+        def ready(self): return True
+        def safe(self, fn, *a, default=None, **k): return fn(*a, **k) if fn == self.chat_json else default
+
+        def chat_json(self, *a, **k):  # "how many ... for Brazil and Germany" answered per country
+            return {"table": "invoice", "metrics": [{"op": "count", "column": "*"}], "group_by": ["billing_country"],
+                    "filters": [{"column": "billing_country", "op": "in", "value": ["Brazil", "Germany"]}]}
+
+    assert not Planner._breakdown_asked("how many invoices for Brazil and Germany")
+    assert Planner._breakdown_asked("how many invoices per billing country")
+    res = Planner(Grouper()).plan("w", META, "how many invoices sold in shops for Brazil and Germany", [], [])
+    assert not (res.plan or {}).get("group_by")
+
+
+def test_invented_text_filter_does_not_place_a_qualifier():
+    from linkiq.planner import Planner
+    meta = {"tables": {"public.customer": COLS(("customer_id", "integer"), ("company", "text"), ("country", "text"))},
+            "shared": ["public.customer"], "fks": [], "values": {"public.customer": {"country": ["Germany", "USA"]}}}
+    plan = {"table": "public.customer", "metrics": [{"op": "count", "column": "*"}], "group_by": ["country"],
+            "filters": [{"column": "company", "op": "like", "value": "%big%"}]}
+    assert "big" in Planner.loose_words(meta, "how many big customers per country", plan)
+    plan["filters"] = [{"column": "country", "op": "=", "value": "Germany"}]
+    assert "germany" not in [w.lower() for w in Planner.loose_words(meta, "how many customers in Germany", plan)]

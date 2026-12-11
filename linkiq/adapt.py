@@ -16,6 +16,7 @@ never row values, so it can't leak personal or masked data.
 """
 from __future__ import annotations
 
+import contextvars
 import decimal
 import json
 import os
@@ -23,11 +24,16 @@ import re
 import threading
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 from .auth import Denied
 from .query import DATES, NUMERIC, Schema, compile_plan, run
 
-MAX_QUESTIONS = int(os.environ.get("LINKIQ_SELFTEST_QUESTIONS", "40"))
+MAX_QUESTIONS = int(os.environ.get("LINKIQ_SELFTEST_QUESTIONS", "50"))
+WORKERS = max(1, int(os.environ.get("LINKIQ_SELFTEST_WORKERS", "4")))  # questions asked at once (bounded thread pool)
+# Shared by every self-test in this process: sources connected together (and the search index built on connect) never
+# see more than WORKERS self-test questions in flight at once.
+IN_FLIGHT = threading.BoundedSemaphore(WORKERS)
 MAX_GROUPS = 100  # constructed groupings stay under the row cap, so both sides return every row
 NAMEISH = ("name", "title", "label")
 
@@ -133,6 +139,11 @@ def generate(meta: dict, glossary: list[dict] | None = None, limit: int = MAX_QU
                 add("in a year", f"total {mw_full} in {{year}}",
                     {"table": t, "metrics": [{"op": "sum", "column": m}], "filters": [{"column": dates[0], "op": "year", "value": "{year}"}]},
                     fill={"year": dates[0]})
+                for grain, said in (("month", "monthly total {m} in {{year}}"), ("quarter", "total {m} by quarter in {{year}}")):
+                    add("time grain", said.format(m=mw_full), {"table": t, "metrics": [{"op": "sum", "column": m}],
+                                                               "time_grain": {"column": dates[0], "grain": grain},
+                                                               "filters": [{"column": dates[0], "op": "year", "value": "{year}"}]},
+                        fill={"year": dates[0]})
             for ref, dw in (dims[:1] or ([(years[0], "year")] if years else [])):  # "maximum freight by ship country"
                 add("highest", f"maximum {mw_full} by {dw}", {"table": t, "metrics": [{"op": "max", "column": m}], "group_by": [ref]}
                     | ({"sort": "label"} if ref in years else {}))
@@ -151,12 +162,25 @@ def generate(meta: dict, glossary: list[dict] | None = None, limit: int = MAX_QU
                         add("top", f"top 5 {plural(words(c))} by {mw_full} in {{year}}",
                             {"table": t, "metrics": [{"op": "sum", "column": m}], "group_by": [c], "limit": 5,
                              "filters": [{"column": years[0], "op": "=", "value": "{year}"}]}, fill={"year_column": years[0]})
+                        add("bottom", f"bottom 5 {plural(words(c))} by {mw_full} in {{year}}",
+                            {"table": t, "metrics": [{"op": "sum", "column": m}], "group_by": [c], "limit": 5, "order": "asc",
+                             "filters": [{"column": years[0], "op": "=", "value": "{year}"}]}, fill={"year_column": years[0]})
+                        add("top", f"top 3 {plural(words(c))} by {mw_full} in {{year}}",
+                            {"table": t, "metrics": [{"op": "sum", "column": m}], "group_by": [c], "limit": 3,
+                             "filters": [{"column": years[0], "op": "=", "value": "{year}"}]}, fill={"year_column": years[0]})
                         break
             if not counted:
                 continue
             add("above", f"how many {nouns} with {words(m)} above {{threshold}}",
                 {"table": t, "metrics": [{"op": "count", "column": "*"}], "filters": [{"column": m, "op": ">", "value": "{threshold}"}]},
                 fill={"threshold": m})
+            add("above", f"how many {nouns} with {words(m)} below {{threshold}}",
+                {"table": t, "metrics": [{"op": "count", "column": "*"}], "filters": [{"column": m, "op": "<", "value": "{threshold}"}]},
+                fill={"threshold": m})
+            for ref, dw in dims[:1]:  # a threshold and a breakdown together
+                add("above", f"how many {nouns} with {words(m)} above {{threshold}} per {dw}",
+                    {"table": t, "metrics": [{"op": "count", "column": "*"}], "group_by": [ref],
+                     "filters": [{"column": m, "op": ">", "value": "{threshold}"}]}, fill={"threshold": m})
         if dates:
             add("by year", f"number of {nouns} by year",
                 {"table": t, "metrics": [{"op": "count", "column": "*"}], "time_grain": {"column": dates[0], "grain": "year"}})
@@ -166,7 +190,8 @@ def generate(meta: dict, glossary: list[dict] | None = None, limit: int = MAX_QU
                 continue  # a category with repeats ("orders for Germany"), not a row's own name
             fine = [v for v in vs if re.fullmatch(r"[A-Za-z][A-Za-z .'&-]{3,30}", v) and owners_of_value[v.lower()] == 1
                     and not re.search(r"\b(by|per|top|in|for|with|above|below|over|under|and|or|year|total|average)\b", v.lower())]
-            for pick in fine[:: max(1, len(fine) // 3)][: 3 if not picked else 1]:
+            chosen = fine[:: max(1, len(fine) // 3)][: 3 if not picked else 1]
+            for pick in chosen:
                 value = {"column": c, "op": "=", "value": pick}
                 if counted:
                     add("for a value", f"how many {nouns} for {pick}",
@@ -184,6 +209,30 @@ def generate(meta: dict, glossary: list[dict] | None = None, limit: int = MAX_QU
                         add("in a year", f"total {mw_full} of {pick} in {{year}}",
                             {"table": t, "metrics": [{"op": "sum", "column": measures[0]}],
                              "filters": [value, {"column": years[0], "op": "=", "value": "{year}"}]}, fill={"year_column": years[0]})
+                        add("value stats", f"average {mw_full} of {pick} by year",
+                            {"table": t, "metrics": [{"op": "avg", "column": measures[0]}], "filters": [value],
+                             "group_by": [years[0]], "sort": "label"})
+                    for op, said in (("avg", "average"), ("max", "maximum"), ("min", "minimum")):  # "maximum freight for Brazil"
+                        add("value stats", f"{said} {mw_full} for {pick}",
+                            {"table": t, "metrics": [{"op": op, "column": measures[0]}], "filters": [value]})
+                    if dates:
+                        add("in a year", f"total {mw_full} for {pick} in {{year}}",
+                            {"table": t, "metrics": [{"op": "sum", "column": measures[0]}],
+                             "filters": [value, {"column": dates[0], "op": "year", "value": "{year}"}]}, fill={"year": dates[0]})
+            if len(chosen) >= 2:  # two values of one column: "orders for Brazil and Germany" (an IN filter)
+                both = {"column": c, "op": "in", "value": chosen[:2]}
+                if counted:
+                    add("two values", f"how many {nouns} for {chosen[0]} and {chosen[1]}",
+                        {"table": t, "metrics": [{"op": "count", "column": "*"}], "filters": [both]})
+                if measures:
+                    mw = words(measures[0])
+                    mw_full = f"{noun} {mw}" if measures[0] in ("total", "amount", "value", "price") else mw
+                    add("two values", f"total {mw_full} for {chosen[0]} and {chosen[1]}",
+                        {"table": t, "metrics": [{"op": "sum", "column": measures[0]}], "filters": [both]})
+                    if years and not dates:
+                        add("two values", f"total {mw_full} of {chosen[0]} and {chosen[1]} by year",
+                            {"table": t, "metrics": [{"op": "sum", "column": measures[0]}], "filters": [both],
+                             "group_by": [years[0]], "sort": "label"})
             picked += 1
     for e in glossary:  # the glossary's own terms, asked the way people use them
         d = e["definition"]
@@ -200,7 +249,8 @@ def generate(meta: dict, glossary: list[dict] | None = None, limit: int = MAX_QU
                                                                   "group_by": [d["column"]]})
     # round-robin over kinds, so a small budget still tests every kind of question
     out, seen = [], set()
-    order = ["count by", "total by", "glossary", "by year", "for a value", "top", "average by", "in a year", "above", "highest"]
+    order = ["count by", "total by", "glossary", "by year", "for a value", "top", "average by", "in a year", "above", "highest",
+             "value stats", "two values", "time grain", "bottom"]
     while len(out) < limit and any(buckets.values()):
         for kind in order:
             if buckets.get(kind):
@@ -350,62 +400,57 @@ class SelfTest:
         meta, url = w["meta"], self.ws.url(ws)
         entries = self.glossary.seed(ws, meta, url)
         from .sie import SPENT
-        spent = SPENT.get() or [0.0, 0]
+        spent = SPENT.get()
+        if spent is None:
+            spent = [0.0, 0]
+            SPENT.set(spent)
         before = list(spent)
-        cases = []
-        for case in generate(meta, entries):
+
+        def prepare(case: dict) -> dict | None:
             try:
                 filled = self._fill(url, meta, case) if case.get("fill") else case
                 if not filled:
-                    continue
+                    return None
                 truth = run(url, compile_plan(filled["plan"], meta))
             except Exception:  # noqa: BLE001 - a constructed question that can't run is simply not asked
-                continue
+                return None
             if truth["rows"] and (not truth["capped"] or filled["plan"].get("limit", 100) < MAX_GROUPS):  # top-N: capped
-                cases.append(filled | {"truth": truth})
+                return filled | {"truth": truth}
+            return None
+
+        with ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="selftest-db") as pool:
+            cases = [c for c in pool.map(prepare, generate(meta, entries)) if c]
         if paraphrase:
             for p in self._paraphrase(meta, cases):
                 cases.append(p)
         self.status[ws] = {"state": "running", "done": 0, "total": len(cases), "started": started}
         self.memory.forget(ws, source="selftest")  # the score measures the planner as it is now
-        results, stored = [], 0
-        for i, case in enumerate(cases):
-            q, truth = case["question"], case["truth"]
-            t0 = time.perf_counter()
-            entry = {"question": q, "kind": case["kind"], "plan": case["plan"]} | ({"of": case["of"]} if case.get("of") else {})
-            try:
-                res = self.planner.plan(ws, meta, q, [], [], recall=False)
-            except Exception as exc:  # noqa: BLE001
-                res = None
-                entry |= {"outcome": "error", "note": str(exc)[:160]}
-            if res is not None:
-                entry["planner"] = res.planner
-                if res.refusal or res.clarify or res.unlock or not res.plan:
-                    entry |= {"outcome": "asked", "note": (res.refusal or res.clarify or "")[:160]}
-                else:
-                    entry["got"] = res.plan
-                    try:
-                        got = run(url, compile_plan(res.plan, meta))
-                        if same_rows(got, truth):
-                            entry["outcome"] = "right"
-                        else:
-                            entry |= {"outcome": "wrong", "note": f"{len(got['rows'])} rows, expected {len(truth['rows'])}"
-                                      + (" (same count, other values)" if len(got["rows"]) == len(truth["rows"]) else "")}
-                    except Denied as exc:
-                        entry |= {"outcome": "asked", "note": exc.message[:160]}
-                    except Exception as exc:  # noqa: BLE001 - the database refused the plan: not an answer
-                        entry |= {"outcome": "error", "note": str(exc).splitlines()[0][:160]}
-            entry["ms"] = round((time.perf_counter() - t0) * 1000)
-            if entry["outcome"] == "right" and self._store(ws, meta, q, case["plan"]):
+        done = [0]
+        lock = threading.Lock()
+
+        def one(case: dict) -> dict:
+            with IN_FLIGHT:
+                entry = self._ask(ws, meta, url, case)
+            with lock:
+                done[0] += 1
+                self.status[ws] = {"state": "running", "done": done[0], "total": len(cases), "started": started}
+            return entry
+
+        # Each question runs in a copy of this thread's context, so its SIE calls are billed to the self-test (FEATURE)
+        # and counted in this run's SPENT list, whichever pool thread asks it.
+        with ThreadPoolExecutor(max_workers=min(WORKERS, max(1, len(cases))), thread_name_prefix="selftest-q") as pool:
+            futures = [pool.submit(contextvars.copy_context().run, one, case) for case in cases]
+            results = [f.result() for f in futures]
+        stored = 0
+        for case, entry in zip(cases, results):  # stored one by one, in question order, after every answer is in
+            if entry["outcome"] == "right" and self._store(ws, meta, case["question"], case["plan"]):
                 entry["stored"] = True
                 stored += 1
-            results.append(entry)
-            self.status[ws] = {"state": "running", "done": i + 1, "total": len(cases), "started": started}
         score = {k: sum(1 for r in results if r["outcome"] == k) for k in ("right", "asked", "wrong", "error")}
         score["total"] = len(results)
         score["accuracy"] = round(score["right"] / max(score["total"], 1), 3)
         report = {"state": "done", "started": started, "finished": time.time(), "seconds": round(time.time() - started, 1),
-                  "score": score, "stored": stored, "results": results,
+                  "score": score, "stored": stored, "results": results, "workers": WORKERS,
                   "cost": {"calls": spent[1] - before[1], "credits": round(spent[0] - before[0], 3)},
                   "glossary_terms": len([e for e in entries if e.get("active")])}
         self._save(ws, "done", report)
@@ -413,6 +458,36 @@ class SelfTest:
         self.store.audit(ws, None, "selftest", "ok", right=score["right"], asked=score["asked"], wrong=score["wrong"],
                          stored=stored, credits=report["cost"]["credits"])
         return report
+
+    def _ask(self, ws: str, meta: dict, url: str, case: dict) -> dict:
+        """One self-test question through the real planner (no plan memory); its rows against the constructed plan's."""
+        q, truth = case["question"], case["truth"]
+        t0 = time.perf_counter()
+        entry = {"question": q, "kind": case["kind"], "plan": case["plan"]} | ({"of": case["of"]} if case.get("of") else {})
+        try:
+            res = self.planner.plan(ws, meta, q, [], [], recall=False)
+        except Exception as exc:  # noqa: BLE001
+            res = None
+            entry |= {"outcome": "error", "note": str(exc)[:160]}
+        if res is not None:
+            entry["planner"] = res.planner
+            if res.refusal or res.clarify or res.unlock or not res.plan:
+                entry |= {"outcome": "asked", "note": (res.refusal or res.clarify or "")[:160]}
+            else:
+                entry["got"] = res.plan
+                try:
+                    got = run(url, compile_plan(res.plan, meta))
+                    if same_rows(got, truth):
+                        entry["outcome"] = "right"
+                    else:
+                        entry |= {"outcome": "wrong", "note": f"{len(got['rows'])} rows, expected {len(truth['rows'])}"
+                                  + (" (same count, other values)" if len(got["rows"]) == len(truth["rows"]) else "")}
+                except Denied as exc:
+                    entry |= {"outcome": "asked", "note": exc.message[:160]}
+                except Exception as exc:  # noqa: BLE001 - the database refused the plan: not an answer
+                    entry |= {"outcome": "error", "note": str(exc).splitlines()[0][:160]}
+        entry["ms"] = round((time.perf_counter() - t0) * 1000)
+        return entry
 
     def _store(self, ws: str, meta: dict, question: str, plan: dict) -> bool:
         """A verified example for this source. Never over a phrasing a person taught (choice, helpful, saved tool)."""

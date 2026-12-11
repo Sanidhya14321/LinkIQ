@@ -525,6 +525,12 @@ def glossary_put(ws: str, data: dict = JSON, w: Who = Depends(who)):
     return service.glossary_put(w, ws, data)
 
 
+@app.post("/api/workspaces/{ws}/glossary/suggestions")
+def glossary_suggest(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    """{"entry": {...}}: keep a definition given in a clarification (owners: saved; others: a suggestion for owners)."""
+    return service.glossary_suggest(w, ws, data)
+
+
 @app.get("/api/workspaces/{ws}/learned")
 def learned(ws: str, w: Who = Depends(who)):
     return service.learned(w, ws)
