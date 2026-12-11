@@ -309,7 +309,9 @@ and MCP `ask_anything`; 21 unit tests in `tests/test_orchestrator.py`.
 **Status:** done (2026-12-11): `make check-alliance`, 34/34 on Chinook + Northwind with three companies (`eval/alliance.json`:
 visibility only inside the alliance, withheld columns never returned on ask/query/export/MCP, totals-only refuses
 listings and leaves out groups under 5 rows equal to SQL `HAVING`, expiry and revocation, per-org audit and SIE cost);
-11 unit tests in `tests/test_alliance.py`.
+11 unit tests in `tests/test_alliance.py`. Gaps closed (2026-12-12): check_alliance 69/69 (join keys, a registered
+email domain, the operator config file, a shared system with a fixed argument via ask/tool call/MCP, overlapping
+agreements, base-row k and the differencing guard against SQL, held-back names refused); 23 unit tests.
 - **What:** organizations (companies) with members and org roles (admin, member). Org admins form alliances and invite
   other orgs by their admin's email (one-time link, accepted only by that email). An org shares one of its sources with
   the alliance, or with one org in it, under a sharing agreement: which tables, which columns (the rest withheld), row
@@ -321,6 +323,54 @@ listings and leaves out groups under 5 rows equal to SQL `HAVING`, expiry and re
   `linkiq/alliance.py`; `query.Policy` passed as the person's scope, so every path that applies row rules applies the
   agreement (ask, ask everything, saved tools, MCP manifest and calls, answer export), and paths that cannot (search,
   value lookups, table export, join suggestions) refuse. Organization page in the app.
+- **Joining without email invitations** (email invites stay one option):
+  - *Join keys* (`liq_key_…`): an org admin makes one for its org (whoever pastes it joins as a member), an alliance admin
+    (an admin of the org that created the alliance) for the alliance (another org's admin pastes it to bring that org
+    in). Shown once, stored as SHA-256, expiry (default 7 days, at most 90), a use limit (1–500), an optional email
+    domain, revocable; every use and refusal is in `key_uses` and the audit; failed attempts are rate limited per person
+    and per address (10 per 15 minutes, `LINKIQ_KEY_ATTEMPTS`). `POST /api/join`, `POST /api/org/keys`, `DELETE /api/keys/{id}`.
+  - *Alliance settings*: alliance admins register partner organizations new to LinkIQ (name, verified email domains,
+    admin emails, join policy) and add domains to orgs in the alliance; public mail domains are refused; a domain belongs
+    to one org. People who sign up or sign in with a registered domain join that org: `pending` (an org admin approves),
+    `auto`, or `off`; the org's own admins choose. A declared admin email becomes that org's admin at sign-in.
+    `POST /api/alliances/{a}/orgs`, `POST|DELETE /api/alliances/{a}/domains`, `PATCH /api/org/domains/{d}`,
+    `POST /api/org/members/{email}/approve`. Nothing here is secret (keys are hashes), so nothing needs encryption.
+  - *Operator configuration*: `LINKIQ_ALLIANCE_CONFIG` (a `.json` or `.toml` file) and/or `LINKIQ_ALLIANCE_JSON` declare
+    orgs (`name`, `admins`, `domains`, `join`) and alliances (`name`, `admin_org`, `orgs`). Applied idempotently at every
+    start (a missing file or invalid entry stops the start); declared rows are marked `managed` and refused (409) by the
+    app's own endpoints, shown with a Managed label. Rows no longer declared become unmanaged; nothing is deleted.
+- **Sharing a company system** (workspace kind `system`): the agreement lists read-only tools, and optional fixed
+  argument values (`{"list_tickets": {"team": "billing"}}`). Tools that may change data are never shareable (refused at
+  share time and filtered again at every request, so a tool that becomes non-read-only after a refresh drops out).
+  Partners see only the shared tools, without the fixed inputs; `Systems.call` overwrites whatever the partner sends with
+  the fixed values, and results still pass `protect()`. Works in ask, ask everything (cards from the view), cross-source
+  steps, the Tools page, generated MCP tools and their calls.
+- **Overlapping agreements** (one source, one org): the agreements made for that org *replace* the alliance-wide ones
+  (the owner chose that org's terms on purpose). Several agreements at the same level are *intersected*
+  (`query.combine`): tables, columns, dimensions and tools are intersected, every row rule holds, totals only if any is,
+  the largest k; fixed arguments are merged, and a tool whose agreements fix one argument to different values is dropped.
+  An intersection with nothing in it shares nothing. Never a union. (`tests/test_alliance.py`, check_alliance "overlap".)
+- **Totals-only hardening:** k counts rows of the asked table: `count(*)` without one-to-many joins, otherwise
+  `count(DISTINCT t0.<key>)` (a base column another table's foreign key points to; with none, refused). Filters must
+  name values (`=`, `in`, `year`) on the agreement's `dimensions` (optional list of `table.column`; default: any shared
+  column). Before the answer runs, guard queries refuse it (`small_group`) when (1) any filter value, within the
+  groups, covers 1..k-1 rows; (2) the rows a filter leaves out (within the other filters and row rules, NULLs included)
+  are 1..k-1 per group: the unfiltered total minus the answer would reveal them; (3) the groups that `HAVING` leaves
+  out add up to 1..k-1 rows. Residual risk: this is a k-threshold with pairwise differencing checks, not differential
+  privacy. Combinations of three or more answers over different dimension sets (for example a total by country, a
+  total by year and a total by country and year) can still narrow a cell; `sum`/`avg` of a group of k rows reveals one
+  row when the other k-1 are known to the partner; k counts rows of the asked table, not people (several rows can
+  belong to one person). Use `dimensions`, a larger k and row rules for sensitive sources.
+- **Names held back are refused, not substituted:** a partner's planner sees only the agreement's view, so "orders by
+  ship city" with `ship_city` held back used to be answered grouped by `ship_name`. Now `service.withheld_named` finds
+  words naming a column or table the agreement holds back (and that name nothing visible), and `ask` and cross-source
+  steps refuse in plain words, quoting only what the person typed. Saved tools and MCP calls already fail in the
+  compiler (`allowed`).
+- **Build (gaps):** migration 6 (`join_keys`, `key_uses`, `org_domains`; `managed` on `orgs`, `org_members`,
+  `alliances`, `alliance_orgs`); `alliance.py` (keys, domains, `claim` at sign-up and sign-in, config);
+  `query.Policy` (`dimensions`, `tools`, `fixed`, `system_view`), `query.combine`, `base_rows`, `totals_guards`;
+  Organization page: join keys, email domains and join policy, approvals, alliance settings, managed settings read-only,
+  join with a key, system sharing with fixed inputs.
 
 ### F28. More source kinds: files, links, Google Sheets, GraphQL, SQLite
 **Status:** done (2026-12-11): `make check-connectors`, `eval/connectors.json` (Chinook SQLite file vs the Postgres

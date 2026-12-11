@@ -40,9 +40,12 @@ class Service:
     # --- ask ------------------------------------------------------------------------------------------------------
     @staticmethod
     def view(who: Who, ws: str, info: dict) -> dict:
-        """F25: a source another org shares, as its agreement lets this person see it (tables, columns, values)."""
+        """F25: a source another org shares, as its agreement lets this person see it (tables, columns, values; for a
+        system, only the shared read-only tools, without the inputs the agreement fixes)."""
         p = who.scopes.get(ws)
-        return info | {"meta": p.view(info["meta"])} if isinstance(p, Policy) and info.get("kind") != "system" else info
+        if not isinstance(p, Policy):
+            return info
+        return info | {"meta": p.system_view(info["meta"]) if info.get("kind") == "system" else p.view(info["meta"])}
 
     def _mask(self, ws: str, meta: dict, result: dict) -> dict:
         """Mask personal spans in columns LinkIQ found to carry them (F7), whatever path produced the rows."""
@@ -163,6 +166,10 @@ class Service:
                 res = Result(question=question, clarify="I couldn't read that question reliably. Could you ask it in English, "
                              "or name the measure and grouping (for example “revenue by year”)?",
                              trace=[{"step": "translate", "how": translated["how"]}])
+            elif named := withheld_named(translated["english"] if translated else question, self.ws.get(ws)["meta"], w["meta"]):
+                from .planner import Result  # F25: never answer with the nearest visible column instead
+                res = Result(question=question, refusal=withheld_message(named),
+                             trace=[{"step": "guard", "how": "rule", "result": "names a column or table not shared with you"}])
             else:
                 res = self.planner.plan(ws, w["meta"], translated["english"] if translated else question, history, unlockable)
             if translated and translated["english"]:
@@ -189,7 +196,7 @@ class Service:
                         "sources": [{"table": t, "rows": w["meta"]["rows"].get(t)} for t in result["tables"]],
                         "withheld": {t: c for t, c in w["meta"]["pii"].items() if t in result["tables"]}}
             except Denied as exc:
-                out |= {"kind": "refusal" if exc.code in ("personal_data", "aggregate_only") else "clarify", "message": exc.message}
+                out |= {"kind": "refusal" if exc.code in ("personal_data", "aggregate_only", "small_group", "not_shared") else "clarify", "message": exc.message}
             except Exception as exc:  # database problems are shown, never hidden
                 out |= {"kind": "error", "message": f"The database couldn't run that: {str(exc).splitlines()[0][:200]}"}
         out["ms"] = round((time.perf_counter() - started) * 1000)
@@ -704,6 +711,54 @@ class Service:
         self.glossary.drop(ws)
         with self.store.tx() as db:
             db.execute("DELETE FROM selftest WHERE ws=?", (ws,))
+
+
+def _phrase(name: str) -> str:
+    return name.split(".")[-1].replace("_", " ").lower().strip()
+
+
+def _form(phrase: str) -> str:
+    """A name as words, with its plural (city -> city|cities, order -> order|orders)."""
+    stem = re.escape(phrase)
+    plural = re.escape(phrase[:-1]) + "ies" if phrase.endswith("y") else stem + "(?:e?s)?"
+    return rf"\b(?:{plural}|{stem})\b"
+
+
+def withheld_named(question: str, full: dict, view: dict) -> list[str]:
+    """F25: the words of a question that name a column or table of the source that this person's agreement holds
+    back (and that name nothing they can see). The planner only sees the agreement's view, so without this it would
+    map "ship city" to the nearest visible column (ship name) and answer the wrong question. Returns the words as the
+    person typed them, so the refusal reveals nothing more."""
+    if view is full or not (view.get("unshared") or set(full.get("shared", [])) - set(view.get("shared", []))):
+        return []
+    hidden = {_phrase(c) for cols in view.get("unshared", {}).values() for c in cols}
+    for t in set(full.get("shared", [])) - set(view.get("shared", [])):
+        hidden.add(_phrase(t))
+        hidden |= {_phrase(c["name"]) for c in full["tables"].get(t, [])}
+    visible = {_phrase(t) for t in view.get("shared", [])}
+    for t in view.get("shared", []):
+        gone = set(view.get("unshared", {}).get(t, []))
+        visible |= {_phrase(c["name"]) for c in view["tables"][t] if c["name"] not in gone}
+    hidden = {h for h in hidden - visible if len(h) >= 3}
+    text = question.lower()
+    # "billing city" is visible even if a hidden "city" exists: a hidden name inside a visible one doesn't count
+    seen = [m.span() for v in visible for m in re.finditer(_form(v), text)]
+    found, taken = [], []
+    for h in sorted(hidden, key=len, reverse=True):
+        for m in re.finditer(_form(h), text):
+            a, b = m.span()
+            if any(x <= a and b <= y for x, y in seen + taken):
+                continue
+            found.append(m.group(0))
+            taken.append((a, b))
+            break
+    return found
+
+
+def withheld_message(named: list[str]) -> str:
+    words = " and ".join(f"“{n}”" for n in named)
+    return (f"{words} {'is' if len(named) == 1 else 'are'}n't shared with you, so LinkIQ won't answer with "
+            f"{'it' if len(named) == 1 else 'them'} or swap in something similar. Ask about what the source shares with you.")
 
 
 def allowed(plan: dict, meta: dict, scope) -> bool:

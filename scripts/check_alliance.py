@@ -18,6 +18,7 @@ import psycopg
 BASE = os.environ.get("LINKIQ_URL", "http://127.0.0.1:8300")
 CH = "postgresql://chinook_reader@127.0.0.1:55432/chinook"
 NW = "postgresql://northwind_reader@127.0.0.1:55432/northwind"
+DEMO = os.environ.get("DEMO_SYSTEM_URL", "http://127.0.0.1:8441")  # make demo-system (DEMO_SYSTEM_PORT)
 HIDDEN = {"billing_city", "billing_state"}  # invoice columns Acme keeps to itself
 results: list[dict] = []
 
@@ -37,11 +38,21 @@ def api(c, method, path, expect=False, **kw):
     return body
 
 
-def person(name, tag):
+def person(name, tag, domain=None):
     c = httpx.Client(base_url=BASE, timeout=600)
-    email = f"{name.lower()}-{tag}@{name.lower()}.example.com"
-    api(c, "POST", "/api/signup", json={"name": name, "email": email, "password": "alliance-pass-1"})
+    email = f"{name.lower()}-{tag}@{domain or name.lower() + '.example.com'}"
+    status, _ = api(c, "POST", "/api/signup", expect=True, json={"name": name, "email": email, "password": "alliance-pass-1"})
+    if status == 409:  # a fixed address (the operator config's admin) from an earlier run
+        api(c, "POST", "/api/login", json={"email": email, "password": "alliance-pass-1"})
     return c, email
+
+
+def fixed_person(email):
+    c = httpx.Client(base_url=BASE, timeout=600)
+    status, _ = api(c, "POST", "/api/signup", expect=True, json={"name": email.split("@")[0], "email": email, "password": "alliance-pass-1"})
+    if status == 409:
+        api(c, "POST", "/api/login", json={"email": email, "password": "alliance-pass-1"})
+    return c
 
 
 def sql(url, q):
@@ -80,6 +91,7 @@ def main() -> int:
     check("Beta joins the alliance through its admin's link", joined.get("kind") == "alliance", joined)
 
     invoice_cols = [c for c in ("invoice_id", "customer_id", "invoice_date", "billing_country", "total")]
+    beta_org = api(beta, "GET", "/api/me")["org"]["id"]
     s_ch = api(acme, "POST", "/api/shares", json={
         "workspace": ch, "alliance": alliance, "tables": ["invoice", "invoice_line", "track", "genre"],
         "columns": {"invoice": invoice_cols}})
@@ -122,6 +134,13 @@ def main() -> int:
     ans2 = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "List the billing cities of invoices"})
     check("a question about an unshared column returns none of it", not (cols_seen(ans2) & HIDDEN),
           {"kind": ans2.get("kind"), "columns": ans2.get("columns")})
+    ans3 = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "Number of invoices by billing city"})
+    check("a question naming a held-back column is refused in plain words, not answered with a look-alike column",
+          ans3.get("kind") == "refusal" and "billing city" in ans3.get("message", "") and "isn't shared" in ans3.get("message", ""),
+          {"kind": ans3.get("kind"), "message": ans3.get("message"), "columns": ans3.get("columns")})
+    ans4 = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "Revenue by customer"})
+    check("a question naming a table outside the agreement is refused (no other table swapped in)",
+          ans4.get("kind") == "refusal" and "customer" in ans4.get("message", ""), {"kind": ans4.get("kind"), "message": ans4.get("message")})
     listed = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "List invoices"})
     if listed.get("turn"):
         csv_text = beta.get(f"/api/turns/{listed['turn']}/export", params={"format": "csv"}).text
@@ -190,6 +209,159 @@ def main() -> int:
     priced = any(c["calls"] for c in aud["costs"])
     check("SIE cost per org (when SIE ran)", priced or not api(acme, "GET", "/api/costs")["calls"],
           {"costs": aud["costs"], "on_sources": aud["costs_on_sources"]})
+
+    # --- totals only: base rows for k, the differencing guard -----------------------------------------------------------
+    q = lambda plan: api(acme, "POST", f"/api/workspaces/{nw}/query", expect=True, json={"plan": plan})  # noqa: E731
+    truth_b = dict(sql(NW, "SELECT o.ship_country, sum(d.quantity) FROM orders o JOIN order_details d ON d.order_id=o.order_id "
+                           "GROUP BY 1 HAVING count(DISTINCT o.order_id) >= 5"))
+    status, out = q({"table": "orders", "metrics": [{"op": "sum", "column": "order_details.quantity", "as": "q"}],
+                     "group_by": ["ship_country"], "limit": 1000})
+    got = {r["ship_country"]: r["q"] for r in out.get("rows", [])} if status == 200 else {}
+    check("totals only: k counts orders (count DISTINCT order_id), not joined order lines; equal to SQL",
+          status == 200 and 'count(DISTINCT t0."order_id") >= 5' in out["sql"] and got == {k: int(v) for k, v in truth_b.items()},
+          {"status": status, "sql": out.get("sql") if isinstance(out, dict) else out})
+    cities = sql(NW, "SELECT ship_country, ship_city, count(*) FROM orders GROUP BY 1, 2")
+    small = next((c for c in cities if c[2] < 5), None)
+    status, out = q({"table": "orders", "metrics": [{"op": "count", "column": "*"}], "filters": [{"column": "ship_city", "op": "=", "value": small[1]}]})
+    check(f"differencing guard: a filter value covering {small[2]} orders (< 5) is refused", status == 403 and out["error"]["code"] == "small_group", out)
+    country = next(c[0] for c in cities if c[2] < 5 and sum(1 for x in cities if x[0] == c[0] and x[2] >= 5) >= 1)
+    big = [x[1] for x in cities if x[0] == country and x[2] >= 5]
+    status, out = q({"table": "orders", "metrics": [{"op": "count", "column": "*"}], "filters": [
+        {"column": "ship_country", "op": "=", "value": country}, {"column": "ship_city", "op": "in", "value": big}]})
+    check(f"differencing guard: {country} minus its small cities would isolate them, so it's refused",
+          status == 403 and out["error"]["code"] == "small_group", {"status": status, "big": big})
+    status, out = q({"table": "orders", "metrics": [{"op": "count", "column": "*"}], "filters": [{"column": "ship_country", "op": "!=", "value": "USA"}]})
+    check("totals only: exclusions and ranges are refused (they carve out any set of rows)", status == 403 and out["error"]["code"] == "aggregate_only", out)
+    status, out = q({"table": "orders", "metrics": [{"op": "count", "column": "*", "as": "n"}],
+                     "filters": [{"column": "ship_country", "op": "in", "value": ["Germany", "France"]}]})
+    truth_n = sql(NW, "SELECT count(*) FROM orders WHERE ship_country IN ('Germany', 'France')")[0][0]
+    check("totals only: a filter on large groups still answers, equal to SQL", status == 200 and out["rows"][0]["n"] == truth_n, out)
+
+    # --- joining with keys -----------------------------------------------------------------------------------------
+    key = api(acme, "POST", "/api/org/keys", json={"kind": "org", "max_uses": 1, "domain": "acme.example.com", "label": "new hires"})
+    ov = api(acme, "GET", "/api/org")
+    check("org join key: shown once, listed without the key itself", key["key"].startswith("liq_key_") and key["key"] not in json.dumps(ov)
+          and any(k["id"] == key["id"] for k in ov["keys"]), key["id"])
+    ann, ann_email = person("Ann", tag, "acme.example.com")
+    outsider, _ = person("Otto", tag)
+    st_wrong, _ = api(outsider, "POST", "/api/join", expect=True, json={"key": key["key"]})
+    joined = api(ann, "POST", "/api/join", json={"key": key["key"]})
+    carl, _ = person("Carl", tag, "acme.example.com")
+    st_used, used = api(carl, "POST", "/api/join", expect=True, json={"key": key["key"]})
+    check("org key: another email domain refused, Ann joins, a second use is refused (max 1)",
+          st_wrong == 403 and joined["kind"] == "org" and st_used == 410 and used["error"]["code"] == "key_used_up", [st_wrong, joined, st_used])
+    uses = next(k for k in api(acme, "GET", "/api/org")["keys"] if k["id"] == key["id"])
+    check("org key: every use is recorded (ok and refused)", {u["outcome"] for u in uses["recent"]} >= {"ok", "wrong_domain", "used_up"}
+          and uses["uses"] == 1, uses["recent"])
+    k2 = api(acme, "POST", "/api/org/keys", json={"kind": "org", "max_uses": 5})
+    api(acme, "DELETE", f"/api/keys/{k2['id']}")
+    st_rev, _ = api(carl, "POST", "/api/join", expect=True, json={"key": k2["key"]})
+    check("org key: a revoked key is refused", st_rev == 410, st_rev)
+
+    # --- alliance settings: a partner org registered with its email domain -------------------------------------------
+    delta_domain = f"delta-{tag}.example.net"
+    reg = api(acme, "POST", f"/api/alliances/{alliance}/orgs", json={"name": f"Delta {tag}", "domains": [delta_domain],
+                                                                     "admins": [f"boss@{delta_domain}"], "join": "pending"})
+    st_b, _ = api(beta, "POST", f"/api/alliances/{alliance}/orgs", expect=True, json={"name": f"Echo {tag}"})
+    check("alliance settings: the alliance admin registers Delta with its domain; other members can't", reg["id"] and st_b == 403, st_b)
+    boss = fixed_person(f"boss@{delta_domain}")
+    eve, eve_email = person("Eve", tag, delta_domain)
+    me_boss, ov_eve = api(boss, "GET", "/api/me"), api(eve, "GET", "/api/org")
+    check("domain: the declared admin is Delta's admin at sign-up; Eve (same domain) waits for approval",
+          me_boss["org"] and me_boss["org"]["role"] == "admin" and ov_eve["org"] is None and ov_eve["requested"], [me_boss["org"], ov_eve])
+    api(boss, "POST", f"/api/org/members/{eve_email}/approve")
+    seen_eve = {w["id"]: w["role"] for w in api(eve, "GET", "/api/me")["workspaces"]}
+    check("domain: after approval Eve is in Delta and gets the alliance's shares", seen_eve.get(ch) == "partner", seen_eve)
+    api(boss, "PATCH", f"/api/org/domains/{delta_domain}", json={"join": "auto"})
+    fay, _ = person("Fay", tag, delta_domain)
+    check("domain: with join policy auto, Fay joins at sign-up", (api(fay, "GET", "/api/me")["org"] or {}).get("id") == reg["id"])
+    st_pub, _ = api(acme, "POST", f"/api/alliances/{alliance}/domains", expect=True, json={"org": reg["id"], "domain": "gmail.com"})
+    check("domain: a public mail domain can't identify an org", st_pub == 422, st_pub)
+
+    # --- overlapping agreements --------------------------------------------------------------------------------------
+    extra = api(acme, "POST", "/api/shares", json={"workspace": ch, "alliance": alliance, "tables": ["invoice", "genre"]})
+    tabs = lambda c: {t["table"] for t in api(c, "GET", f"/api/workspaces/{ch}")["tables"]}  # noqa: E731
+    check("overlap: two alliance-wide agreements give Delta only what both share", tabs(eve) == {"public.invoice", "public.genre"}, sorted(tabs(eve)))
+    only = api(acme, "POST", "/api/shares", json={"workspace": ch, "alliance": alliance, "org": beta_org, "tables": ["invoice"],
+                                                  "aggregate_only": True})
+    status, out = api(beta, "POST", f"/api/workspaces/{ch}/query", expect=True, json={"plan": {"table": "invoice", "limit": 3}})
+    check("overlap: an agreement made for Beta replaces the alliance-wide ones (only invoice, totals only)",
+          tabs(beta) == {"public.invoice"} and status == 403 and tabs(eve) == {"public.invoice", "public.genre"}, [sorted(tabs(beta)), status])
+    for s in (extra, only):
+        api(acme, "DELETE", f"/api/shares/{s['id']}")
+    check("overlap: revoking them restores the original agreement", "public.track" in tabs(beta))
+
+    # --- a company system shared with a fixed argument ------------------------------------------------------------------
+    try:
+        hd = api(acme, "POST", "/api/systems", json={"label": f"Helpdesk {tag}", "kind": "mcp", "url": f"{DEMO}/mcp",
+                                                      "auth": {"type": "bearer", "token": "demo-key"}})["id"]
+    except Exception as exc:  # noqa: BLE001
+        hd = None
+        check("shared system: the demo system is reachable (make demo-system)", False, str(exc)[:200])
+    if hd:
+        st_w, out_w = api(acme, "POST", "/api/shares", expect=True, json={"workspace": hd, "alliance": alliance, "tools": ["close_ticket"]})
+        check("shared system: a tool that changes data can never be shared", st_w == 422, out_w)
+        s_hd = api(acme, "POST", "/api/shares", json={"workspace": hd, "alliance": alliance, "org": beta_org, "tools": ["list_tickets"],
+                                                      "fixed": {"list_tickets": {"team": "billing"}}})
+        info = api(beta, "GET", f"/api/workspaces/{hd}")
+        tool = next((t for t in info["tools"] if t["name"] == "list_tickets"), {})
+        check("shared system: Beta sees only list_tickets, without the fixed input",
+              [t["name"] for t in info["tools"]] == ["list_tickets"] and "team" not in (tool.get("input_schema") or {}).get("properties", {})
+              and info["share"]["fixed"] == {"list_tickets": {"team": "billing"}}, info["tools"])
+        out = api(beta, "POST", f"/api/workspaces/{hd}/system/call", json={"tool": "list_tickets", "arguments": {"team": "accounts"}})
+        check("shared system: Beta asks for team accounts; the agreement's team=billing is sent server-side",
+              out["rows"] and {r.get("team") for r in out["rows"]} == {"billing"} and "customer_email" not in cols_seen(out),
+              {"teams": sorted({str(r.get("team")) for r in out["rows"]}), "columns": out["columns"]})
+        st_c, _ = api(beta, "POST", f"/api/workspaces/{hd}/system/call", expect=True, json={"tool": "close_ticket", "arguments": {"ticket_id": 101}, "confirmed": True})
+        st_g, _ = api(gamma, "POST", f"/api/workspaces/{hd}/system/call", expect=True, json={"tool": "list_tickets", "arguments": {}})
+        check("shared system: an unshared tool and a non-partner are refused", st_c in (403, 404) and st_g == 403, [st_c, st_g])
+        man = api(beta, "GET", "/api/mcp/manifest")
+        mt = next((t for t in man["tools"] if t["workspace"] == hd), None)
+        mc = api(beta, "POST", f"/api/mcp/tools/{mt['name']}/call", json={"arguments": {}}) if mt else {}
+        check("shared system: MCP tool generated without the fixed input; its call returns billing tickets only",
+              mt and "team" not in mt["input_schema"].get("properties", {}) and {r.get("team") for r in mc.get("rows", [])} == {"billing"},
+              [mt and mt["name"], len(mc.get("rows", []))])
+        ans = api(beta, "POST", f"/api/workspaces/{hd}/ask", json={"question": "List the open tickets"})
+        check("shared system: asking in plain English stays within the agreement (billing only, or a form to confirm)",
+              (ans.get("kind") == "answer" and {r.get("team") for r in ans["rows"]} <= {"billing"}) or ans.get("kind") in ("confirm", "clarify"),
+              {"kind": ans.get("kind"), "args": (ans.get("tool") or {}).get("arguments")})
+        owner = api(acme, "POST", f"/api/workspaces/{hd}/system/call", json={"tool": "list_tickets", "arguments": {}})
+        check("shared system: the owner's own calls are unchanged (every team)", len({r.get("team") for r in owner["rows"]}) > 1)
+        api(acme, "DELETE", f"/api/shares/{s_hd['id']}")
+        check("shared system: revoked, Beta loses it", hd not in {w["id"] for w in api(beta, "GET", "/api/me")["workspaces"]})
+
+    # --- operator configuration (LINKIQ_ALLIANCE_CONFIG of the running app) ------------------------------------------------
+    cfg_path = os.environ.get("LINKIQ_ALLIANCE_CONFIG")
+    if cfg_path:
+        cfg = json.loads(Path(cfg_path).read_text())
+        org_cfg = next(o for o in cfg["orgs"] if o.get("admins"))
+        op = fixed_person(org_cfg["admins"][0])
+        ov = api(op, "GET", "/api/org")
+        a_cfg = next((a for a in ov.get("alliances", []) if a["managed"]), None)
+        check("config file: the declared admin is its org's admin, org and alliance marked managed",
+              ov["org"] and ov["org"]["role"] == "admin" and ov["org"]["managed"] and a_cfg and ov["config"], {"org": ov["org"], "config": ov.get("config")})
+        other = next((x for x in a_cfg["orgs"] if x["id"] != ov["org"]["id"]), None) if a_cfg else None
+        st_rm, out_rm = api(op, "DELETE", f"/api/alliances/{a_cfg['id']}/orgs/{other['id']}", expect=True) if other else (0, None)
+        st_dj, _ = api(op, "PATCH", f"/api/org/domains/{org_cfg['domains'][0]}", expect=True, json={"join": "off"})
+        check("config file: managed settings are read-only in the app (409)", st_rm == 409 and st_dj == 409, [st_rm, st_dj])
+        newbie, _ = person("Newbie", tag, org_cfg["domains"][0])
+        check(f"config file: a sign-up at @{org_cfg['domains'][0]} joins as the config says ({org_cfg.get('join', 'pending')})",
+              ((api(newbie, "GET", "/api/me")["org"] or {}).get("id") == ov["org"]["id"]) == (org_cfg.get("join") == "auto"))
+        if other:  # an alliance key from the config's alliance brings Gamma in
+            ak = api(op, "POST", "/api/org/keys", json={"kind": "alliance", "alliance": a_cfg["id"], "max_uses": 1})
+            res = api(gamma, "POST", "/api/join", json={"key": ak["key"]})
+            check("alliance key: Gamma's admin pastes it and Gamma joins the managed alliance", res["kind"] == "alliance", res)
+    else:
+        check("config file: LINKIQ_ALLIANCE_CONFIG is set for this run", False, "set it for the app and this script")
+
+    # --- alliance key into the Retail alliance, then rate limiting -------------------------------------------------------
+    ak = api(acme, "POST", "/api/org/keys", json={"kind": "alliance", "alliance": alliance, "max_uses": 2})
+    st_m, _ = api(ann, "POST", "/api/join", expect=True, json={"key": ak["key"]})
+    api(gamma, "POST", "/api/join", json={"key": ak["key"]})
+    check("alliance key: a non-admin can't use it; Gamma's admin joins Retail and now sees Chinook",
+          st_m == 403 and api(gamma, "GET", f"/api/workspaces/{ch}", expect=True)[0] == 200, st_m)
+    statuses = [api(outsider, "POST", "/api/join", expect=True, json={"key": "liq_key_guess" + str(i)})[0] for i in range(12)]
+    check("join keys: repeated wrong keys are rate limited (429)", statuses[-1] == 429 and statuses[0] in (404, 429), statuses)
 
     # --- expiry ------------------------------------------------------------------------------------------------------
     api(acme, "PATCH", f"/api/shares/{s_ch['id']}", json={"expires": time.time() + 3})

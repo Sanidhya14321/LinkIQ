@@ -55,8 +55,8 @@ class McpTools:
                 continue
             prefix = slug(info["label"], 16)
             policy = who.scopes.get(w) if getattr(who.scopes.get(w), "view", None) else None
-            if info["kind"] == "system":
-                tools += self._system_tools(w, info, prefix)
+            if info["kind"] == "system":  # F25: a partner gets the agreement's tools, without the inputs it fixes
+                tools += self._system_tools(w, info | {"meta": policy.system_view(info["meta"])} if policy else info, prefix)
             elif policy:  # F25: another org's source: its agreement's tables and columns; no listings if totals-only
                 viewed = info | {"meta": policy.view(info["meta"])}
                 tools += [] if policy.aggregate_only else self._table_tools(w, viewed, prefix)

@@ -48,12 +48,35 @@ class Policy(list):
     can't apply rules (search, value lookups, table export) refuse even when there are no row rules."""
 
     AGG_OPS = {"count", "count_distinct", "sum", "avg"}  # min/max would show one row's value
+    AGG_FILTERS = {"=", "in", "year"}  # totals only: ranges, "not" and text matches could carve out any set of rows
 
-    def __init__(self, rows=(), tables=None, columns=None, aggregate_only=False, k=5, share="", org="", org_name=""):
+    def __init__(self, rows=(), tables=None, columns=None, aggregate_only=False, k=5, share="", org="", org_name="",
+                 dimensions=None, tools=None, fixed=None):
         super().__init__(rows or [])
-        self.tables, self.columns = (list(tables) if tables else None), dict(columns or {})
+        self.tables, self.columns = (list(tables) if tables is not None else None), dict(columns or {})
         self.aggregate_only, self.k = bool(aggregate_only), max(2, int(k or 5))
         self.share, self.org, self.org_name = share, org, org_name
+        # totals only: the only columns partners may group or filter by ("schema.table.column"); None: any shared one
+        self.dimensions = sorted(dimensions) if dimensions is not None else None
+        # a shared company system: the read-only tools partners may run, and argument values LinkIQ always sends
+        self.tools = sorted(tools) if tools is not None else None
+        self.fixed = {t: dict(a) for t, a in (fixed or {}).items()}
+
+    def system_view(self, meta: dict) -> dict:
+        """A shared system as partners see it: only the agreement's tools that are still enabled and read-only, each
+        without the inputs the agreement fixes (LinkIQ fills those in itself on every call)."""
+        tools = []
+        for t in meta.get("tools", []):
+            if not (t.get("enabled") and t.get("read_only")) or self.tools is None or t["name"] not in self.tools:
+                continue
+            fixed = self.fixed.get(t["name"], {})
+            schema = dict(t.get("input_schema") or {"type": "object"})
+            if fixed and isinstance(schema.get("properties"), dict):
+                schema["properties"] = {k: v for k, v in schema["properties"].items() if k not in fixed}
+                if isinstance(schema.get("required"), list):
+                    schema["required"] = [r for r in schema["required"] if r not in fixed]
+            tools.append(dict(t, input_schema=schema, fixed=fixed))
+        return dict(meta, tools=tools)
 
     def __bool__(self) -> bool:
         return True
@@ -86,6 +109,49 @@ class Policy(list):
         if self.aggregate_only:
             parts.append(f"totals only, groups under {self.k} rows left out")
         return "; ".join(parts)
+
+
+def _meet(a, b):
+    """Both limits at once: None means no limit; two lists keep only what both allow."""
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return sorted(set(a) & set(b))
+
+
+def combine(policies: list[Policy]) -> Policy:
+    """F25: several agreements on one source for one org at the same level (all made for that org, or all
+    alliance-wide): every restriction of every one applies. Tables, columns, dimensions and tools are intersected; all
+    row rules hold (each is its own WHERE); totals only if any is, with the largest k; fixed arguments are merged, and
+    a tool whose agreements fix one argument to different values is dropped (no call could satisfy both)."""
+    if len(policies) == 1:
+        return policies[0]
+    first = policies[0]
+    tables, dims, tools = first.tables, first.dimensions, first.tools
+    for p in policies[1:]:
+        tables, dims, tools = _meet(tables, p.tables), _meet(dims, p.dimensions), _meet(tools, p.tools)
+    rows: list = []
+    columns: dict = {}
+    fixed: dict = {}
+    conflict: set = set()
+    for p in policies:
+        rows += [r for r in p if r not in rows]
+        for t, cols in p.columns.items():
+            columns[t] = _meet(columns.get(t), cols)
+        for t, args in p.fixed.items():
+            mine = fixed.setdefault(t, {})
+            for name, value in args.items():
+                if name in mine and mine[name] != value:
+                    conflict.add(t)
+                mine.setdefault(name, value)
+    if tools is not None:
+        tools = [t for t in tools if t not in conflict]
+    if tables is not None:
+        tables = [t for t in tables if columns.get(t) != []]  # no column in common: the table isn't shared
+    return Policy(rows, tables, columns, any(p.aggregate_only for p in policies),
+                  max(p.k for p in policies), "+".join(p.share for p in policies), first.org, first.org_name,
+                  dims, tools, {t: a for t, a in fixed.items() if t not in conflict})
 
 
 class Schema:
@@ -146,6 +212,9 @@ class Compiled:
         self.query, self.columns, self.tables, self.limit = query, columns, tables, limit
         self.origins = origins or {}  # output column -> (table, column), for masking personal spans (F7)
         self.scope: list[str] = []  # row rules applied (F20), shown with the answer
+        # F25 totals only: queries that must return no row before the answer runs (each row is a group too small)
+        self.guards: list[S.Composable] = []
+        self.k = 0
 
 
 def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Compiled:
@@ -203,6 +272,16 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         last[0] = (table, name)
         return S.SQL("{}.{}").format(S.Identifier(alias_for(table)), S.Identifier(name)), sch.tables[table][name], name
 
+    totals = bool(policy and policy.aggregate_only)
+
+    def dimension(what: str) -> None:
+        """Totals only: grouping and filtering stay on the agreement's dimensions (when it names them)."""
+        if totals and policy.dimensions is not None:
+            ref = f"{last[0][0]}.{last[0][1]}"
+            require(ref in policy.dimensions, 403, "aggregate_only",
+                    f"This source is {policy.describe()}: {what} {last[0][1]} isn't allowed. You can group and filter by "
+                    + (", ".join(d.split(".")[-1] for d in policy.dimensions) or "nothing") + ".")
+
     select: list[S.Composable] = []
     names: list[str] = []
     group: list[S.Composable] = []
@@ -211,6 +290,7 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
     if grain:
         require(grain.get("grain") in GRAINS, 422, "bad_grain", "Group time by year, quarter, month, week or day.")
         expr, kind, _ = col(grain["column"])
+        dimension("grouping by")
         require(kind in DATES, 422, "not_a_date", f"{grain['column']} isn't a date.")
         g = grain["grain"]
         e = _lite_grain(g, expr) if lite else (S.SQL("EXTRACT(YEAR FROM {})::int").format(expr) if g == "year" else
@@ -226,6 +306,7 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         if grain and (str(ref).split(".")[-1] in GRAINS or str(ref) == grain.get("column")):
             continue  # "invoice_date.year" next to a year grain: already grouped
         expr, _, name = col(ref)
+        dimension("grouping by")
         owner = ".".join(str(ref).split(".")[:-1])
         if owner and name in ("name", "title", "label") and sch.table(owner) != base:
             name = sch.table(owner).split(".", 1)[1]  # genre.name -> "genre"
@@ -283,11 +364,19 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         require(select, 403, "personal_data", "Every column asked for is personal data.")
 
     where: list[S.Composable] = []
+    cells: list[S.Composable] = []  # totals only: what each filter picks values of (its column, or a date's year)
     for f in plan.get("filters") or []:
         op = f.get("op", "=")
         require(op in FILTER_OPS, 422, "bad_filter", f"Filters can use {', '.join(sorted(FILTER_OPS))}.")
         expr, kind, _ = col(f["column"])
         v = f.get("value")
+        if totals:
+            dimension("filtering on")
+            require(op in Policy.AGG_FILTERS, 403, "aggregate_only",
+                    f"This source is {policy.describe()}: filter by naming values (is, one of, a year), not by ranges, "
+                    "exclusions or text matches, which could single out a few rows.")
+            year = S.SQL("CAST(strftime('%Y', {}) AS INTEGER)" if lite else "EXTRACT(YEAR FROM {})").format(expr)
+            cells.append(year if op == "year" else expr)
         if op == "year" and lite:
             where.append(S.SQL("CAST(strftime('%Y', {}) AS INTEGER) = {}").format(expr, S.Literal(int(v))))
         elif op == "year":
@@ -306,6 +395,7 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         else:
             where.append(S.SQL("{} {} {}").format(expr, S.SQL("<>" if op == "!=" else op), S.Literal(v)))
 
+    filtered = len(where)  # where[:filtered] are the plan's filters; the rest are row rules
     applied = []
     for rule in scope or []:
         t = sch.table(str(rule.get("table") or ""))
@@ -339,8 +429,11 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         query = S.SQL("{} WHERE {}").format(query, S.SQL(" AND ").join(where))
     if group and metrics:
         query = S.SQL("{} GROUP BY {}").format(query, S.SQL(", ").join(group))
-    if policy and policy.aggregate_only:  # small groups (or a small total) could single out a row: leave them out
-        query = S.SQL("{} HAVING count(*) >= {}").format(query, S.Literal(policy.k))
+    guards: list[S.Composable] = []
+    if totals:  # small groups (or a small total) could single out a row: leave them out
+        counted = base_rows(sch, base, fanout[0])
+        query = S.SQL("{} HAVING {} >= {}").format(query, counted, S.Literal(policy.k))
+        guards = totals_guards(base, joins, where, filtered, group, cells, counted, policy.k)
     if metrics:
         direction = S.SQL("ASC" if plan.get("order") == "asc" else "DESC")
         order = S.SQL("1 ASC") if (grain or plan.get("sort") == "label") and not plan.get("order") else S.SQL("{} {} NULLS LAST").format(
@@ -350,8 +443,59 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
     if policy:
         applied.append(policy.describe())
     out = Compiled(query, names, sorted(joined), limit, origins)
-    out.scope = applied
+    out.scope, out.guards, out.k = applied, guards, policy.k if totals else 0
     return out
+
+
+def base_rows(sch: Schema, base: str, fanned: bool) -> S.Composable:
+    """F25 totals only: how many rows of the asked table a group holds. Without a one-to-many join every base row
+    appears once, so count(*). With one, joined rows repeat base rows: count the distinct values of a base column
+    another table's foreign key points to (so it is the table's key). Without one, refuse rather than miscount."""
+    if not fanned:
+        return S.SQL("count(*)")
+    key = next((bc for _, bc, _, fan in sch.edges.get(base, []) if fan), None)
+    require(key, 403, "aggregate_only", f"This source is shared as totals only, and LinkIQ can't count distinct "
+            f"{base.split('.')[1]} rows through that join. Ask about the more detailed table instead.")
+    return S.SQL("count(DISTINCT t0.{})").format(S.Identifier(key))
+
+
+def totals_guards(base: str, joins: list, where: list, filtered: int, group: list, cells: list,
+                  counted: S.Composable, k: int) -> list[S.Composable]:
+    """F25 differencing guard for totals-only shares. Each query returns a row only when the answer could be
+    subtracted from another one to single out fewer than k rows:
+      cells       a filter's value (or year) together with the groups covers fewer than k rows: every value named
+                  in a filter must be a group of at least k rows on its own (so `country IN (A, B)` minus
+                  `country IN (A)` reveals B only if B alone would have been shown)
+      complement  the rows a filter leaves out (within the other filters and the row rules; NULLs included) number
+                  1 to k-1 per group: the unfiltered total minus this answer would reveal them
+      remainder   the groups left out by HAVING add up to 1 to k-1 rows: the total minus the shown groups would
+                  reveal them"""
+    src = S.Composed([S.SQL("FROM {}.{} t0").format(S.Identifier(base.split(".")[0]), S.Identifier(base.split(".")[1])), *joins])
+
+    def where_of(conds: list) -> S.Composable:
+        return S.SQL(" WHERE {}").format(S.SQL(" AND ").join(conds)) if conds else S.SQL("")
+
+    def group_of(exprs: list) -> S.Composable:
+        return S.SQL(" GROUP BY {}").format(S.SQL(", ").join(exprs)) if exprs else S.SQL("")
+
+    small = S.SQL("{0} > 0 AND {0} < {1}").format(counted, S.Literal(k))
+    out = []
+    if cells:
+        out.append(S.SQL("SELECT {} {}{}{} HAVING {} LIMIT 1").format(counted, src, where_of(where), group_of(group + cells), small))
+    rules = where[filtered:]
+    for i in range(filtered):
+        others = [c for j, c in enumerate(where[:filtered]) if j != i]
+        left_out = S.SQL("({}) IS NOT TRUE").format(where[i])
+        out.append(S.SQL("SELECT {} {}{}{} HAVING {} LIMIT 1").format(counted, src, where_of(others + rules + [left_out]), group_of(group), small))
+    if group:
+        inner = S.SQL("SELECT {} AS n {}{}{}").format(counted, src, where_of(where), group_of(group))
+        out.append(S.SQL("SELECT 1 FROM (SELECT sum(CASE WHEN g.n < {0} THEN g.n ELSE 0 END) AS hidden FROM ({1}) g) h "
+                         "WHERE h.hidden > 0 AND h.hidden < {0}").format(S.Literal(k), inner))
+    return out
+
+
+SMALL_GROUP = ("This source is shared as totals only. Comparing this answer with another one could single out fewer "
+               "than {k} rows, so LinkIQ doesn't answer it. Ask without that filter, or by a broader grouping.")
 
 
 def run(url: str, compiled: Compiled) -> dict:
@@ -360,6 +504,9 @@ def run(url: str, compiled: Compiled) -> dict:
     with psycopg.connect(url, connect_timeout=8) as conn:
         conn.execute("SET TRANSACTION READ ONLY")
         conn.execute(S.SQL("SET LOCAL statement_timeout = {}").format(S.Literal(TIMEOUT_MS)))
+        for guard in compiled.guards:  # F25 totals only: refuse an answer that differencing could break
+            if conn.execute(guard).fetchone():
+                raise Denied(403, "small_group", SMALL_GROUP.format(k=compiled.k))
         sql_text = compiled.query.as_string(conn)
         cur = conn.execute(compiled.query)
         rows = [dict(zip(compiled.columns, map(_plain, r))) for r in cur.fetchall()]
@@ -493,6 +640,10 @@ def _lite_run(url: str, compiled: Compiled) -> dict:
     conn = _lite_open(url)
     try:
         names = _lite_names(conn)["all"]
+        for guard in compiled.guards:  # F25 totals only: refuse an answer that differencing could break
+            g_text, g_params = lite_sql(guard, names)
+            if conn.execute(g_text, g_params).fetchone():
+                raise Denied(403, "small_group", SMALL_GROUP.format(k=compiled.k))
         text, params = lite_sql(compiled.query, names)
         shown, _ = lite_sql(compiled.query, names, inline=True)
         rows = [dict(zip(compiled.columns, map(_lite_plain, r))) for r in conn.execute(text, params).fetchall()]

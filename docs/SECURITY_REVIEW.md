@@ -153,9 +153,14 @@ regression test in `tests/test_security.py`, and the live ones are also in `scri
   can't get a valid TLS session with an internal service. The remaining exposure is hosts an admin lists in
   `LINKIQ_SYSTEMS_HTTP_HOSTS`, or `LINKIQ_SYSTEMS_PRIVATE=1`, which allows private addresses anyway. Pinning the checked
   address in a custom httpx transport would close it.
-- **Totals-only agreements are k-thresholds, not differential privacy.** Two filtered totals can still be subtracted to
-  isolate a row (differencing). `count(*)` in `HAVING` counts joined rows, so a group can pass k with fewer than k rows
-  of the base table.
+- **Totals-only agreements are k-thresholds, not differential privacy.** Since the F25 follow-up, `HAVING` counts
+  distinct base-table rows on one-to-many joins, filters must name values on the agreement's dimensions, and guard
+  queries refuse an answer whose filter values, filtered-out remainder or suppressed groups cover 1..k-1 rows (pairwise
+  differencing). Combinations of three or more answers over different dimension sets, and partners who already know
+  k-1 rows of a group, can still narrow a value; k counts rows, not people. See F25 in `docs/FEATURES.md`.
+- **Domain joining trusts the email at sign-up.** LinkIQ doesn't verify email addresses (as for invitations), so a
+  registered domain with join policy `auto` admits anyone who signs up with an address there. `pending` (the default)
+  keeps an org admin in the loop.
 - **Verified examples across views.** Plan memory is keyed by `[shared tables, withheld columns]`. A partner whose
   agreement shares everything has the owner's key, and the LLM path's trace lists up to three nearby verified example
   questions. This was not reproduced live (the rules planner answered first); keying memory by share would close it.

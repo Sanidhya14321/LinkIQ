@@ -1,6 +1,6 @@
 {
-  "passed": 36,
-  "total": 36,
+  "passed": 69,
+  "total": 69,
   "checks": [
     {
       "check": "three organizations, each with its own source",
@@ -22,9 +22,9 @@
       "ok": true,
       "detail": {
         "kind": "alliance",
-        "alliance": "a_5f2ea50d9071",
-        "label": "Retail e6e859",
-        "role": "member (Beta e6e859)"
+        "alliance": "a_fcce77c387e1",
+        "label": "Retail b988f2",
+        "role": "member (Beta b988f2)"
       }
     },
     {
@@ -32,9 +32,9 @@
       "ok": true,
       "detail": [
         {
-          "id": "s_4cae274a76d1",
-          "workspace": "chinook_e6e859",
-          "alliance": "a_5f2ea50d9071",
+          "id": "s_5cfdea2278fb",
+          "workspace": "chinook_b988f2",
+          "alliance": "a_fcce77c387e1",
           "org": null,
           "rules": {
             "tables": [
@@ -54,14 +54,15 @@
             },
             "rows": [],
             "aggregate_only": false,
-            "k": 5
+            "k": 5,
+            "dimensions": null
           },
           "expires": null
         },
         {
-          "id": "s_822b61b4e797",
-          "workspace": "northwind_e6e859",
-          "alliance": "a_5f2ea50d9071",
+          "id": "s_043247a22500",
+          "workspace": "northwind_b988f2",
+          "alliance": "a_fcce77c387e1",
           "org": null,
           "rules": {
             "tables": [
@@ -73,7 +74,8 @@
             "columns": {},
             "rows": [],
             "aggregate_only": true,
-            "k": 5
+            "k": 5,
+            "dimensions": null
           },
           "expires": null
         }
@@ -84,15 +86,15 @@
       "ok": true,
       "detail": {
         "acme": {
-          "chinook_e6e859": "owner",
-          "northwind_e6e859": "partner"
+          "chinook_b988f2": "owner",
+          "northwind_b988f2": "partner"
         },
         "beta": {
-          "chinook_e6e859": "partner",
-          "northwind_e6e859": "owner"
+          "chinook_b988f2": "partner",
+          "northwind_b988f2": "owner"
         },
         "bob": {
-          "chinook_e6e859": "partner"
+          "chinook_b988f2": "partner"
         },
         "gamma": {}
       }
@@ -101,8 +103,8 @@
       "check": "Acme sees Northwind as a partner",
       "ok": true,
       "detail": {
-        "chinook_e6e859": "owner",
-        "northwind_e6e859": "partner"
+        "chinook_b988f2": "owner",
+        "northwind_b988f2": "partner"
       }
     },
     {
@@ -181,10 +183,25 @@
       "check": "a question about an unshared column returns none of it",
       "ok": true,
       "detail": {
-        "kind": "answer",
-        "columns": [
-          "billing_country"
-        ]
+        "kind": "refusal",
+        "columns": null
+      }
+    },
+    {
+      "check": "a question naming a held-back column is refused in plain words, not answered with a look-alike column",
+      "ok": true,
+      "detail": {
+        "kind": "refusal",
+        "message": "\u201cbilling city\u201d isn't shared with you, so LinkIQ won't answer with it or swap in something similar. Ask about what the source shares with you.",
+        "columns": null
+      }
+    },
+    {
+      "check": "a question naming a table outside the agreement is refused (no other table swapped in)",
+      "ok": true,
+      "detail": {
+        "kind": "refusal",
+        "message": "\u201ccustomer\u201d isn't shared with you, so LinkIQ won't answer with it or swap in something similar. Ask about what the source shares with you."
       }
     },
     {
@@ -248,7 +265,7 @@
       "detail": {
         "error": {
           "code": "aggregate_only",
-          "message": "This source is shared by Beta e6e859; totals only, groups under 5 rows left out: ask for a count, sum or average, overall or by a grouping, not a list of rows."
+          "message": "This source is shared by Beta b988f2; totals only, groups under 5 rows left out: ask for a count, sum or average, overall or by a grouping, not a list of rows."
         }
       }
     },
@@ -258,14 +275,14 @@
       "detail": {
         "error": {
           "code": "aggregate_only",
-          "message": "This source is shared by Beta e6e859; totals only, groups under 5 rows left out: minimum and maximum would show single rows. Ask for a count, sum or average."
+          "message": "This source is shared by Beta b988f2; totals only, groups under 5 rows left out: minimum and maximum would show single rows. Ask for a count, sum or average."
         }
       }
     },
     {
       "check": "totals-only share: asking for a list is refused in plain words",
       "ok": true,
-      "detail": "This source is shared by Beta e6e859; totals only, groups under 5 rows left out: ask for a count, sum or average, overall or by a grouping, not a list of rows."
+      "detail": "This source is shared by Beta b988f2; totals only, groups under 5 rows left out: ask for a count, sum or average, overall or by a grouping, not a list of rows."
     },
     {
       "check": "totals-only share: groups under 5 rows are left out (SQL HAVING), the rest equal SQL",
@@ -288,18 +305,18 @@
       "check": "totals-only share: no row-listing MCP tools are generated",
       "ok": true,
       "detail": [
-        "chinook_e6e859_album",
-        "chinook_e6e859_artist",
-        "chinook_e6e859_customer",
-        "chinook_e6e859_employee",
-        "chinook_e6e859_genre",
-        "chinook_e6e859_invoice",
-        "chinook_e6e859_invoice_line",
-        "chinook_e6e859_media_type",
-        "chinook_e6e859_playlist",
-        "chinook_e6e859_playlist_track",
-        "chinook_e6e859_track",
-        "chinook_e6e859_artist_payouts"
+        "chinook_b988f2_album",
+        "chinook_b988f2_artist",
+        "chinook_b988f2_customer",
+        "chinook_b988f2_employee",
+        "chinook_b988f2_genre",
+        "chinook_b988f2_invoice",
+        "chinook_b988f2_invoice_line",
+        "chinook_b988f2_media_type",
+        "chinook_b988f2_playlist",
+        "chinook_b988f2_playlist_track",
+        "chinook_b988f2_track",
+        "chinook_b988f2_artist_payouts"
       ]
     },
     {
@@ -307,7 +324,7 @@
       "ok": true,
       "detail": {
         "kind": "answer",
-        "workspace": "chinook_e6e859",
+        "workspace": "chinook_b988f2",
         "message": null
       }
     },
@@ -315,7 +332,7 @@
       "check": "Acme's audit shows Beta's queries on Chinook, with Beta's org",
       "ok": true,
       "detail": {
-        "events": 9
+        "events": 11
       }
     },
     {
@@ -323,10 +340,10 @@
       "ok": true,
       "detail": [
         {
-          "org": "o_832c45704613",
-          "org_name": "Beta e6e859",
-          "queries": 9,
-          "refused": 0,
+          "org": "o_b57e2c0ae1de",
+          "org_name": "Beta b988f2",
+          "queries": 11,
+          "refused": 3,
           "people": 1
         }
       ]
@@ -347,31 +364,368 @@
       "detail": {
         "costs": [
           {
-            "org": "o_832c45704613",
-            "org_name": "Beta e6e859",
-            "calls": 42,
-            "credits": 160.0,
-            "usd": 0.0016
+            "org": "o_b57e2c0ae1de",
+            "org_name": "Beta b988f2",
+            "calls": 31,
+            "credits": 79.0,
+            "usd": 0.00079
           },
           {
-            "org": "o_74e711bfe0a7",
-            "org_name": "Acme e6e859",
-            "calls": 20,
-            "credits": 74.0,
-            "usd": 0.00074
+            "org": "o_6e96ae0973d0",
+            "org_name": "Acme b988f2",
+            "calls": 17,
+            "credits": 63.0,
+            "usd": 0.00063
           }
         ],
         "on_sources": [
           {
-            "org": "o_832c45704613",
-            "org_name": "Beta e6e859",
-            "workspace": "chinook_e6e859",
-            "calls": 42,
-            "credits": 160.0,
-            "usd": 0.0016
+            "org": "o_b57e2c0ae1de",
+            "org_name": "Beta b988f2",
+            "workspace": "chinook_b988f2",
+            "calls": 31,
+            "credits": 79.0,
+            "usd": 0.00079
           }
         ]
       }
+    },
+    {
+      "check": "totals only: k counts orders (count DISTINCT order_id), not joined order lines; equal to SQL",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "sql": "SELECT \"t0\".\"ship_country\" AS \"ship_country\", round((sum(\"t1\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t1\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"q\" FROM \"public\".\"orders\" t0 JOIN \"public\".\"order_details\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY \"t0\".\"ship_country\" HAVING count(DISTINCT t0.\"order_id\") >= 5 ORDER BY \"q\" DESC NULLS LAST LIMIT 1000"
+      }
+    },
+    {
+      "check": "differencing guard: a filter value covering 3 orders (< 5) is refused",
+      "ok": true,
+      "detail": {
+        "error": {
+          "code": "small_group",
+          "message": "This source is shared as totals only. Comparing this answer with another one could single out fewer than 5 rows, so LinkIQ doesn't answer it. Ask without that filter, or by a broader grouping."
+        }
+      }
+    },
+    {
+      "check": "differencing guard: Canada minus its small cities would isolate them, so it's refused",
+      "ok": true,
+      "detail": {
+        "status": 403,
+        "big": [
+          "Tsawassen",
+          "Montr\u00e9al"
+        ]
+      }
+    },
+    {
+      "check": "totals only: exclusions and ranges are refused (they carve out any set of rows)",
+      "ok": true,
+      "detail": {
+        "error": {
+          "code": "aggregate_only",
+          "message": "This source is shared by Beta b988f2; totals only, groups under 5 rows left out: filter by naming values (is, one of, a year), not by ranges, exclusions or text matches, which could single out a few rows."
+        }
+      }
+    },
+    {
+      "check": "totals only: a filter on large groups still answers, equal to SQL",
+      "ok": true,
+      "detail": {
+        "rows": [
+          {
+            "n": 199
+          }
+        ],
+        "columns": [
+          "n"
+        ],
+        "sql": "SELECT count(*) AS \"n\" FROM \"public\".\"orders\" t0 WHERE \"t0\".\"ship_country\" IN ('Germany', 'France') HAVING count(*) >= 5 ORDER BY \"n\" DESC NULLS LAST LIMIT 100",
+        "capped": false,
+        "tables": [
+          "public.orders"
+        ],
+        "scope": [
+          "shared by Beta b988f2; totals only, groups under 5 rows left out"
+        ]
+      }
+    },
+    {
+      "check": "org join key: shown once, listed without the key itself",
+      "ok": true,
+      "detail": "k_4d4b4f883bac"
+    },
+    {
+      "check": "org key: another email domain refused, Ann joins, a second use is refused (max 1)",
+      "ok": true,
+      "detail": [
+        403,
+        {
+          "kind": "org",
+          "org": "o_6e96ae0973d0",
+          "label": "Acme b988f2",
+          "role": "member"
+        },
+        410
+      ]
+    },
+    {
+      "check": "org key: every use is recorded (ok and refused)",
+      "ok": true,
+      "detail": [
+        {
+          "email": "carl-b988f2@acme.example.com",
+          "outcome": "used_up",
+          "created": 1797027772.983937
+        },
+        {
+          "email": "ann-b988f2@acme.example.com",
+          "outcome": "ok",
+          "created": 1797027772.961312
+        },
+        {
+          "email": "otto-b988f2@otto.example.com",
+          "outcome": "wrong_domain",
+          "created": 1797027772.960243
+        }
+      ]
+    },
+    {
+      "check": "org key: a revoked key is refused",
+      "ok": true,
+      "detail": 410
+    },
+    {
+      "check": "alliance settings: the alliance admin registers Delta with its domain; other members can't",
+      "ok": true,
+      "detail": 403
+    },
+    {
+      "check": "domain: the declared admin is Delta's admin at sign-up; Eve (same domain) waits for approval",
+      "ok": true,
+      "detail": [
+        {
+          "id": "o_bc2ebd541f96",
+          "role": "admin"
+        },
+        {
+          "org": null,
+          "requested": [
+            {
+              "name": "Delta b988f2",
+              "created": 1797027773.030974
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "check": "domain: after approval Eve is in Delta and gets the alliance's shares",
+      "ok": true,
+      "detail": {
+        "chinook_b988f2": "partner",
+        "northwind_b988f2": "partner"
+      }
+    },
+    {
+      "check": "domain: with join policy auto, Fay joins at sign-up",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "domain: a public mail domain can't identify an org",
+      "ok": true,
+      "detail": 422
+    },
+    {
+      "check": "overlap: two alliance-wide agreements give Delta only what both share",
+      "ok": true,
+      "detail": [
+        "public.genre",
+        "public.invoice"
+      ]
+    },
+    {
+      "check": "overlap: an agreement made for Beta replaces the alliance-wide ones (only invoice, totals only)",
+      "ok": true,
+      "detail": [
+        [
+          "public.invoice"
+        ],
+        403
+      ]
+    },
+    {
+      "check": "overlap: revoking them restores the original agreement",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "shared system: a tool that changes data can never be shared",
+      "ok": true,
+      "detail": {
+        "error": {
+          "code": "not_shareable",
+          "message": "Close a ticket may change data, so it can never be shared with another organization."
+        }
+      }
+    },
+    {
+      "check": "shared system: Beta sees only list_tickets, without the fixed input",
+      "ok": true,
+      "detail": [
+        {
+          "name": "list_tickets",
+          "title": "List tickets",
+          "description": "List support tickets. Filter by status (open, in progress, closed), priority (low, medium, high) or team\n    (billing, accounts, product).",
+          "input_schema": {
+            "properties": {
+              "status": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Status"
+              },
+              "priority": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Priority"
+              }
+            },
+            "type": "object",
+            "title": "list_ticketsArguments"
+          },
+          "read_only": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "check": "shared system: Beta asks for team accounts; the agreement's team=billing is sent server-side",
+      "ok": true,
+      "detail": {
+        "teams": [
+          "billing"
+        ],
+        "columns": [
+          "id",
+          "subject",
+          "status",
+          "priority",
+          "team",
+          "notes"
+        ]
+      }
+    },
+    {
+      "check": "shared system: an unshared tool and a non-partner are refused",
+      "ok": true,
+      "detail": [
+        404,
+        403
+      ]
+    },
+    {
+      "check": "shared system: MCP tool generated without the fixed input; its call returns billing tickets only",
+      "ok": true,
+      "detail": [
+        "helpdesk_b988f2_list_tickets",
+        2
+      ]
+    },
+    {
+      "check": "shared system: asking in plain English stays within the agreement (billing only, or a form to confirm)",
+      "ok": true,
+      "detail": {
+        "kind": "answer",
+        "args": {
+          "status": "open",
+          "team": "billing"
+        }
+      }
+    },
+    {
+      "check": "shared system: the owner's own calls are unchanged (every team)",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "shared system: revoked, Beta loses it",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "config file: the declared admin is its org's admin, org and alliance marked managed",
+      "ok": true,
+      "detail": {
+        "org": {
+          "id": "o_82b84c647c64",
+          "name": "Operator Org",
+          "role": "admin",
+          "managed": true
+        },
+        "config": "alliances.json"
+      }
+    },
+    {
+      "check": "config file: managed settings are read-only in the app (409)",
+      "ok": true,
+      "detail": [
+        409,
+        409
+      ]
+    },
+    {
+      "check": "config file: a sign-up at @operator-config.example.net joins as the config says (pending)",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "alliance key: Gamma's admin pastes it and Gamma joins the managed alliance",
+      "ok": true,
+      "detail": {
+        "kind": "alliance",
+        "alliance": "a_6304a1705712",
+        "label": "Operator Alliance",
+        "role": "member (Gamma b988f2)"
+      }
+    },
+    {
+      "check": "alliance key: a non-admin can't use it; Gamma's admin joins Retail and now sees Chinook",
+      "ok": true,
+      "detail": 403
+    },
+    {
+      "check": "join keys: repeated wrong keys are rate limited (429)",
+      "ok": true,
+      "detail": [
+        404,
+        404,
+        404,
+        404,
+        404,
+        404,
+        429,
+        429,
+        429,
+        429,
+        429,
+        429
+      ]
     },
     {
       "check": "expiry: the share works until it expires, then access stops everywhere",
@@ -396,5 +750,5 @@
       "detail": null
     }
   ],
-  "ran": "2026-12-11 18:20"
+  "ran": "2026-12-12 03:53"
 }

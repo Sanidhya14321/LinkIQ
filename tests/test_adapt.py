@@ -195,7 +195,7 @@ class VecSIE(NoSIE):
 
 def test_migration_5_and_learned_list(tmp_path):
     store = Store(tmp_path / "s.db")
-    assert store.one("PRAGMA user_version")["user_version"] == 5
+    assert store.one("PRAGMA user_version")["user_version"] >= 5  # later migrations add to it
     mem = Memory(store, VecSIE())
     plan = {"table": "invoice", "metrics": [{"op": "sum", "column": "total"}], "group_by": ["billing_country"]}
     mem.remember("w", META, "revenue by country", plan)  # an ordinary answer: not learned yet

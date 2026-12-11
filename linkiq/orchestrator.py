@@ -761,12 +761,16 @@ class Orchestrator:
         w = self.svc.ws.get(s["workspace"])
         started = time.perf_counter()
         if w["kind"] == "system":
-            return self._system_step(who, s, w, question, op, dep, fixed, started)
+            # F25: a partner's step sees only the shared tools (fixed inputs are added by Systems.call)
+            return self._system_step(who, s, self.svc.view(who, s["workspace"], w), question, op, dep, fixed, started)
         meta = self.svc.view(who, s["workspace"], w)["meta"]  # F25: a partner's step plans on the agreement's view only
         inner: list = []
         if fixed:
             plan, model = fixed["plan"], "the stored plan"
         else:
+            from .service import withheld_message, withheld_named
+            if named := withheld_named(s["question"], w["meta"], meta):  # F25: never the nearest visible column
+                raise Stop("refusal", withheld_message(named))
             res = self.svc.planner.plan(s["workspace"], meta, s["question"], [], [])
             inner = res.trace
             if res.refusal:

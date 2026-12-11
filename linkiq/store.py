@@ -88,6 +88,22 @@ MIGRATIONS = [
          source TEXT NOT NULL, created_by TEXT, updated REAL NOT NULL, PRIMARY KEY (ws, term));
        CREATE TABLE IF NOT EXISTS selftest (ws TEXT PRIMARY KEY, state TEXT NOT NULL, report TEXT NOT NULL,
          updated REAL NOT NULL);""",
+    # 6: joining alliances and orgs without email invitations (F25). Join keys: shown once, stored as SHA-256, with an
+    #    expiry, a use limit and an optional email domain; revocable; every use in key_uses. org_domains: an org's
+    #    verified email domains (registered by an alliance admin, or by the operator) and its join policy (off |
+    #    pending: an org admin approves | auto). `managed` marks rows the operator's config file declares (read-only
+    #    in the app).
+    """ALTER TABLE orgs ADD COLUMN managed INTEGER NOT NULL DEFAULT 0;
+       ALTER TABLE org_members ADD COLUMN managed INTEGER NOT NULL DEFAULT 0;
+       ALTER TABLE alliances ADD COLUMN managed INTEGER NOT NULL DEFAULT 0;
+       ALTER TABLE alliance_orgs ADD COLUMN managed INTEGER NOT NULL DEFAULT 0;
+       CREATE TABLE IF NOT EXISTS join_keys (id TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
+         org TEXT NOT NULL, alliance TEXT, label TEXT, domain TEXT, max_uses INTEGER NOT NULL, uses INTEGER NOT NULL DEFAULT 0,
+         expires REAL NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, created_by TEXT, created REAL NOT NULL);
+       CREATE TABLE IF NOT EXISTS key_uses (seq INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, email TEXT NOT NULL,
+         org TEXT, outcome TEXT NOT NULL, created REAL NOT NULL);
+       CREATE TABLE IF NOT EXISTS org_domains (domain TEXT PRIMARY KEY, org TEXT NOT NULL, alliance TEXT,
+         join_policy TEXT NOT NULL DEFAULT 'pending', managed INTEGER NOT NULL DEFAULT 0, added_by TEXT, created REAL NOT NULL);""",
 ]
 
 

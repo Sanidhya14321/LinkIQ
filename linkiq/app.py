@@ -27,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from . import connectors
-from .alliance import BILL, Alliances
+from .alliance import BILL, Alliances, apply_config, load_config
 from .auth import Auth, Denied, Who, require
 from .datasets import Datasets, python_recipe
 from .glue import Ledger, Sources
@@ -51,6 +51,8 @@ mcp_tools = McpTools(store, workspaces, service, sie)
 datasets = Datasets(Sources(workspaces), Ledger(store), None, url=os.environ.get("LINKIQ_DATASETS_URL", ""))
 datasets.sie = sie
 alliances = Alliances(store, workspaces)
+if (_alliance_config := load_config()) is not None:  # F25: LINKIQ_ALLIANCE_CONFIG / LINKIQ_ALLIANCE_JSON, every start
+    log.info("alliance config applied: %s", apply_config(store, _alliance_config))
 files = connectors.Files(STATE)
 http = connectors.Http()
 
@@ -119,7 +121,7 @@ FEATURES = [  # route -> the feature its SIE calls are billed to (first match wi
     (r"^/api/workspaces/[^/]+/unlock$", "unlock tables"), (r"^/api/datasets", "datasets and ML"),
     (r"^/api/mcp/", "MCP generated tools"), (r"^/api/models/warm$", "warm-up"),
     (r"^/api/conversations", "conversation summaries"), (r"^/api/workspaces/[^/]+/(selftest|glossary|learned)", "quality (F27)"), (r"^/api/workspaces/[^/]+/(query|tools)", "saved tools and queries"),
-    (r"^/api/(org|orgs|alliances|shares)\b", "alliances"),
+    (r"^/api/(org|orgs|alliances|shares|join|keys)\b", "alliances"),
 ]
 
 
@@ -176,20 +178,26 @@ def signed_in(secret: str, status: int = 200) -> JSONResponse:
 @app.post("/api/signup")
 def signup(request: Request, data: dict = JSON):
     name, email, password = body_of(data, "name", "email", "password")
-    return signed_in(auth.signup(name or "", email or "", password or "", client_ip(request)), 201)
+    secret = auth.signup(name or "", email or "", password or "", client_ip(request))
+    alliances.claim(str(email))  # F25: a declared admin email or a registered email domain joins its org
+    return signed_in(secret, 201)
 
 
 @app.post("/api/login")
 def login(request: Request, data: dict = JSON):
     email, password = body_of(data, "email", "password")
-    return signed_in(auth.login(email or "", password or "", client_ip(request)))
+    secret = auth.login(email or "", password or "", client_ip(request))
+    alliances.claim(str(email))
+    return signed_in(secret)
 
 
 @app.post("/api/invites/accept")
-def accept_invite(data: dict = JSON, w: Who = Depends(who)):
+def accept_invite(request: Request, data: dict = JSON, w: Who = Depends(who)):
     code = str(data.get("code") or "")
     if code.startswith(("liq_org_", "liq_ally_")):  # F25: joining an organization, or an org joining an alliance
         return alliances.accept(w, code)
+    if code.startswith("liq_key_"):  # F25: a join key pasted into the invite box
+        return alliances.use_key(w, code, client_ip(request))
     return auth.accept_invite(w, code)
 
 
@@ -208,7 +216,8 @@ def me(w: Who = Depends(who)):
     listed = workspaces.listing(w)
     for item in listed:  # F25: a partner counts the tables its agreement shares
         if item["role"] == "partner":
-            item["tables"] = len(service.view(w, item["id"], workspaces.get(item["id"]))["meta"]["shared"])
+            seen = service.view(w, item["id"], workspaces.get(item["id"]))["meta"]
+            item["tables"], item["tools"] = len(seen.get("shared", [])), len(seen.get("tools", []))
             item["shared_by"] = w.scopes[item["id"]].org_name
     return {"name": w.name, "email": w.email, "via": w.via, "workspaces": listed, "org": org,
             "datasets_enabled": datasets.enabled(), "sie": sie.status()}
@@ -265,7 +274,9 @@ def workspace(ws: str, w: Who = Depends(who)):
         from .systems import public
         return {"id": ws, "label": info["label"], "kind": "system", "role": w.role(ws), "system": meta["system"],
                 "tools": [public(t) for t in meta["tools"]], "tables": [], "fks": [], "writable": False, "lineage": None,
-                "unlockable": [], "members": workspaces.members(ws) if w.owns(ws) else None}
+                "unlockable": [], "members": workspaces.members(ws) if w.owns(ws) else None,
+                "share": {"from": (p := w.scopes[ws]).org_name, "tools": p.tools, "fixed": p.fixed, "rows": [],
+                          "aggregate_only": False, "k": p.k} if w.role(ws) == "partner" else None}
     tables = [{"table": t, "rows": meta["rows"].get(t), "columns": [
         {"name": c["name"], "type": c["type"], "withheld": c["name"] in meta["pii"].get(t, []),
          "masked": c["name"] in meta.get("mask", {}).get(t, [])} for c in meta["tables"][t]]}
@@ -818,6 +829,55 @@ def update_share(sid: str, data: dict = JSON, w: Who = Depends(who)):
 @app.delete("/api/shares/{sid}")
 def revoke_share(sid: str, w: Who = Depends(who)):
     alliances.revoke(w, sid)
+    return {"ok": True}
+
+
+# Joining without email invitations (F25): join keys, partner orgs and their email domains, approvals.
+@app.post("/api/join")
+def use_join_key(request: Request, data: dict = JSON, w: Who = Depends(who)):
+    """{key}: an org key makes you a member; an alliance key brings your org (you're its admin) into the alliance."""
+    return alliances.use_key(w, str(data.get("key") or ""), client_ip(request))
+
+
+@app.post("/api/org/keys")
+def create_join_key(data: dict = JSON, w: Who = Depends(who)):
+    """{kind: org | alliance, alliance?, expires?, max_uses?, domain?, label?}. The key is in this answer only."""
+    return alliances.create_key(w, data)
+
+
+@app.delete("/api/keys/{kid}")
+def revoke_join_key(kid: str, w: Who = Depends(who)):
+    alliances.revoke_key(w, kid)
+    return {"ok": True}
+
+
+@app.post("/api/org/members/{email}/approve")
+def approve_org_member(email: str, w: Who = Depends(who)):
+    return alliances.approve(w, email)
+
+
+@app.patch("/api/org/domains/{domain}")
+def set_domain_join(domain: str, data: dict = JSON, w: Who = Depends(who)):
+    """{join: off | pending | auto}: how people with this email domain join your organization."""
+    return alliances.set_join(w, domain, str(data.get("join") or ""))
+
+
+@app.post("/api/alliances/{alliance}/orgs")
+def register_partner_org(alliance: str, data: dict = JSON, w: Who = Depends(who)):
+    """Alliance admins: {name, domains?, admins?, join?} registers a partner organization new to LinkIQ."""
+    return alliances.register_org(w, alliance, data)
+
+
+@app.post("/api/alliances/{alliance}/domains")
+def add_partner_domain(alliance: str, data: dict = JSON, w: Who = Depends(who)):
+    """Alliance admins: {org, domain, join?} adds a verified email domain to an org in the alliance."""
+    return alliances.add_domain(w, alliance, str(data.get("org") or ""), str(data.get("domain") or ""),
+                                str(data.get("join") or "pending"))
+
+
+@app.delete("/api/alliances/{alliance}/domains/{domain}")
+def remove_partner_domain(alliance: str, domain: str, w: Who = Depends(who)):
+    alliances.remove_domain(w, alliance, domain)
     return {"ok": True}
 
 

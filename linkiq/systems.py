@@ -795,6 +795,14 @@ class Systems:
         tool = next((t for t in w["meta"]["tools"] if t["name"] == name), None)
         require(tool and tool.get("enabled"), 404, "no_tool", "That tool isn't enabled for this system.")
         args = args if args is not None else {}
+        fixed: dict = {}
+        from .query import Policy
+        if isinstance(policy := who.scopes.get(ws), Policy):  # F25: another org's system, under its sharing agreement
+            shared = next((t for t in policy.system_view(w["meta"])["tools"] if t["name"] == name), None)
+            require(shared, 403, "not_shared", f"{tool['title']} isn't shared with your organization.")
+            fixed = shared["fixed"]  # always sent as the agreement says, whatever was asked for
+            if isinstance(args, dict):
+                args = {**args, **fixed}
         if not tool["read_only"]:
             require(who.via == "session", 403, "read_only_token",
                     f"{tool['title']} may change data, so it can't run from Claude or Cursor. Use the web app.")
@@ -832,9 +840,10 @@ class Systems:
         columns, rows, withheld, masked = protect(self.sie, columns, rows)
         ms = round((time.perf_counter() - started) * 1000)
         self.store.audit(ws, who.id, "system.call", tool=name, read_only=tool["read_only"], inputs=sorted(args),
-                         rows=len(rows), ms=ms, via=who.via)
+                         rows=len(rows), ms=ms, via=who.via, **({"fixed": sorted(fixed)} if fixed else {}))
         return {"columns": columns, "rows": rows, "capped": capped, "withheld_columns": withheld, "masked": masked,
-                "tool": {"name": name, "title": tool["title"], "arguments": args, "read_only": tool["read_only"]},
+                "tool": {"name": name, "title": tool["title"], "arguments": args, "read_only": tool["read_only"],
+                         **({"fixed": fixed} if fixed else {})},
                 "call": ran, "call_ms": ms}
 
     # --- planning a question ------------------------------------------------------------------------------------------

@@ -13,7 +13,7 @@ async function guard(fn, onError) { try { return await fn(); } catch (e) { toast
 
 // ---------------------------------------------------------------- boot
 async function boot() {
-  const invite = (location.hash.match(/^#invite=(liq_(?:inv|org|ally)_[\w-]+)/) || [])[1];
+  const invite = (location.hash.match(/^#invite=(liq_(?:inv|org|ally|key)_[\w-]+)/) || [])[1];
   if (invite) sessionStorage.setItem("linkiq:invite", invite);
   try { S.me = await api("GET", "/api/me"); } catch { S.me = null; }
   if (!S.me) return renderLanding(location.hash === "#login" ? "login" : "signup", () => { S.view = "home"; boot(); });
@@ -783,6 +783,7 @@ function viewSystem() {
     <div class="facts"><div><b>${w.tools.length}</b><span>tools offered</span></div><div><b>${on}</b><span>switched on</span></div>
       <div><b>${writes}</b><span>may change data</span></div><div><b>${w.tools.length - writes}</b><span>read-only</span></div></div>
     <div class="note">${icon("shield-check", 16)}<span>LinkIQ picks a tool for each question and fills its inputs only with values from the question; when it would have to guess, it shows you the form. Tools that may change data always need your confirmation and never run from Claude or Cursor.</span></div>
+    ${w.share ? `<div class="note">${icon("boxes", 16)}<span><b>Shared by ${esc(w.share.from)}</b> under a sharing agreement: only these read-only tools.${fixedText(w.share.fixed) ? ` LinkIQ always sends ${fixedText(w.share.fixed)}, whatever you ask for.` : ""}</span></div>` : ""}
     <div class="section"><h2>Tools</h2></div>
     ${w.tools.map((t, i) => `<div class="card toolcard"><div class="row"><h2 class="grow">${esc(t.title)} <span class="name">${esc(t.name)}</span></h2>
       <span class="pill ${t.read_only ? "ok" : "warn"}">${t.read_only ? "read-only" : "may change data"}</span>
@@ -994,8 +995,47 @@ const short = t => esc(String(t).split(".").pop());
 const ruleText = r => [!r.tables ? "every shared table" : r.tables.length === 1 ? `${short(r.tables[0])} only` : `${r.tables.length} tables: ${r.tables.map(short).join(", ")}`,
   ...Object.entries(r.columns || {}).map(([t, c]) => `${short(t)}: only ${c.map(esc).join(", ")}`),
   ...(r.rows || []).map(x => `${short(x.table)}.${esc(x.column)} in ${esc(x.values.join(", "))}`),
-  r.aggregate_only ? `totals only, groups of ${r.k}+ rows` : ""].filter(Boolean).join(" · ");
-const orgStatus = s => s === "active" ? `<span class="pill ok">Active</span>` : s === "pending" ? `<span class="pill warn">Invited (link not used yet)</span>` : `<span class="pill">${esc(s)}</span>`;
+  r.aggregate_only ? `totals only, groups of ${r.k}+ rows` : "",
+  r.aggregate_only && r.dimensions ? `group and filter by ${r.dimensions.map(d => esc(d.split(".").slice(-2).join("."))).join(", ")} only` : ""].filter(Boolean).join(" · ");
+const fixedText = f => Object.entries(f || {}).flatMap(([t, a]) => Object.entries(a).map(([k, v]) => `${esc(k)} = ${esc(v)}${Object.keys(f).length > 1 ? ` (${esc(t)})` : ""}`)).join(", ");
+const shareText = r => r.tools ? [`${plural(r.tools.length, "tool")}: ${r.tools.map(esc).join(", ")}`, fixedText(r.fixed) ? `always ${fixedText(r.fixed)}` : ""].filter(Boolean).join(" · ") : ruleText(r);
+const orgStatus = s => s === "active" ? `<span class="pill ok">Active</span>` : s === "pending" ? `<span class="pill warn">Invited (link not used yet)</span>`
+  : s === "requested" ? `<span class="pill warn">Asked to join</span>` : s === "declared" ? `<span class="pill">Admin when they sign in</span>` : `<span class="pill">${esc(s)}</span>`;
+const managedPill = on => on ? ` <span class="pill" title="Set by your operator's configuration file: change it there">${icon("lock", 11)}Managed</span>` : "";
+const JOIN_TEXT = {off: "Off: only invitations and keys", pending: "Ask to join: an admin approves", auto: "Join at once"};
+const keyStatus = k => k.status === "active" ? `<span class="pill ok">Active</span>` : `<span class="pill">${esc(k.status)}</span>`;
+
+function keysHtml(keys, kind) {
+  return keys.length ? `<table><thead><tr><th>Key</th><th>Limits</th><th class="num">Used</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+    ${keys.map(k => `<tr><td>${esc(k.label || k.id)}<div class="xs faint">${k.recent.length ? k.recent.slice(0, 3).map(u => `${esc(u.email)} · ${esc(u.outcome)}`).join("<br>") : "not used yet"}</div></td>
+      <td class="small">${k.domain ? `@${esc(k.domain)} only · ` : ""}expires ${esc(new Date(k.expires * 1000).toLocaleDateString())}</td><td class="num">${k.uses} / ${k.max_uses}</td><td>${keyStatus(k)}</td>
+      <td style="text-align:right">${k.status === "active" ? `<button class="small ghost danger" data-rkey="${esc(k.id)}">Revoke</button>` : ""}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="muted small cardpad">No ${kind} keys yet.</p>`;
+}
+
+function keyForm(id, alliance = "") {
+  return `<form class="row cardpad" data-mkkey="${esc(alliance)}" id="${id}" style="flex-wrap:wrap;gap:8px">
+    <label class="sr-only" for="${id}-l">Label</label><input id="${id}-l" name="label" placeholder="Label (who it's for)" class="grow" style="width:auto">
+    <label class="sr-only" for="${id}-d">Email domain (optional)</label><input id="${id}-d" name="domain" placeholder="Only @domain (optional)" style="width:auto">
+    <label class="small" for="${id}-u">Uses</label><input id="${id}-u" name="max_uses" type="number" min="1" max="500" value="1" style="width:6em">
+    <label class="small" for="${id}-x">Days</label><input id="${id}-x" name="days" type="number" min="1" max="90" value="7" style="width:6em">
+    <button type="submit">${icon("key-round", 14)}Create key</button></form><div data-keyout="${esc(alliance)}"></div>`;
+}
+
+function showKey(el, key, what) {
+  el.innerHTML = `<div class="okbox cardpad">Give this key to ${what}. It's shown once: LinkIQ keeps only a fingerprint.${codeBlock(key, {label: "Copy key"})}<div class="actions"><button data-cpk>${icon("copy", 14)}Copy key</button></div></div>`;
+  $("[data-cpk]", el).onclick = () => copy(key);
+}
+
+function joinKeyForm() {
+  return `<form id="jk" class="row" style="margin-top:12px"><label class="sr-only" for="jkv">Join key</label><input id="jkv" placeholder="liq_key_…" required class="grow" style="width:auto" autocomplete="off"><button type="submit">${icon("key-round", 14)}Join with a key</button></form>`;
+}
+
+function bindJoinKey() {
+  $("#jk")?.addEventListener("submit", e => { e.preventDefault(); guard(async () => {
+    const r = await api("POST", "/api/join", {key: $("#jkv").value.trim()}); toast(`You joined ${r.label} as ${r.role}.`);
+    S.me = await api("GET", "/api/me"); viewOrg(); }); });
+}
 
 function inviteLink(el, email, code) {
   const link = `${location.origin}/#invite=${code}`;
@@ -1023,36 +1063,62 @@ async function viewOrg() {
   const o = await guard(() => api("GET", "/api/org")); if (!o || !fresh()) return;
   if (!o.org) {
     $("#view").innerHTML = `${head("Organization", "Allied companies can share one LinkIQ: each owns its sources and decides what the others see.")}
-      <div class="card"><h2>Create your organization</h2><p class="muted small" style="margin-top:4px">You become its admin: invite colleagues, form an alliance with other companies, and share sources under rules you set. Joining an existing one? Ask its admin for an invite link.</p>
-      <form id="mko" class="row" style="margin-top:12px"><label class="sr-only" for="on">Organization name</label><input id="on" name="name" placeholder="Acme Retail" required class="grow" style="width:auto"><button class="primary" type="submit">${icon("plus", 14)}Create organization</button></form></div>`;
+      ${o.requested?.length ? `<div class="note">${icon("clock", 16)}<span>You asked to join ${o.requested.map(r => `<b>${esc(r.name)}</b>`).join(", ")} with your work email. An admin there approves it.</span></div>` : ""}
+      <div class="grid2"><div class="card"><h2>Join with a key</h2><p class="muted small" style="margin-top:4px">An admin of your company can give you a join key (<code>liq_key_…</code>) instead of an email invitation. Paste it here.</p>${joinKeyForm()}</div>
+      <div class="card"><h2>Create your organization</h2><p class="muted small" style="margin-top:4px">You become its admin: invite colleagues, form an alliance with other companies, and share sources under rules you set.</p>
+      <form id="mko" class="row" style="margin-top:12px"><label class="sr-only" for="on">Organization name</label><input id="on" name="name" placeholder="Acme Retail" required class="grow" style="width:auto"><button class="primary" type="submit">${icon("plus", 14)}Create organization</button></form></div></div>`;
     $("#mko").onsubmit = e => { e.preventDefault(); guard(async () => { await api("POST", "/api/orgs", {name: $("#on").value}); S.me = await api("GET", "/api/me"); viewOrg(); }); };
+    bindJoinKey();
     return;
   }
   const admin = o.org.role === "admin";
   const aud = admin ? await api("GET", "/api/org/audit").catch(() => null) : null; if (!fresh()) return;
-  const mine = S.me.workspaces.filter(w => w.owner && w.kind !== "system");
+  const mine = S.me.workspaces.filter(w => w.owner);
   const addable = mine.filter(w => !o.sources.some(s => s.workspace === w.id));  // not offered again once it's the org's
-  $("#view").innerHTML = `${head(esc(o.org.name), admin ? "You're an admin: invite people, form alliances with other companies, and decide what each one sees of your sources. Limits are applied in SQL on every answer, saved tool, export and MCP call." : "You're a member. Sources other companies share with yours are below; your admins manage the rest.")}
-    ${o.incoming.length ? `<div class="card flush"><div class="cardhead"><h2>Shared with your organization</h2><p class="small muted">Other companies' sources, under their sharing agreements.</p></div>
+  const joinSelect = (d, disabled) => `<label class="sr-only" for="dj-${esc(d.domain)}">How people with @${esc(d.domain)} join</label><select id="dj-${esc(d.domain)}" data-dj="${esc(d.domain)}" style="width:auto" ${disabled ? "disabled" : ""}>${Object.entries(JOIN_TEXT).map(([k, t]) => `<option value="${k}" ${d.join === k ? "selected" : ""}>${t}</option>`).join("")}</select>`;
+  const allianceSettings = a => `<details class="cardpad" style="margin-top:10px"><summary><b>Alliance settings</b> <span class="small muted">partner organizations, email domains, join keys</span></summary>
+    <table style="margin-top:8px"><thead><tr><th>Organization</th><th>Verified email domains</th></tr></thead><tbody>
+    ${a.orgs.map(x => `<tr><td>${esc(x.name)}${managedPill(x.managed)}</td><td class="small">${(x.domains || []).map(d => `<span class="col">@${esc(d.domain)} · ${esc(JOIN_TEXT[d.join] || d.join)}${managedPill(d.managed)}${d.managed ? "" : ` <button class="link" data-rdom="${esc(a.id)}|${esc(d.domain)}">remove</button>`}</span>`).join(" ") || `<span class="muted">none</span>`}</td></tr>`).join("")}</tbody></table>
+    <form class="row" data-adom="${esc(a.id)}" style="margin-top:10px;flex-wrap:wrap;gap:8px"><label class="sr-only" for="ado-${esc(a.id)}">Organization</label><select id="ado-${esc(a.id)}" name="org" style="width:auto">${a.orgs.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select>
+      <label class="sr-only" for="add-${esc(a.id)}">Domain</label><input id="add-${esc(a.id)}" name="domain" placeholder="partner-company.com" required style="width:auto">
+      <label class="sr-only" for="adj-${esc(a.id)}">Join policy</label><select id="adj-${esc(a.id)}" name="join" style="width:auto">${Object.entries(JOIN_TEXT).map(([k, t]) => `<option value="${k}" ${k === "pending" ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <button type="submit">${icon("plus", 14)}Add domain</button></form>
+    <h3 style="margin-top:16px">Register a partner organization</h3><p class="small muted">For a company not on LinkIQ yet. People who sign in with its domain join it as you choose; the admin emails become its admins when they sign in.</p>
+    <form class="row" data-areg="${esc(a.id)}" style="margin-top:8px;flex-wrap:wrap;gap:8px"><label class="sr-only" for="arn-${esc(a.id)}">Name</label><input id="arn-${esc(a.id)}" name="name" placeholder="Partner name" required style="width:auto">
+      <label class="sr-only" for="ard-${esc(a.id)}">Domains</label><input id="ard-${esc(a.id)}" name="domains" placeholder="domains, comma-separated" style="width:auto">
+      <label class="sr-only" for="ara-${esc(a.id)}">Admin emails</label><input id="ara-${esc(a.id)}" name="admins" placeholder="admin emails, comma-separated" class="grow" style="width:auto">
+      <label class="sr-only" for="arj-${esc(a.id)}">Join policy</label><select id="arj-${esc(a.id)}" name="join" style="width:auto">${Object.entries(JOIN_TEXT).map(([k, t]) => `<option value="${k}" ${k === "pending" ? "selected" : ""}>${t}</option>`).join("")}</select>
+      <button type="submit">${icon("plus", 14)}Register</button></form>
+    <h3 style="margin-top:16px">Alliance join keys</h3><p class="small muted">Another company's admin pastes one on their Organization page to bring their organization in.</p>
+    ${keysHtml(a.keys, "alliance")}${keyForm(`ak-${a.id}`, a.id)}</details>`;
+  $("#view").innerHTML = `${head(esc(o.org.name) + managedPill(o.org.managed), admin ? "You're an admin: invite people, form alliances with other companies, and decide what each one sees of your sources. Limits are applied in SQL (and on every system call) for every answer, saved tool, export and MCP call." : "You're a member. Sources other companies share with yours are below; your admins manage the rest.")}
+    ${o.config ? `<div class="note">${icon("lock", 16)}<span>Some settings come from your operator's configuration (<code>${esc(o.config)}</code>). They're marked Managed and can only be changed there.</span></div>` : ""}
+    ${o.incoming.length ? `<div class="card flush"><div class="cardhead"><h2>Shared with your organization</h2><p class="small muted">Other companies' sources, under their sharing agreements. When several apply, the ones made for your organization replace alliance-wide ones, and every limit of each applies.</p></div>
       <table><thead><tr><th>Source</th><th>From</th><th>What you see</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
-      ${o.incoming.map(s => `<tr><td>${esc(s.label)}</td><td>${esc(s.from)}</td><td class="small">${ruleText(s)}</td><td style="text-align:right">${s.can_read ? `<button class="small" data-open="${esc(s.workspace)}">${icon("message-square", 14)}Ask</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : ""}
+      ${o.incoming.map(s => `<tr><td>${esc(s.label)}</td><td>${esc(s.from)}</td><td class="small">${shareText(s)}${s.combined ? ` <span class="pill">combined</span>` : ""}</td><td style="text-align:right">${s.can_read ? `<button class="small" data-open="${esc(s.workspace)}">${icon("message-square", 14)}Ask</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : ""}
     <div class="grid2">
       <div class="card flush"><div class="cardhead"><h2>People</h2></div>
-        <table><tbody>${o.members.map(m => `<tr><td>${esc(m.name || m.email)}<div class="xs faint">${esc(m.email)}</div></td><td>${esc(m.role)}</td><td>${orgStatus(m.status)}</td><td style="text-align:right">${admin && m.email !== S.me.email ? `<button class="small ghost danger" data-rmo="${esc(m.email)}">Remove</button>` : ""}</td></tr>`).join("")}</tbody></table>
+        <table><tbody>${o.members.map(m => `<tr><td>${esc(m.name || m.email)}<div class="xs faint">${esc(m.email)}</div></td><td>${esc(m.role)}${managedPill(m.managed)}</td><td>${orgStatus(m.status)}</td><td style="text-align:right" class="nowrap">${admin && m.status === "requested" ? `<button class="small" data-appr="${esc(m.email)}">${icon("check", 13)}Approve</button> ` : ""}${admin && m.email !== S.me.email && !m.managed ? `<button class="small ghost danger" data-rmo="${esc(m.email)}">${m.status === "requested" ? "Decline" : "Remove"}</button>` : ""}</td></tr>`).join("")}</tbody></table>
         ${admin ? `<form id="oinv" class="row cardpad" style="margin-top:12px"><label class="sr-only" for="oie">Email</label><input id="oie" name="email" type="email" placeholder="colleague@company.com" required class="grow" style="width:auto">
           <label class="sr-only" for="oir">Role</label><select id="oir" name="role" style="width:auto"><option value="member">Member</option><option value="admin">Admin</option></select><button class="primary" type="submit">${icon("mail", 14)}Invite</button></form><div id="oilink" class="cardpad"></div>` : ""}</div>
       <div class="card flush"><div class="cardhead"><h2>Sources your organization owns</h2></div>
         ${o.sources.length ? `<table><tbody>${o.sources.map(s => `<tr><td>${esc(s.label)}</td><td class="small muted">${esc(s.kind)} · owner ${esc(s.owner || "–")}</td></tr>`).join("")}</tbody></table>` : `<p class="muted small cardpad">None yet. Sharing a source adds it.</p>`}
         ${admin && addable.length ? `<form id="osrc" class="row cardpad" style="margin-top:12px"><label class="sr-only" for="osw">Source</label><select id="osw" class="grow" style="width:auto">${addable.map(w => `<option value="${esc(w.id)}">${esc(w.label)}</option>`).join("")}</select><button type="submit">${icon("plus", 14)}Add to organization</button></form>` : ""}</div>
     </div>
+    ${admin ? `<div class="grid2"><div class="card flush"><div class="cardhead"><h2>Join keys</h2><p class="small muted">Instead of an email invitation: whoever pastes a key joins as a member, within its limits. Every use is recorded.</p></div>
+        ${keysHtml(o.keys, "join")}${keyForm("ok-org")}</div>
+      <div class="card flush"><div class="cardhead"><h2>Email domains</h2><p class="small muted">Registered by your alliance's admins. Choose how people who sign in with one join.</p></div>
+        ${o.domains.length ? `<table><tbody>${o.domains.map(d => `<tr><td>@${esc(d.domain)}${managedPill(d.managed)}</td><td style="text-align:right">${joinSelect(d, d.managed)}</td></tr>`).join("")}</tbody></table>` : `<p class="muted small cardpad">None yet.</p>`}
+        <div class="cardpad"><p class="small muted">Joining another alliance? Paste the key its admin gave you.</p>${joinKeyForm()}</div></div></div>` : ""}
     <div class="card flush"><div class="cardhead row"><h2 class="grow">Alliances</h2>${admin ? `<form id="mka" class="row"><label class="sr-only" for="an">Alliance name</label><input id="an" placeholder="Alliance name" required style="width:auto"><button type="submit">${icon("plus", 14)}Create alliance</button></form>` : ""}</div>
-      ${o.alliances.length ? o.alliances.map(a => `<div class="cardpad"><h3>${esc(a.name)}</h3><div class="cols">${a.orgs.map(x => `<span class="col">${esc(x.name)}${admin && (x.id === o.org.id || a.created_by_org === o.org.id) ? ` <button class="link" data-leave="${esc(a.id)}|${esc(x.id)}">${x.id === o.org.id ? "leave" : "remove"}</button>` : ""}</span>`).join("")}
+      ${o.alliances.length ? o.alliances.map(a => `<div class="cardpad"><h3>${esc(a.name)}${managedPill(a.managed)}${a.admin ? ` <span class="pill accent">you run it</span>` : ""}</h3><div class="cols">${a.orgs.map(x => `<span class="col">${esc(x.name)}${x.managed ? ` ${icon("lock", 11)}` : admin && (x.id === o.org.id || a.created_by_org === o.org.id) ? ` <button class="link" data-leave="${esc(a.id)}|${esc(x.id)}">${x.id === o.org.id ? "leave" : "remove"}</button>` : ""}</span>`).join("")}
         ${a.invites.map(i => `<span class="col"><span class="t">invited</span>${esc(i.email)}</span>`).join("")}</div>
-        ${admin ? `<form class="row" data-ainv="${esc(a.id)}" style="margin-top:10px"><label class="sr-only" for="ai-${esc(a.id)}">Admin email of another company</label><input id="ai-${esc(a.id)}" type="email" placeholder="admin@partner-company.com" required class="grow" style="width:auto"><button type="submit">${icon("mail", 14)}Invite a company</button></form><div data-alink="${esc(a.id)}"></div>` : ""}</div>`).join("")
-        : `<p class="muted small cardpad">${admin ? "Create one, then invite another company by its admin's email. It joins when that admin opens the link." : "Your organization isn't in an alliance yet."}</p>`}</div>
+        ${admin ? `<form class="row" data-ainv="${esc(a.id)}" style="margin-top:10px"><label class="sr-only" for="ai-${esc(a.id)}">Admin email of another company</label><input id="ai-${esc(a.id)}" type="email" placeholder="admin@partner-company.com" required class="grow" style="width:auto"><button type="submit">${icon("mail", 14)}Invite a company</button></form><div data-alink="${esc(a.id)}"></div>` : ""}
+        ${a.admin ? allianceSettings(a) : ""}</div>`).join("")
+        : `<p class="muted small cardpad">${admin ? "Create one, then bring in another company with a join key, an invitation to its admin's email, or by registering it with its email domain." : "Your organization isn't in an alliance yet."}</p>`}</div>
     ${admin ? `<div class="card flush"><div class="cardhead row"><h2 class="grow">What you share</h2>${o.alliances.length && mine.length ? `<button class="primary" id="mks">${icon("plus", 14)}Share a source</button>` : ""}</div>
       ${o.shares.length ? `<table><thead><tr><th>Source</th><th>With</th><th>Rules</th><th>Expires</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
-      ${o.shares.map(s => `<tr><td>${esc(s.label)}</td><td>${esc(s.org_name || `all of ${s.alliance_name}`)}</td><td class="small">${ruleText(s.rules)}</td><td class="small muted">${s.expires ? esc(new Date(s.expires * 1000).toLocaleString()) : "never"}</td><td>${orgStatus(s.status)}</td>
+      ${o.shares.map(s => `<tr><td>${esc(s.label)}</td><td>${esc(s.org_name || `all of ${s.alliance_name}`)}</td><td class="small">${shareText(s.rules)}</td><td class="small muted">${s.expires ? esc(new Date(s.expires * 1000).toLocaleString()) : "never"}</td><td>${orgStatus(s.status)}</td>
         <td style="text-align:right">${s.status === "active" ? `<button class="small ghost danger" data-rvk="${esc(s.id)}">Stop sharing</button>` : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="muted small cardpad">Nothing shared yet.</p>`}</div>` : ""}
     ${aud ? orgAuditHtml(aud) : ""}`;
   $$("[data-open]").forEach(b => b.onclick = () => guard(() => switchTo(b.dataset.open, "ask")));
@@ -1060,6 +1126,24 @@ async function viewOrg() {
     const r = await api("POST", "/api/org/members", f); await viewOrg(); if (r.code) inviteLink($("#oilink"), r.email, r.code); else toast(`${r.email} is now ${r.role}.`); }); });
   $$("[data-rmo]").forEach(b => b.onclick = async () => { if (await confirmDialog({title: `Remove ${b.dataset.rmo}?`, body: "They leave your organization, and lose what other companies share with it.", action: "Remove person", danger: true}))
     guard(async () => { await api("DELETE", `/api/org/members/${encodeURIComponent(b.dataset.rmo)}`); viewOrg(); }); });
+  $$("[data-appr]").forEach(b => b.onclick = () => guard(async () => { await api("POST", `/api/org/members/${encodeURIComponent(b.dataset.appr)}/approve`); toast(`${b.dataset.appr} joined.`); viewOrg(); }));
+  $$("[data-dj]").forEach(s => s.onchange = () => guard(async () => { await api("PATCH", `/api/org/domains/${encodeURIComponent(s.dataset.dj)}`, {join: s.value}); toast("Saved."); }, () => viewOrg()));
+  $$("[data-mkkey]").forEach(f => f.onsubmit = e => { e.preventDefault(); const alliance = f.dataset.mkkey; guard(async () => {
+    const d = Object.fromEntries(new FormData(f));
+    const r = await api("POST", "/api/org/keys", {kind: alliance ? "alliance" : "org", alliance: alliance || null, label: d.label || null, domain: d.domain || null,
+      max_uses: Number(d.max_uses) || 1, expires: Date.now() / 1000 + (Number(d.days) || 7) * 86400});
+    await viewOrg(); const out = $(`[data-keyout="${CSS.escape(alliance)}"]`);
+    if (alliance) out.closest("details").open = true;
+    showKey(out, r.key, alliance ? "the admin of the company joining" : "the people joining"); }); });
+  $$("[data-rkey]").forEach(b => b.onclick = async () => { if (await confirmDialog({title: "Revoke this key?", body: "Nobody can use it any more. People who already joined stay.", action: "Revoke key", danger: true}))
+    guard(async () => { await api("DELETE", `/api/keys/${b.dataset.rkey}`); viewOrg(); }); });
+  $$("[data-adom]").forEach(f => f.onsubmit = e => { e.preventDefault(); guard(async () => {
+    await api("POST", `/api/alliances/${f.dataset.adom}/domains`, Object.fromEntries(new FormData(f))); toast("Domain added."); viewOrg(); }); });
+  $$("[data-rdom]").forEach(b => b.onclick = () => { const [a, d] = b.dataset.rdom.split("|"); guard(async () => { await api("DELETE", `/api/alliances/${a}/domains/${encodeURIComponent(d)}`); viewOrg(); }); });
+  $$("[data-areg]").forEach(f => f.onsubmit = e => { e.preventDefault(); guard(async () => { const d = Object.fromEntries(new FormData(f)), list = v => String(v || "").split(",").map(x => x.trim()).filter(Boolean);
+    const r = await api("POST", `/api/alliances/${f.dataset.areg}/orgs`, {name: d.name, domains: list(d.domains), admins: list(d.admins), join: d.join});
+    toast(`${r.name} is in the alliance.`); viewOrg(); }); });
+  bindJoinKey();
   $("#osrc")?.addEventListener("submit", e => { e.preventDefault(); guard(async () => { await api("POST", "/api/org/sources", {workspace: $("#osw").value}); viewOrg(); }); });
   $("#mka")?.addEventListener("submit", e => { e.preventDefault(); guard(async () => { await api("POST", "/api/alliances", {name: $("#an").value}); viewOrg(); }); });
   $$("[data-ainv]").forEach(f => f.onsubmit = e => { e.preventDefault(); const id = f.dataset.ainv; guard(async () => {
@@ -1075,33 +1159,51 @@ async function viewOrg() {
 function shareModal(o, mine) {
   const targets = o.alliances.flatMap(a => [`<option value="${esc(a.id)}|">Everyone in ${esc(a.name)}</option>`,
     ...a.orgs.filter(x => x.id !== o.org.id).map(x => `<option value="${esc(a.id)}|${esc(x.id)}">${esc(x.name)} only (${esc(a.name)})</option>`)]).join("");
-  modal(`<h2>Share a source</h2><p>Partners ask it like any source. These limits are applied in SQL on every answer, saved tool, export and MCP call; search and whole-table export stay off for them. Personal columns stay withheld whatever you choose.</p>
-    <form id="shf"><label for="shw">Source</label><select id="shw">${mine.map(w => `<option value="${esc(w.id)}">${esc(w.label)}</option>`).join("")}</select>
+  modal(`<h2>Share a source</h2><p>Partners ask it like any source. These limits are applied in SQL (or on every system call) for every answer, saved tool, export and MCP call; search and whole-table export stay off for them. Personal data stays withheld whatever you choose. An agreement made for one organization replaces the alliance-wide one for it.</p>
+    <form id="shf"><label for="shw">Source</label><select id="shw">${mine.map(w => `<option value="${esc(w.id)}" data-kind="${esc(w.kind)}">${esc(w.label)}${w.kind === "system" ? " (system)" : ""}</option>`).join("")}</select>
     <label for="sha">With</label><select id="sha">${targets}</select>
-    <fieldset style="margin-top:14px"><legend class="small">Tables and columns (untick to withhold)</legend><div id="shcols">${spinner()}</div></fieldset>
-    <div class="row" style="align-items:end"><div class="grow"><label for="shrc">Only rows where <span class="faint">(optional)</span></label><select id="shrc"></select></div>
-      <div class="grow"><label for="shrv">is one of</label><input id="shrv" placeholder="values, comma-separated" autocomplete="off"></div></div>
-    <label for="shag"><input type="checkbox" id="shag">Totals only: no row listings</label>
+    <div id="shdb"><fieldset style="margin-top:14px"><legend class="small">Tables and columns (untick to withhold)</legend><div id="shcols">${spinner()}</div></fieldset>
+    <label for="shrc">Only rows where (optional)</label><div class="row"><select id="shrc" class="grow" style="width:auto"></select><label for="shrv">is one of</label><input id="shrv" placeholder="values, comma-separated" class="grow" style="width:auto"></div>
+    <label for="shag"><input type="checkbox" id="shag">Totals only: no row listings, filters only by named values</label>
     <label for="shk">Leave out groups with fewer rows than</label><input id="shk" type="number" min="2" max="1000" value="5" style="width:7em">
+    <label for="shdim">Group and filter only by (optional, totals only)</label><input id="shdim" placeholder="table.column, comma-separated"></div>
+    <div id="shsys" hidden><fieldset style="margin-top:14px"><legend class="small">Read-only tools to share (tools that change data never are). Fixed inputs are always sent as you set them.</legend><div id="shtools"></div></fieldset></div>
     <label for="she">Expires (optional)</label><input id="she" type="date">
     <div class="foot"><button class="primary" type="submit">Share</button><button type="button" data-close>Cancel</button></div></form>`, bg => {
+    const isSystem = () => $("#shw", bg).selectedOptions[0]?.dataset.kind === "system";
     const load = async () => {
-      const info = await api("GET", `/api/workspaces/${$("#shw", bg).value}`);
-      // The table's checkbox sits beside its <details>, not inside <summary>: a control inside a summary is two controls in one.
+      const info = await api("GET", `/api/workspaces/${$("#shw", bg).value}`), sys = info.kind === "system";
+      $("#shdb", bg).hidden = sys; $("#shsys", bg).hidden = !sys;
+      if (sys) {
+        $("#shtools", bg).innerHTML = info.tools.filter(t => t.read_only && t.enabled).map(t => { const props = Object.keys(t.input_schema?.properties || {});
+          return `<div class="shtb"><label class="inline"><input type="checkbox" data-tool="${esc(t.name)}">${esc(t.title)} <span class="name">${esc(t.name)}</span></label><details><summary class="small muted">Fixed inputs</summary>
+            ${props.length ? `<div class="cols">${props.map(p => `<label class="col" style="margin:0">${esc(p)} = <input data-fix="${esc(t.name)}|${esc(p)}" data-ftype="${esc(t.input_schema.properties[p]?.type || "string")}" placeholder="partner's choice" style="width:10em"></label>`).join("")}</div>` : `<p class="xs faint">No inputs.</p>`}</details></div>`; }).join("")
+          || `<p class="small muted">No read-only tools are switched on.</p>`;
+        return;
+      }
       $("#shcols", bg).innerHTML = info.tables.map(t => `<div class="shtb"><label class="inline"><input type="checkbox" data-tb="${esc(t.table)}" checked>${esc(t.table)}</label><details><summary class="small muted" aria-label="Columns of ${esc(t.table)}">Columns</summary><div class="cols">${t.columns.map(c => c.withheld
         ? `<span class="col withheld">${icon("eye-off", 11)}${esc(c.name)}</span>` : `<label class="col" style="margin:0"><input type="checkbox" data-cl="${esc(t.table)}|${esc(c.name)}" checked>${esc(c.name)}</label>`).join("")}</div></details></div>`).join("");
       $("#shrc", bg).innerHTML = `<option value="">Every row</option>` + info.tables.flatMap(t => t.columns.filter(c => !c.withheld).map(c => `<option value="${esc(t.table)}|${esc(c.name)}">${short(t.table)} · ${esc(c.name)}</option>`)).join("");
     };
     $("#shw", bg).onchange = () => guard(load); guard(load);
     $("#shf", bg).onsubmit = e => { e.preventDefault(); guard(async () => {
-      const tables = $$("[data-tb]", bg).filter(x => x.checked).map(x => x.dataset.tb), columns = {};
-      for (const t of tables) { const boxes = $$("[data-cl]", bg).filter(b => b.dataset.cl.startsWith(`${t}|`)), on = boxes.filter(b => b.checked);
-        if (on.length < boxes.length) columns[t] = on.map(b => b.dataset.cl.split("|")[1]); }
-      const [alliance, org] = $("#sha", bg).value.split("|"), rc = $("#shrc", bg).value;
-      const values = $("#shrv", bg).value.split(",").map(v => v.trim()).filter(Boolean);
-      await api("POST", "/api/shares", {workspace: $("#shw", bg).value, alliance, org: org || null, tables, columns,
-        rows: rc && values.length ? [{table: rc.split("|")[0], column: rc.split("|")[1], values}] : [],
-        aggregate_only: $("#shag", bg).checked, k: Number($("#shk", bg).value) || 5, expires: $("#she", bg).value || null});
+      const [alliance, org] = $("#sha", bg).value.split("|"), base = {workspace: $("#shw", bg).value, alliance, org: org || null, expires: $("#she", bg).value || null};
+      if (isSystem()) {
+        const tools = $$("[data-tool]", bg).filter(x => x.checked).map(x => x.dataset.tool), fixed = {};
+        for (const i of $$("[data-fix]", bg)) { const [t, p] = i.dataset.fix.split("|"); const v = i.value.trim();
+          const type = i.dataset.ftype;
+          if (v && tools.includes(t)) (fixed[t] ||= {})[p] = type === "integer" || type === "number" ? Number(v) : type === "boolean" ? v === "true" : v; }
+        await api("POST", "/api/shares", {...base, tools, fixed});
+      } else {
+        const tables = $$("[data-tb]", bg).filter(x => x.checked).map(x => x.dataset.tb), columns = {};
+        for (const t of tables) { const boxes = $$("[data-cl]", bg).filter(b => b.dataset.cl.startsWith(`${t}|`)), on = boxes.filter(b => b.checked);
+          if (on.length < boxes.length) columns[t] = on.map(b => b.dataset.cl.split("|")[1]); }
+        const rc = $("#shrc", bg).value, values = $("#shrv", bg).value.split(",").map(v => v.trim()).filter(Boolean);
+        const dims = $("#shdim", bg).value.split(",").map(v => v.trim()).filter(Boolean);
+        await api("POST", "/api/shares", {...base, tables, columns,
+          rows: rc && values.length ? [{table: rc.split("|")[0], column: rc.split("|")[1], values}] : [],
+          aggregate_only: $("#shag", bg).checked, k: Number($("#shk", bg).value) || 5, dimensions: $("#shag", bg).checked && dims.length ? dims : null});
+      }
       bg.remove(); toast("Shared. Partners see it on their next request."); viewOrg(); }); };
   });
 }
