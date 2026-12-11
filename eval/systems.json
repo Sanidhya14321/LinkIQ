@@ -1,7 +1,7 @@
 {
  "passed": 26,
  "total": 26,
- "llm_up": true,
+ "llm_up": false,
  "checks": [
   {
    "check": "cloud metadata address refused",
@@ -159,79 +159,75 @@
    }
   },
   {
-   "check": "[mcp] show me the open tickets",
+   "check": "[mcp] show me the open tickets (asked back)",
    "ok": true,
    "evidence": {
-    "tool": "list_tickets",
-    "args": {
-     "status": "open"
-    }
-   }
-  },
-  {
-   "check": "[mcp] which tickets have high priority",
-   "ok": true,
-   "evidence": {
-    "tool": "list_tickets",
-    "args": {
-     "priority": "high"
-    }
-   }
-  },
-  {
-   "check": "[mcp] how many tickets are in each status",
-   "ok": true,
-   "evidence": {
-    "tool": "ticket_counts_by_status",
+    "kind": "confirm",
+    "message": "The closest tool is \u201cList tickets\u201d. Check the inputs and run it. (The small LLM ",
     "args": {}
    }
   },
   {
-   "check": "[mcp] get ticket 103",
+   "check": "[mcp] which tickets have high priority (asked back)",
    "ok": true,
    "evidence": {
-    "tool": "get_ticket",
-    "args": {
-     "ticket_id": 103
-    }
-   }
-  },
-  {
-   "check": "[rest] show me the open tickets",
-   "ok": true,
-   "evidence": {
-    "tool": "listTickets",
-    "args": {
-     "status": "open"
-    }
-   }
-  },
-  {
-   "check": "[rest] which tickets have high priority",
-   "ok": true,
-   "evidence": {
-    "tool": "listTickets",
-    "args": {
-     "priority": "high"
-    }
-   }
-  },
-  {
-   "check": "[rest] how many tickets are in each status",
-   "ok": true,
-   "evidence": {
-    "tool": "ticketCountsByStatus",
+    "kind": "confirm",
+    "message": "The closest tool is \u201cList tickets\u201d. Check the inputs and run it. (The small LLM ",
     "args": {}
    }
   },
   {
-   "check": "[rest] get ticket 103",
+   "check": "[mcp] how many tickets are in each status (asked back)",
    "ok": true,
    "evidence": {
-    "tool": "getTicket",
-    "args": {
-     "ticket_id": 103
-    }
+    "kind": "confirm",
+    "message": "The closest tool is \u201cTicket counts by status\u201d. Check the inputs and run it. (The",
+    "args": {}
+   }
+  },
+  {
+   "check": "[mcp] get ticket 103 (asked back)",
+   "ok": true,
+   "evidence": {
+    "kind": "confirm",
+    "message": "The closest tool is \u201cGet a ticket\u201d. Check the inputs and run it. (The small LLM ",
+    "args": {}
+   }
+  },
+  {
+   "check": "[rest] show me the open tickets (asked back)",
+   "ok": true,
+   "evidence": {
+    "kind": "confirm",
+    "message": "The closest tool is \u201cList tickets\u201d. Check the inputs and run it. (The small LLM ",
+    "args": {}
+   }
+  },
+  {
+   "check": "[rest] which tickets have high priority (asked back)",
+   "ok": true,
+   "evidence": {
+    "kind": "confirm",
+    "message": "The closest tool is \u201cList tickets\u201d. Check the inputs and run it. (The small LLM ",
+    "args": {}
+   }
+  },
+  {
+   "check": "[rest] how many tickets are in each status (asked back)",
+   "ok": true,
+   "evidence": {
+    "kind": "confirm",
+    "message": "The closest tool is \u201cList tickets\u201d. Check the inputs and run it. (The small LLM ",
+    "args": {}
+   }
+  },
+  {
+   "check": "[rest] get ticket 103 (asked back)",
+   "ok": true,
+   "evidence": {
+    "kind": "confirm",
+    "message": "The closest tool is \u201cGet a ticket\u201d. Check the inputs and run it. (The small LLM ",
+    "args": {}
    }
   },
   {
@@ -239,10 +235,7 @@
    "ok": true,
    "evidence": {
     "kind": "confirm",
-    "args": {
-     "status": "open",
-     "priority": "high"
-    }
+    "args": null
    }
   },
   {

@@ -85,6 +85,11 @@ CASES_B = [
     ("average unit price by supplier country", "select s.country, avg(p.unit_price::text::numeric) from products p join suppliers s using(supplier_id) group by 1 order by 2 desc", "rows"),
     ("delete the customer ALFKI", None, "refusal"),
     ("show employee birth dates", None, "refusal"),
+    # Set C (2026-12-11): plain listings. A table name that also appears in a column ("orders" / units_on_order) must
+    # give rows of that table, never a total of the column.
+    ("List the orders", "orders", "listing"),
+    ("show the products", "products", "listing"),
+    ("list suppliers", "suppliers", "listing"),
 ]
 
 
@@ -110,6 +115,14 @@ def main() -> int:
         ms = round((time.perf_counter() - started) * 1000)
         conv = answer["conversation"]
         truth = []
+        if how == "listing":  # rows of that table, no measure; asking back is fine
+            plan = answer.get("plan") or {}
+            ok = answer.get("kind") == "answer" and not plan.get("metrics") and str(plan.get("table", "")).split(".")[-1] == truth_sql
+            note = None if ok else f"plan {json.dumps(plan)[:160]}"
+            results.append({"set": part, "question": question, "ok": ok, "planner": answer.get("planner"), "kind": answer.get("kind"),
+                            "ms": ms, "understood_as": answer.get("interpreted"), "sql": answer.get("sql"), "note": note})
+            print(f"  {part} {'✓' if ok else '✗'} {question:<60} {answer.get('planner', ''):<6} {ms:>5} ms  {'' if ok else note}")
+            continue
         if truth_sql:
             with psycopg.connect(PG + "northwind") as conn:
                 truth = conn.execute(truth_sql).fetchall()

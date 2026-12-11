@@ -9,7 +9,7 @@ export LINKIQ_SIE_API_KEY
 export DO_NOT_TRACK := 1
 export SIE_TELEMETRY_DISABLED := 1
 
-.PHONY: check-integration setup sie sie-gen dev test lint check-real check-features check-search check-mcp check-privacy check-systems check-northwind check-cloud check-mcp-tools check-real-world demo-db demo-system real-data northwind-db tour browser mcp clean
+.PHONY: check-adapt check-alliance check-connectors check-orchestrator check-integration setup sie sie-gen dev test lint check-real check-features check-search check-mcp check-privacy check-systems check-northwind check-cloud check-mcp-tools check-real-world demo-db demo-system real-data northwind-db tour browser mcp clean
 
 setup:            ## Python 3.12 venvs for the app (locked versions, uv.lock) and for the SIE server
 	uv sync -q --extra dev
@@ -24,14 +24,26 @@ sie-gen:          ## SIE generation (Apple Silicon, MLX) on 127.0.0.1:8081
 dev:              ## the app on :$(PORT) (datasets in $(PG)/linkiq_datasets; systems on localhost allowed for local dev)
 	LINKIQ_STATE=$(STATE) LINKIQ_DATASETS_URL=$(PG)/linkiq_datasets LINKIQ_SYSTEMS_PRIVATE=1 $(PY) -m uvicorn linkiq.app:app --host 127.0.0.1 --port $(PORT)
 
+check-alliance:   ## F25: three orgs on real data (Chinook + Northwind), sharing agreements on every path (needs make dev)
+	$(PY) -m scripts.check_alliance
+
 check-integration:  ## F23/F24: live HTTPS + plain-HTTP services through every feature (needs make dev with LINKIQ_SYSTEMS_HTTP_HOSTS=httpbin.org)
 	$(PY) -m scripts.check_integration
+
+check-orchestrator: ## F26: questions across sources (World Bank + Northwind + live ECB rates) vs SQL and the API (needs make dev)
+	$(PY) -m scripts.check_orchestrator
+
+check-connectors: ## F28: SQLite file vs Postgres Chinook, xlsx/JSON/Google Sheets by URL, GraphQL (needs make dev, internet); eval/connectors.json
+	$(PY) -m scripts.check_connectors
 
 check-real-world: ## F19-F22: real databases + public APIs, ask everything, row rules, guardrails, costs (needs make dev)
 	$(PY) -m scripts.check_real_world
 
 check-mcp-tools:  ## F18: MCP tools generated per person, over stdio (needs make dev + make demo-system)
 	$(PY) -m scripts.check_mcp_tools
+
+check-adapt:      ## F27: self-test on Chinook, World Bank, Northwind; glossary fixes; held-out Northwind after (eval/adapt.json)
+	$(PY) -m scripts.check_adapt
 
 check-cloud:      ## with LINKIQ_SIE_API_KEY set: which LinkIQ models SIE Cloud offers, one tiny call per role
 	$(PY) -m scripts.check_cloud

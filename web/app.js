@@ -13,7 +13,7 @@ async function guard(fn, onError) { try { return await fn(); } catch (e) { toast
 
 // ---------------------------------------------------------------- boot
 async function boot() {
-  const invite = (location.hash.match(/^#invite=(liq_inv_[\w-]+)/) || [])[1];
+  const invite = (location.hash.match(/^#invite=(liq_(?:inv|org|ally)_[\w-]+)/) || [])[1];
   if (invite) sessionStorage.setItem("linkiq:invite", invite);
   try { S.me = await api("GET", "/api/me"); } catch { S.me = null; }
   if (!S.me) return renderLanding(location.hash === "#login" ? "login" : "signup", () => { S.view = "home"; boot(); });
@@ -22,7 +22,8 @@ async function boot() {
   if (code) {
     sessionStorage.removeItem("linkiq:invite"); history.replaceState(null, "", location.pathname);
     await guard(async () => { const r = await api("POST", "/api/invites/accept", {code}); toast(`You joined ${r.label} as ${r.role}.`);
-      S.ws = r.workspace; S.view = "ask"; S.me = await api("GET", "/api/me"); });
+      if (r.kind) S.view = "org"; else { S.ws = r.workspace; S.view = "ask"; }  // F25: an org or alliance link
+      S.me = await api("GET", "/api/me"); });
   }
   if (location.hash && /^#(login|signup)$/.test(location.hash)) history.replaceState(null, "", location.pathname);
   const routed = routeView(); if (routed) S.view = routed;
@@ -59,13 +60,13 @@ async function switchTo(ws, view) { S.ws = ws; S.conv = null; S.thread = []; awa
 // ---------------------------------------------------------------- shell
 const NAV = [
   [null, [["home", "Overview", "layout-dashboard"]]],
-  ["Workspace", [["ask", "Ask", "message-square"], ["search", "Search", "search"], ["data", "Data", "database"], ["tools", "Saved tools", "bookmark"]]],
+  ["Workspace", [["ask", "Ask", "message-square"], ["search", "Search", "search"], ["data", "Data", "database"], ["quality", "Quality", "circle-check"], ["tools", "Saved tools", "bookmark"]]],
   ["Build", [["datasets", "Datasets", "layers"]]],
-  ["Team", [["team", "Team", "users"], ["activity", "Activity", "activity"]]],
+  ["Team", [["team", "Team", "users"], ["activity", "Activity", "activity"], ["org", "Organization", "boxes"]]],
   ["Platform", [["models", "Models", "cpu"], ["ai", "Use in Claude / Cursor", "plug"], ["how", "How it works", "book-open"]]],
 ];
 const TITLES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, l]) => [k, l])));
-const NEEDS_WS = new Set(["ask", "search", "data", "tools", "team", "activity"]);
+const NEEDS_WS = new Set(["ask", "search", "data", "quality", "tools", "team", "activity"]);
 
 function render() {
   S.seq++;
@@ -116,8 +117,8 @@ function render() {
   $$("[data-conv]").forEach(b => b.onclick = () => openConv(b.dataset.conv));
   $("[data-newconv]")?.addEventListener("click", () => { S.conv = null; S.thread = []; go("ask"); });
   if (!S.ws && NEEDS_WS.has(S.view)) return welcome();
-  ({home: viewHome, ask: viewAsk, search: viewSearch, data: viewData, datasets: viewDatasets, tools: viewTools, team: viewTeam,
-    activity: viewActivity, models: viewModels, ai: viewAI, how: viewHow})[S.view]();
+  ({home: viewHome, ask: viewAsk, search: viewSearch, data: viewData, quality: viewQuality, datasets: viewDatasets, tools: viewTools, team: viewTeam,
+    activity: viewActivity, org: viewOrg, models: viewModels, ai: viewAI, how: viewHow})[S.view]();
 }
 
 function head(title, text, actions = "") {
@@ -132,12 +133,15 @@ function welcome() {
         <p class="muted" style="margin:6px 0 14px">Paste a read-only URL. LinkIQ lists the tables the login can read, withholds personal columns and profiles values so “Brazil” finds <code>billing_country</code>.</p>
         <button class="primary" id="go">Connect a database</button></div>
       <div class="card"><h2>${icon("plug-zap", 18)} A company system over HTTPS</h2>
-        <p class="muted" style="margin:6px 0 14px">An MCP server or a REST API with an OpenAPI spec. Read-only tools switch on; tools that change data wait for your review.</p>
+        <p class="muted" style="margin:6px 0 14px">An MCP server, a REST API with an OpenAPI spec or a GraphQL service. Read-only tools switch on; tools that change data wait for your review.</p>
         <button id="gosys">Connect a system</button></div>
     </div>
+    <p class="muted small">Or start from a file: <button class="link small" id="gofile">import a CSV, Excel or JSON file, a link or a Google Sheet</button>, or <button class="link small" id="golite">connect a SQLite file</button>.</p>
     <div class="note small">${icon("info", 16)}<span>Trying it locally? <code>make northwind-db</code> loads Northwind, then connect <code>postgresql://northwind_reader@127.0.0.1:55432/northwind</code>.</span></div>`;
   $("#go").onclick = () => connectDialog("db");
   $("#gosys").onclick = () => connectDialog("sys");
+  $("#gofile").onclick = () => connectDialog("file");
+  $("#golite").onclick = () => connectDialog("lite");
 }
 
 async function viewHome() {
@@ -191,8 +195,20 @@ async function viewHome() {
 // ---------------------------------------------------------------- connect
 function connectDialog(tab = "db") {
   modal(`<div class="tabs" role="tablist" aria-label="What to connect"><button class="${tab === "db" ? "on" : ""}" data-tab="db" role="tab" aria-selected="${tab === "db"}" aria-controls="pane-db" id="tab-db">${icon("database", 15)}PostgreSQL database</button>
-      <button class="${tab === "sys" ? "on" : ""}" data-tab="sys" role="tab" aria-selected="${tab === "sys"}" aria-controls="pane-sys" id="tab-sys">${icon("plug-zap", 15)}Company system (HTTPS)</button></div>
+      <button class="${tab === "lite" ? "on" : ""}" data-tab="lite" role="tab" aria-selected="${tab === "lite"}" aria-controls="pane-lite" id="tab-lite">${icon("hard-drive", 15)}SQLite file</button>
+      <button class="${tab === "file" ? "on" : ""}" data-tab="file" role="tab" aria-selected="${tab === "file"}" aria-controls="pane-file" id="tab-file">${icon("file-up", 15)}File or link</button>
+      <button class="${tab === "sys" ? "on" : ""}" data-tab="sys" role="tab" aria-selected="${tab === "sys"}" aria-controls="pane-sys" id="tab-sys">${icon("plug-zap", 15)}Company system</button></div>
     <div data-pane="sys" role="tabpanel" id="pane-sys" aria-labelledby="tab-sys" ${tab === "sys" ? "" : "hidden"}>${systemForm()}</div>
+    <div data-pane="lite" role="tabpanel" id="pane-lite" aria-labelledby="tab-lite" ${tab === "lite" ? "" : "hidden"}><h2>Connect a SQLite database file</h2>
+      <p>LinkIQ keeps its own copy, opens it read-only and withholds personal columns, like any database.</p>
+      <form id="qf"><label for="ql">Name</label><input id="ql" name="label" placeholder="Chinook" required autocomplete="off">
+      <label for="qfile">File <span class="faint">(.sqlite, .db; up to 200 MB)</span></label><input type="file" id="qfile" accept=".sqlite,.sqlite3,.db,application/vnd.sqlite3,application/x-sqlite3">
+      <label for="qu">Or a public URL</label><input id="qu" name="url" placeholder="https://example.com/data.sqlite" autocomplete="off" spellcheck="false">
+      <p class="hint">${icon("lock", 13)} The copy is removed with the source. A file from a URL can be refreshed from its Data page.</p>
+      <div class="foot"><button class="primary" type="submit">Connect</button><button type="button" data-close>Cancel</button><span id="qs" class="row"></span></div></form></div>
+    <div data-pane="file" role="tabpanel" id="pane-file" aria-labelledby="tab-file" ${tab === "file" ? "" : "hidden"}><h2>Import a file, link or Google Sheet</h2>
+      <p>A CSV, Excel (.xlsx) or JSON file becomes a dataset table: personal data is found first, then you can ask, search, join and export it.</p>
+      ${fileForm("d")}</div>
     <div data-pane="db" role="tabpanel" id="pane-db" aria-labelledby="tab-db" ${tab === "db" ? "" : "hidden"}><h2>Connect a PostgreSQL database</h2>
       <p>LinkIQ reads the schema and keys, withholds personal columns and runs only read-only transactions.</p>
       <form id="cf"><label for="cl">Name</label><input id="cl" name="label" placeholder="Sales warehouse" required autocomplete="off">
@@ -206,6 +222,20 @@ function connectDialog(tab = "db") {
         $(`[data-pane="${b.dataset.tab}"] input`, bg)?.focus();
       });
       mountSystemForm(bg);
+      mountFileForm(bg, "d", async r => { bg.remove(); S.me = await api("GET", "/api/me"); await switchTo(r.workspace, "data"); });
+      $("#qf", bg).onsubmit = e => {
+        e.preventDefault();
+        const file = $("#qfile", bg).files[0], url = e.target.url.value.trim(), btn = $("#qf button[type=submit]", bg);
+        if (!file && !url) return toast("Choose a SQLite file or paste a URL.");
+        btn.disabled = true; $("#qs", bg).innerHTML = spinner("Reading the file and checking for personal data…");
+        guard(async () => {
+          const body = {label: e.target.label.value, url: file ? null : url, filename: file?.name, content: file ? await fileB64(file) : null};
+          const r = await api("POST", "/api/sqlite", body);
+          bg.remove();
+          toast(`Connected ${r.label}: ${plural(r.tables, "table")}, ${plural(Object.values(r.withheld).flat().length, "personal column")} withheld.`);
+          S.me = await api("GET", "/api/me"); await switchTo(r.id, "ask");
+        }).finally(() => { btn.disabled = false; const s = $("#qs", bg); if (s) s.textContent = ""; });
+      };
       $("#cf", bg).onsubmit = e => {
         e.preventDefault();
         const f = Object.fromEntries(new FormData(e.target)), btn = $("#cf button[type=submit]", bg);
@@ -222,11 +252,49 @@ function connectDialog(tab = "db") {
     });
 }
 
+// A file (CSV, Excel, JSON) or a link (file URL, Google Sheet) as a dataset table (F28). Used in the connect dialog
+// ("d") and on the Datasets page ("p").
+function fileForm(p) {
+  return `<form id="${p}ff"><label for="${p}fn">Name</label><input id="${p}fn" name="name" placeholder="Sales by month" required autocomplete="off">
+    <label for="${p}ffile">File <span class="faint">(.csv, .xlsx, .json; up to 20 MB)</span></label><input type="file" id="${p}ffile" accept=".csv,.xlsx,.json,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    <label for="${p}fu">Or a public file URL or Google Sheet link</label><input id="${p}fu" name="url" placeholder="https://docs.google.com/spreadsheets/d/…" autocomplete="off" spellcheck="false">
+    <div class="row" style="align-items:end"><div class="grow"><label for="${p}fs">Excel sheet <span class="faint">(optional)</span></label><input id="${p}fs" name="sheet" placeholder="first sheet with data" autocomplete="off"></div>
+      <div class="grow"><label for="${p}fk">Key column <span class="faint">(optional)</span></label><input id="${p}fk" name="key" placeholder="id" autocomplete="off"></div></div>
+    <p class="hint">${icon("shield-check", 13)} Google Sheets: share as “Anyone with the link”. Links are fetched over HTTPS and can be refreshed later.</p>
+    <div class="foot"><button class="primary" type="submit">${icon("file-up", 14)}Import</button><span id="${p}fr" class="row"></span></div></form>`;
+}
+
+async function fileB64(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+function mountFileForm(root, p, done) {
+  const form = $(`#${p}ff`, root);
+  form.onsubmit = e => {
+    e.preventDefault();
+    const file = $(`#${p}ffile`, root).files[0], f = Object.fromEntries(new FormData(form)), btn = $("button[type=submit]", form);
+    if (!file && !f.url.trim()) return toast("Choose a file or paste a link.");
+    btn.disabled = true; $(`#${p}fr`, root).innerHTML = spinner(file ? "Importing…" : "Fetching the link…");
+    guard(async () => {
+      const common = {name: f.name, sheet: f.sheet || null, key: f.key || null};
+      const r = file ? await api("POST", "/api/datasets/file", {...common, filename: file.name, content: await fileB64(file)})
+                     : await api("POST", "/api/datasets/url", {...common, url: f.url.trim()});
+      toast(`Imported ${fmtNum(r.dataset?.rows ?? 0)} rows into ${r.label}${r.sheet ? ` (sheet ${r.sheet})` : ""}. It's askable now.`);
+      await done(r);
+    }).finally(() => { btn.disabled = false; const s = $(`#${p}fr`, root); if (s) s.textContent = ""; });
+  };
+}
+
+const SYSTEM_KINDS = {mcp: "MCP server", openapi: "REST API", graphql: "GraphQL service"};
+
 function systemForm() {
   return `<h2>Connect a company system</h2>
-    <p>Use the tools it already has: an <b>MCP server</b> (Streamable HTTP) or a <b>REST API</b> with an OpenAPI 3 spec.</p>
+    <p>Use the tools it already has: an <b>MCP server</b> (Streamable HTTP), a <b>REST API</b> with an OpenAPI 3 spec, or a <b>GraphQL</b> service (each query becomes a tool).</p>
     <form id="sysf"><label for="sl">Name</label><input id="sl" name="label" placeholder="Helpdesk" required autocomplete="off">
-    <label for="sk">Type</label><select id="sk" name="kind"><option value="mcp">MCP server</option><option value="openapi">REST API (OpenAPI spec)</option></select>
+    <label for="sk">Type</label><select id="sk" name="kind"><option value="mcp">MCP server</option><option value="openapi">REST API (OpenAPI spec)</option><option value="graphql">GraphQL endpoint</option></select>
     <label for="su" id="sul">MCP endpoint URL</label><input id="su" name="url" placeholder="https://tools.example.com/mcp" required autocomplete="off" spellcheck="false">
     <div id="sbase" hidden><label for="sb">API base URL <span class="faint">(optional, if the spec doesn't say)</span></label><input id="sb" name="base_url" placeholder="https://api.example.com/v1" spellcheck="false"></div>
     <label for="sa">Authentication</label><select id="sa" name="auth_type"><option value="bearer">Bearer token</option><option value="header">API key header</option><option value="basic">Username and password</option><option value="none">None</option></select>
@@ -242,9 +310,9 @@ function mountSystemForm(bg) {
     basic: `<div class="row" style="align-items:end"><div class="grow"><label for="sn2">Username</label><input id="sn2" name="username" required></div>
       <div class="grow"><label for="sp2">Password</label><input id="sp2" name="password" type="password" autocomplete="off" required></div></div>`, none: ""};
   const sync = () => {
-    const openapi = $("#sk", bg).value === "openapi";
-    $("#sul", bg).textContent = openapi ? "OpenAPI spec URL (JSON)" : "MCP endpoint URL";
-    $("#su", bg).placeholder = openapi ? "https://api.example.com/openapi.json" : "https://tools.example.com/mcp";
+    const kind = $("#sk", bg).value, openapi = kind === "openapi";
+    $("#sul", bg).textContent = {openapi: "OpenAPI spec URL (JSON)", graphql: "GraphQL endpoint URL", mcp: "MCP endpoint URL"}[kind];
+    $("#su", bg).placeholder = {openapi: "https://api.example.com/openapi.json", graphql: "https://api.example.com/graphql", mcp: "https://tools.example.com/mcp"}[kind];
     $("#sbase", bg).hidden = !openapi;
     $("#sauth", bg).innerHTML = authFields[$("#sa", bg).value];
   };
@@ -313,6 +381,17 @@ function traceHtml(trace) {
     t.understood_as ? ` “${esc(t.understood_as)}”` : ""}${t.table ? esc(t.table) : ""}</span><span class="ms">${t.ms != null ? `${t.ms} ms` : ""}</span></div>`).join("")}</div>`;
 }
 
+// F26: an answer from several sources: each step (its source, sub-question, what ran) and how they were combined.
+function stepsHtml(t) {
+  const c = t.combine || {};
+  const how = c.op === "convert" ? `converted ${(c.converted || []).join(", ")} from ${c.from} to ${c.to} at ${c.rate}`
+    : c.op === "union" ? "stacked the rows" : `${c.op} on ${(c.key || []).join(" = ")}${c.matched?.length ? ` (matched ${c.matched.join("; ")})` : ""}`;
+  return `<details open><summary>Steps (${t.steps.length} sources, combined in LinkIQ)</summary><ol class="steps">${t.steps.map(s => `
+    <li><b>${esc(s.id)} · ${esc(s.label)}</b> <q>${esc(s.question)}</q> <span class="muted small">${plural(s.rows, "row")} · ${esc(s.model || "")} · ${fmtNum(s.ms)} ms</span>
+      ${s.sql ? codeBlock(s.sql, {label: "Copy SQL"}) : codeBlock(`${s.call}\n${JSON.stringify(s.tool?.arguments || {}, null, 2)}`, {label: "Copy call"})}</li>`).join("")}
+    <li><b>combine</b> ${esc(how)}</li></ol></details>`;
+}
+
 function turnHtml(t, i) {
   let body = "";
   const kind = t.kind;
@@ -334,15 +413,15 @@ function turnHtml(t, i) {
         ${t.masked?.length ? `<span class="sep"></span><span class="redact" title="Emails, phone numbers and similar spans inside these columns are masked">${icon("eye-off", 11)}${plural(t.masked.length, "column")} masked</span>` : ""}
         ${withheld.length ? `<span class="sep"></span><span class="redact" title="${esc(withheld.join(", "))}">${icon("eye-off", 11)}${plural(withheld.length, "personal column")} withheld</span>` : ""}
       </div>
-      ${t.tool ? `<details><summary>Tool call that ran</summary>${codeBlock(`${t.call}\n${JSON.stringify(t.tool.arguments, null, 2)}`, {label: "Copy call"})}</details>`
+      ${t.steps ? stepsHtml(t) : t.tool ? `<details><summary>Tool call that ran</summary>${codeBlock(`${t.call}\n${JSON.stringify(t.tool.arguments, null, 2)}`, {label: "Copy call"})}</details>`
         : `<details><summary>SQL that ran (read-only)</summary>${codeBlock(t.sql, {label: "Copy SQL"})}</details>`}
       <details><summary>How LinkIQ answered</summary>${traceHtml(t.trace)}</details>
       <div class="actions">
-        ${roleIn(t.workspace) === "owner" && (!t.tool || t.tool.read_only) ? `<button class="small" data-save="${i}">${icon("bookmark", 14)}Save as a tool</button>` : ""}
+        ${roleIn(t.workspace) === "owner" && !t.steps && (!t.tool || t.tool.read_only) ? `<button class="small" data-save="${i}">${icon("bookmark", 14)}Save as a tool</button>` : ""}
         ${t.tool && S.me?.datasets_enabled && S.me?.workspaces.some(w => w.id === t.workspace) ? `<button class="small" data-snap="${i}" title="Save these rows as a dataset table: join it with your databases, ask it, export it">${icon("layers", 14)}Save as dataset</button>` : ""}
         ${t.turn ? `<span class="seg" role="group" aria-label="Export"><button class="small" data-exp="${i}:csv">${icon("download", 14)}CSV</button><button class="small" data-exp="${i}:json">JSON</button><button class="small" data-exp="${i}:md">Report</button></span>`
           : `<button class="small" data-csv="${i}">${icon("download", 14)}Download CSV</button>`}
-        ${t.tool ? "" : `<button class="small" data-good="${i}" title="Mark as right: reused for this question and given to the small LLM as an example">${icon(t.helpful ? "circle-check" : "thumbs-up", 14)}${t.helpful ? "Marked helpful" : "Helpful"}</button>
+        ${t.tool || t.steps ? "" : `<button class="small" data-good="${i}" title="Mark as right: reused for this question and given to the small LLM as an example">${icon(t.helpful ? "circle-check" : "thumbs-up", 14)}${t.helpful ? "Marked helpful" : "Helpful"}</button>
         <button class="small" data-insight="${i}" title="One sentence from the small LLM, shown only if every number in it is in these rows">${icon("sparkle", 14)}Takeaway</button>`}
       </div>
       ${t.insight ? `<div class="insight">${icon("circle-check", 16)}<span>${esc(t.insight)} <span class="small">· every number checked against the rows</span></span></div>` : ""}`;
@@ -527,6 +606,15 @@ function viewSearch() {
 }
 
 // ---------------------------------------------------------------- data
+function sourceLabel(s) {
+  if (!s) return "uploaded CSV";
+  if (s.type === "sheet" || s.type === "url") return `${s.type === "sheet" ? "Google Sheet" : `${(s.format || "file").toUpperCase()} from`} ${s.url}${s.fetched ? `, fetched ${ago(s.fetched)}` : ""}`;
+  if (s.type === "upload") return `uploaded ${(s.format || "csv").toUpperCase()}${s.file ? ` (${s.file})` : ""}${s.sheet ? `, sheet ${s.sheet}` : ""}`;
+  if (s.system) return `snapshot of ${s.label} · ${s.tool}`;
+  return "uploaded CSV";
+}
+const refreshable = w => w.role === "owner" && (["url", "sheet"].includes(w.lineage?.source?.type) || !!w.file?.url);
+
 function viewData() {
   const w = S.wsInfo; if (!w) return;
   if (w.kind === "system") return viewSystem();
@@ -537,7 +625,9 @@ function viewData() {
     <div class="facts"><div><b>${w.tables.length}</b><span>shared tables</span></div><div><b>${fmtNum(rows)}</b><span>rows</span></div>
       <div><b>${withheld}</b><span>personal columns withheld</span></div><div><b>${w.fks.length}</b><span>links between tables</span></div></div>
     ${w.writable ? `<div class="warn">${icon("triangle-alert", 16)}<span>This login can change data. LinkIQ only runs read-only transactions, but a read-only login is safer.</span></div>` : ""}
-    ${w.lineage ? `<div class="note">${icon("git-merge", 16)}<span><b>Lineage:</b> ${esc(w.lineage.kind === "csv" ? "uploaded CSV" : (w.lineage.plan?.inputs || []).map(i => i.source).join(" + "))}</span></div>` : ""}
+    ${w.share ? `<div class="note">${icon("boxes", 16)}<span><b>Shared by ${esc(w.share.from)}</b> under a sharing agreement: only these tables and columns${w.share.rows.length ? `, rows where ${w.share.rows.map(r => `${esc(r.column)} is ${esc(r.values.join(", "))}`).join(" and ")}` : ""}.${w.share.aggregate_only ? ` Totals and groups only: no row listings, and groups under ${w.share.k} rows are left out.` : ""} Search and whole-table export are off.</span></div>` : ""}
+    ${w.lineage ? `<div class="note">${icon("git-merge", 16)}<span><b>Lineage:</b> ${esc(w.lineage.kind === "csv" ? sourceLabel(w.lineage.source) : (w.lineage.plan?.inputs || []).map(i => i.source).join(" + "))}</span>${refreshable(w) ? `<button class="small" id="rfs">${icon("refresh-cw", 14)}Refresh</button>` : ""}</div>` : ""}
+    ${w.file ? `<div class="note">${icon("hard-drive", 16)}<span><b>SQLite file</b>${w.file.name ? ` ${esc(w.file.name)}` : ""}${w.file.url ? ` from <code>${esc(w.file.url)}</code>` : ""} · ${fmtNum(Math.round((w.file.bytes || 0) / 1024))} KB · opened read-only</span>${refreshable(w) ? `<button class="small" id="rfs">${icon("refresh-cw", 14)}Refresh</button>` : ""}</div>` : ""}
     ${w.unlockable.length ? `<div class="card"><h2>Not shared yet</h2><p class="muted small" style="margin-top:4px">These tables appeared after you connected. Share one to make it askable; personal columns are found first.</p>
       <div class="actions">${w.unlockable.map(t => `<button data-unlock="${esc(t)}">${icon("lock", 14)}Share ${esc(t)}</button>`).join("")}</div></div>` : ""}
     <div class="row filterbar datafilter"><label class="sr-only" for="df">Filter tables and columns</label>
@@ -548,10 +638,16 @@ function viewData() {
     <p class="muted" id="dfnone" hidden>No table or column matches. Clear the filter to see all ${plural(w.tables.length, "table")}.</p>
     ${w.tables.map(t => `<div class="card tablecard" id="t-${esc(t.table)}" data-names="${esc([t.table, ...t.columns.map(c => c.name)].join(" ").toLowerCase())}"><div class="row"><h2 class="grow">${esc(t.table)}</h2><span class="muted small num">${t.rows != null ? plural(t.rows, "row") : ""}</span>
       <button class="small ghost" data-askt="${esc(t.table)}">${icon("message-square", 14)}Ask about it</button>
-      <a class="btn small" href="/api/workspaces/${S.ws}/export?table=${encodeURIComponent(t.table)}">${icon("download", 14)}CSV</a></div>
+      ${w.share ? "" : `<a class="btn small" href="/api/workspaces/${S.ws}/export?table=${encodeURIComponent(t.table)}">${icon("download", 14)}CSV</a>`}</div>
       <div class="cols">${t.columns.map(c => `<span class="col ${c.withheld ? "withheld" : c.masked ? "masked" : ""}" title="${esc(c.type)}${c.withheld ? " · personal, withheld" : c.masked ? " · personal details inside are masked" : ""}">${c.withheld ? icon("eye-off", 11) : ""}${esc(c.name)}${/^(text|character varying|character)$/.test(c.type) ? "" : `<span class="t">${esc(c.type.replace("timestamp without time zone", "timestamp").replace("double precision", "double"))}</span>`}</span>`).join("")}</div></div>`).join("")}
     ${w.role === "owner" ? `<div class="card"><h2>Remove ${esc(w.label)}</h2><p class="small muted" style="margin:4px 0 12px">Removes it from LinkIQ for everyone. ${w.kind === "dataset" ? "The dataset's tables are deleted." : "Your database isn't touched."}</p><button class="danger" id="rm">${icon("trash-2", 14)}Remove ${esc(w.label)}</button></div>` : ""}`;
   $$("[data-view2]").forEach(b => b.onclick = () => go(b.dataset.view2));
+  if ($("#rfs")) $("#rfs").onclick = () => guard(async () => {
+    $("#rfs").disabled = true;
+    const r = await api("POST", `/api/workspaces/${S.ws}/refresh`);
+    toast(`Refreshed: ${fmtNum(Object.values(r.rows || {}).reduce((a, b) => a + b, 0))} rows, ${plural(Object.values(r.withheld || {}).flat().length, "personal column")} withheld.`);
+    await loadWorkspace(); render();
+  }).finally(() => { if ($("#rfs")) $("#rfs").disabled = false; });
   $("#df").oninput = e => {
     const q = e.target.value.trim().toLowerCase(); let n = 0;
     $$(".tablecard").forEach(c => { const hit = !q || c.dataset.names.includes(q); c.hidden = !hit; n += hit;
@@ -567,6 +663,78 @@ function viewData() {
     S.ws = S.me.workspaces[0]?.id || null; await loadWorkspace(); go("home"); }); });
   if (S.focusTable) { const el = document.getElementById(`t-${S.focusTable}`); S.focusTable = null;
     if (el) { el.scrollIntoView({block: "center"}); el.classList.add("focus-flash"); setTimeout(() => el.classList.remove("focus-flash"), 1800); } }
+}
+
+// ---------------------------------------------------------------- quality (F27: self-test, glossary, learned)
+const LEARNED_FROM = {selftest: "Self-test", choice: "Clarification choice", helpful: "Marked helpful", "saved tool": "Saved tool", answer: "Reused answer"};
+const OUTCOME = {wrong: ["bad", "Wrong"], asked: ["warn", "Asked back"], error: ["warn", "Couldn't run"], right: ["ok", "Right"]};
+async function viewQuality() {
+  const w = S.wsInfo; if (!w) return;
+  if (w.kind === "system") {
+    $("#view").innerHTML = `${head("Quality", "")}<div class="card empty"><h2>Self-tests cover databases and datasets</h2>
+      <p class="muted">${esc(w.label)} is checked differently: every call's inputs must fit the tool's schema and come from your question.</p></div>`; return;
+  }
+  const owner = w.role === "owner", fresh = ticket();
+  if (!$("#qscore")) $("#view").innerHTML = `${head("Quality", "")}<div class="card">${skeleton()}</div>`;
+  const got = await guard(() => Promise.all([api("GET", `/api/workspaces/${S.ws}/selftest`), api("GET", `/api/workspaces/${S.ws}/glossary`),
+    owner ? api("GET", `/api/workspaces/${S.ws}/learned`) : []]));
+  if (!got || !fresh()) return;
+  const [st, terms, learned] = got, sc = st.score || {};
+  const pct = sc.total ? Math.round(100 * sc.right / sc.total) : 0;
+  const results = (st.results || []).filter(r => r.outcome !== "right").sort((a, b) => (a.outcome === "wrong" ? 0 : 1) - (b.outcome === "wrong" ? 0 : 1));
+  const cols = w.tables.flatMap(t => t.columns.filter(c => !c.withheld && !c.masked).map(c => ({table: t.table, name: c.name, type: c.type})));
+  const score = st.state === "running" ? `<p>${spinner(st.total ? `Testing: ${st.done} of ${st.total} questions…` : "Writing questions from your schema…")}</p>`
+    : st.state === "done" ? `<div class="facts"><div><b>${pct}%</b><span>answered right</span></div><div><b>${sc.right}</b><span>right of ${plural(sc.total, "question")}</span></div>
+        <div><b>${sc.asked + sc.error}</b><span>asked back</span></div><div><b>${sc.wrong}</b><span>wrong</span></div></div>
+        <p class="small muted">Tested ${when(st.finished)} in ${st.seconds} s · ${plural(st.stored, "answer")} kept as verified examples for ${esc(w.label)}${st.cost?.calls ? ` · ${plural(st.cost.calls, "SIE call")}, ${fmtNum(st.cost.credits)} credits` : ""}.</p>`
+    : st.state === "failed" ? `<div class="warn">${icon("triangle-alert", 16)}<span>The last self-test stopped: ${esc(st.note || "unknown error")}</span></div>`
+    : `<p class="muted">Not tested yet.${owner ? " Run the self-test to see how well LinkIQ answers here." : ""}</p>`;
+  $("#view").innerHTML = `${head("Quality", `LinkIQ tests itself on ${esc(w.label)}: it writes questions from your tables and values, asks them the way anyone would, and checks each answer's rows against a plan it built itself. Right answers become examples, so it keeps getting better at this source. Wrong ones are listed here and never kept.`,
+      owner ? `<button class="primary" id="rerun" ${st.state === "running" ? "disabled" : ""}>${icon("refresh-cw", 14)}Run the self-test</button>` : "")}
+    <div class="card" id="qscore"><h2>Self-test</h2>${score}</div>
+    ${owner && results.length ? `<div class="card flush"><div class="cardhead"><h2>Not answered right</h2><p class="small muted" style="margin-top:4px">Asking back is never counted as wrong. A wrong answer often means a word your team uses differently: define it in the glossary below.</p></div>
+      <table><thead><tr><th>Question</th><th>Outcome</th><th>Detail</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+      ${results.map(r => `<tr><td>${esc(r.question)}${r.of ? `<div class="xs faint">rewritten from “${esc(r.of)}”</div>` : ""}</td><td><span class="pill ${OUTCOME[r.outcome][0]}">${OUTCOME[r.outcome][1]}</span></td>
+        <td class="small muted">${esc(r.note || "")}${r.planner ? ` · ${esc(r.planner)}` : ""}</td><td style="text-align:right"><button class="small ghost" data-askq="${esc(r.question)}">${icon("message-square", 14)}Ask</button></td></tr>`).join("")}</tbody></table></div>` : ""}
+    <div class="card flush"><div class="cardhead"><h2>Glossary</h2><p class="small muted" style="margin-top:4px">Your team's own words, as checked plan parts. LinkIQ places them before its general rules, and never answers a question that uses one without it. Suggestions found in your columns start off.</p></div>
+      <table><thead><tr><th>Term</th><th>Means</th><th>From</th><th>Used</th>${owner ? `<th><span class="sr-only">Actions</span></th>` : ""}</tr></thead><tbody>
+      ${terms.map((e, i) => `<tr><td><b>${esc(e.term)}</b>${e.aliases.length ? `<div class="xs faint">also ${esc(e.aliases.join(", "))}</div>` : ""}</td>
+        <td><span class="mono small">${esc(e.kind)}: ${esc(e.meaning)}</span>${e.note ? `<div class="xs faint">${esc(e.note)}</div>` : ""}</td>
+        <td class="small">${e.source === "auto" ? "Found in your columns" : "Owner"}</td>
+        <td>${owner ? `<label class="switch"><input type="checkbox" data-gon="${i}" ${e.active ? "checked" : ""} aria-label="Use ${esc(e.term)}">${e.active ? "On" : "Off"}</label>` : `<span class="pill">${e.active ? "on" : "off"}</span>`}</td>
+        ${owner ? `<td style="text-align:right"><button class="small ghost danger" data-grm="${esc(e.term)}" aria-label="Remove ${esc(e.term)}">${icon("trash-2", 14)}</button></td>` : ""}</tr>`).join("")
+        || `<tr><td colspan="5" class="muted">No terms yet.</td></tr>`}</tbody></table>
+      ${owner ? `<form id="gf" class="cardpad" style="border-top:1px solid var(--line);margin-top:0"><h3 style="margin-top:var(--s-4)">Define a term</h3><div class="row" style="flex-wrap:wrap;align-items:end">
+        <div><label for="gt">Term</label><input id="gt" name="term" required placeholder="active customer" maxlength="40"></div>
+        <div><label for="gk">Kind</label><select id="gk" name="kind"><option value="filter">Filter (which rows)</option><option value="measure">Measure (what to add up)</option><option value="dimension">Grouping</option></select></div>
+        <div class="grow"><label for="gc">Column</label><select id="gc" name="col">${cols.map((c, i) => `<option value="${i}">${esc(c.table.split(".").pop())}.${esc(c.name)}</option>`).join("")}</select></div>
+        <div data-for="filter"><label for="go">Is</label><select id="go" name="op">${["=", "!=", ">", ">=", "<", "<=", "contains"].map(o => `<option>${o}</option>`).join("")}</select></div>
+        <div data-for="filter"><label for="gv">Value</label><input id="gv" name="value" placeholder="1"></div>
+        <div data-for="measure" hidden><label for="gm">As</label><select id="gm" name="mop"><option value="sum">total</option><option value="avg">average</option><option value="count_distinct">distinct count</option><option value="max">highest</option><option value="min">lowest</option></select></div>
+        <button class="primary" type="submit">${icon("plus", 14)}Add term</button></div>
+        <p class="hint">LinkIQ checks the definition against your schema first. Personal and masked columns can't be used.</p></form>` : ""}</div>
+    ${owner ? `<div class="card flush"><div class="cardhead"><h2>Learned here</h2><p class="small muted" style="margin-top:4px">Phrasings LinkIQ reuses for ${esc(w.label)}: readings people picked, answers marked helpful, saved tools, self-test answers, and anything reused. Remove one and it's no longer reused or shown to the small model as an example.</p></div>
+      <table><thead><tr><th>Phrasing</th><th>Learned from</th><th class="num">Reused</th><th>Last used</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+      ${learned.map(r => `<tr><td>${esc(r.question)}</td><td class="small">${esc(LEARNED_FROM[r.source] || r.source)}${r.learned_by ? ` · ${esc(r.learned_by)}` : ""}</td>
+        <td class="num">${r.reused}</td><td class="small muted">${r.last_used ? when(r.last_used) : "–"}</td>
+        <td style="text-align:right"><button class="small ghost danger" data-lrm="${r.id}" aria-label="Forget ${esc(r.question)}">${icon("trash-2", 14)}</button></td></tr>`).join("")
+        || `<tr><td colspan="5" class="muted">Nothing yet. Pick a reading when LinkIQ asks, or mark an answer helpful.</td></tr>`}</tbody></table></div>` : ""}`;
+  $$("[data-askq]").forEach(b => b.onclick = () => { S.prefill = b.dataset.askq; go("ask"); });
+  $("#rerun")?.addEventListener("click", () => guard(async () => { await api("POST", `/api/workspaces/${S.ws}/selftest`); toast("Self-test started."); viewQuality(); }));
+  const putTerm = body => guard(async () => { await api("PUT", `/api/workspaces/${S.ws}/glossary`, body); viewQuality(); });
+  $$("[data-gon]").forEach(b => b.onchange = () => { const e = terms[+b.dataset.gon]; putTerm({entry: {...e, active: b.checked}}); });
+  $$("[data-grm]").forEach(b => b.onclick = async () => { if (await confirmDialog({title: `Remove “${b.dataset.grm}”?`, body: "Questions that use it are planned by the general rules again. Plans remembered for it are forgotten.", action: "Remove term", danger: true})) putTerm({remove: b.dataset.grm}); });
+  $$("[data-lrm]").forEach(b => b.onclick = () => guard(async () => { await api("DELETE", `/api/workspaces/${S.ws}/learned/${b.dataset.lrm}`); toast("Forgotten."); viewQuality(); }));
+  const form = $("#gf");
+  if (form) {
+    const sync = () => $$("[data-for]", form).forEach(el => el.hidden = el.dataset.for !== $("#gk").value);
+    $("#gk").onchange = sync; sync();
+    form.onsubmit = e => { e.preventDefault(); const f = Object.fromEntries(new FormData(form)), c = cols[+f.col];
+      const raw = f.value.trim(), value = raw !== "" && !isNaN(+raw) ? +raw : raw;
+      const definition = f.kind === "filter" ? {table: c.table, column: c.name, op: f.op, value} : f.kind === "measure" ? {table: c.table, column: c.name, op: f.mop} : {table: c.table, column: c.name};
+      putTerm({entry: {term: f.term, kind: f.kind, definition}}); };
+  }
+  if (st.state === "running") setTimeout(() => { if (fresh() && S.view === "quality") viewQuality(); }, 3000);
 }
 
 // ---------------------------------------------------------------- systems
@@ -608,7 +776,7 @@ function resultNotes(r) {
 function viewSystem() {
   const w = S.wsInfo, owner = w.role === "owner", sys = w.system;
   const on = w.tools.filter(t => t.enabled).length, writes = w.tools.filter(t => !t.read_only).length;
-  $("#view").innerHTML = `${head(esc(w.label), `${esc(sys.kind === "mcp" ? "MCP server" : "REST API")} at <code>${esc(sys.url)}</code>${sys.base ? ` · base <code>${esc(sys.base)}</code>` : ""} · ${esc(sys.server || "")} · auth: ${esc(sys.auth)}`,
+  $("#view").innerHTML = `${head(esc(w.label), `${esc(SYSTEM_KINDS[sys.kind] || sys.kind)} at <code>${esc(sys.url)}</code>${sys.base ? ` · base <code>${esc(sys.base)}</code>` : ""} · ${esc(sys.server || "")} · auth: ${esc(sys.auth)}`,
       `${owner ? `<button id="rf">${icon("refresh-cw", 14)}Refresh tools</button>` : ""}<button class="primary" data-view2="ask">${icon("message-square", 15)}Ask ${esc(w.label)}</button>`)}
     <div class="facts"><div><b>${w.tools.length}</b><span>tools offered</span></div><div><b>${on}</b><span>switched on</span></div>
       <div><b>${writes}</b><span>may change data</span></div><div><b>${w.tools.length - writes}</b><span>read-only</span></div></div>
@@ -663,7 +831,7 @@ async function viewDatasets() {
   $("#view").innerHTML = `${head("Datasets", "Combine tables, even across databases, or upload a CSV. Personal columns are never copied, and masked text stays masked. Every dataset is askable like a database.")}
     <div class="card flush"><div class="cardhead"><h2>Your datasets</h2></div>
       ${d.datasets.length ? `<table><thead><tr><th>Name</th><th>Built from</th><th class="num">Rows</th><th>ML-ready</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
-        ${d.datasets.map(x => `<tr><td><b style="font-weight:500">${esc(x.name)}</b></td><td class="small muted">${esc(x.kind === "csv" ? "CSV upload" : (x.plan?.inputs || []).map(i => i.source).join(" + "))}</td>
+        ${d.datasets.map(x => `<tr><td><b style="font-weight:500">${esc(x.name)}</b></td><td class="small muted">${esc(x.kind === "csv" ? sourceLabel(x.source) : (x.plan?.inputs || []).map(i => i.source).join(" + "))}</td>
           <td class="num">${fmtNum(x.rows ?? 0)}</td><td class="small">${(x.prepared || []).map(p => `<span class="pill ok">${esc(p.table.split(".").pop())}</span>`).join(" ") || `<span class="faint">–</span>`}</td>
           <td style="text-align:right;white-space:nowrap"><button class="small" data-open="${x.workspace}">${icon("message-square", 14)}Ask</button> <button class="small" data-prep="${x.workspace}">${icon("sliders-horizontal", 14)}Prepare for ML</button></td></tr>`).join("")}</tbody></table>`
         : `<p class="muted cardpad">None yet. Combine two tables below, or upload a CSV.</p>`}</div>
@@ -680,11 +848,8 @@ async function viewDatasets() {
             </fieldset>`).join("")}
           <div class="actions" style="margin-top:14px"><button type="button" id="pv">${icon("table", 14)}Preview</button><button class="primary" type="submit" disabled id="mk">Build dataset</button></div>
           <div id="mres"></div></form></div>
-      <div class="card"><h2>${icon("file-up", 17)} Upload a CSV</h2><p class="small muted" style="margin:4px 0 6px">Types are inferred; NA, null, ? and blanks count as missing. Up to 20 MB.</p>
-        <form id="uf"><label>Name</label><input name="name" placeholder="Penguins" required>
-          <label>File</label><input type="file" id="file" accept=".csv,text/csv" required>
-          <label>Key column <span class="faint">(optional)</span></label><input name="key" placeholder="id">
-          <div class="actions" style="margin-top:14px"><button class="primary" type="submit">${icon("file-up", 14)}Upload</button></div><div id="ures"></div></form></div>
+      <div class="card"><h2>${icon("file-up", 17)} Import a file or link</h2><p class="small muted" style="margin:4px 0 6px">CSV, Excel or JSON, a public file URL or a Google Sheet. Types are inferred; NA, null, ? and blanks count as missing.</p>
+        ${fileForm("p")}</div>
     </div>`;
   $$("[data-open]").forEach(b => b.onclick = () => guard(() => switchTo(b.dataset.open, "ask")));
   $$("[data-prep]").forEach(b => b.onclick = () => prepDialog(b.dataset.prep, d.datasets.find(x => x.workspace === b.dataset.prep)));
@@ -728,14 +893,7 @@ async function viewDatasets() {
     $("#mres").innerHTML = `<p class="row small muted" style="margin-top:10px">${spinner("Building…")}</p>`;
     const r = await api("POST", "/api/datasets", spec());
     toast(`Built ${r.label || r.workspace}. It's askable now.`); S.me = await api("GET", "/api/me"); viewDatasets(); }, () => { $("#mres").innerHTML = ""; }); };
-  $("#uf").onsubmit = e => { e.preventDefault(); const file = $("#file").files[0]; if (!file) return;
-    guard(async () => {
-      $("#ures").innerHTML = `<p class="row small muted" style="margin-top:10px">${spinner("Importing…")}</p>`;
-      const text = await file.text();
-      const r = await api("POST", "/api/datasets/csv", {name: e.target.name.value, key: e.target.key.value || null, text});
-      $("#ures").innerHTML = `<div class="okbox">Imported ${fmtNum(r.rows ?? r.dataset?.rows ?? 0)} rows. Next: ask it a question, or prepare it for ML.</div>`;
-      S.me = await api("GET", "/api/me"); setTimeout(viewDatasets, 1500);
-    }, () => { $("#ures").innerHTML = ""; }); };
+  mountFileForm(document, "p", async () => { S.me = await api("GET", "/api/me"); viewDatasets(); });
 }
 
 function prepDialog(ws, ds) {
@@ -789,7 +947,7 @@ async function viewTools() {
 
 function viewTeam() {
   const w = S.wsInfo;
-  if (w.role !== "owner") { $("#view").innerHTML = `${head("Team", "")}<div class="card"><p>You're an analyst in ${esc(w.label)}: you can ask, search and export. Owners manage the team.</p></div>`; return; }
+  if (w.role !== "owner") { $("#view").innerHTML = `${head("Team", "")}<div class="card"><p>${w.share ? `${esc(w.label)} is shared with your organization by ${esc(w.share.from)}: you can ask it within their sharing agreement (see Organization).` : `You're an analyst in ${esc(w.label)}: you can ask, search and export.`} Owners manage the team.</p></div>`; return; }
   $("#view").innerHTML = `${head(`Team of ${esc(w.label)}`, "Owners connect, share tables, build datasets and invite. Analysts ask, search and export. Personal columns stay withheld for everyone.")}
     <div class="card"><h2>Invite someone</h2>
     <form id="inv" class="row" style="margin-top:12px"><label class="sr-only" for="ie">Email</label><input id="ie" name="email" type="email" placeholder="colleague@company.com" required class="grow" style="width:auto">
@@ -827,6 +985,120 @@ function scopeModal(email) {
         const values = $("#scv", bg).value.split(",").map(v => v.trim()).filter(Boolean);
         if (values.length) save([{table, column, values}]); };
     });
+}
+
+// ---------------------------------------------------------------- organization and alliances (F25)
+const short = t => esc(String(t).split(".").pop());
+const ruleText = r => [!r.tables ? "every shared table" : r.tables.length === 1 ? `${short(r.tables[0])} only` : `${r.tables.length} tables: ${r.tables.map(short).join(", ")}`,
+  ...Object.entries(r.columns || {}).map(([t, c]) => `${short(t)}: only ${c.map(esc).join(", ")}`),
+  ...(r.rows || []).map(x => `${short(x.table)}.${esc(x.column)} in ${esc(x.values.join(", "))}`),
+  r.aggregate_only ? `totals only, groups of ${r.k}+ rows` : ""].filter(Boolean).join(" · ");
+const orgStatus = s => s === "active" ? `<span class="pill ok">Active</span>` : s === "pending" ? `<span class="pill warn">Invited (link not used yet)</span>` : `<span class="pill">${esc(s)}</span>`;
+
+function inviteLink(el, email, code) {
+  const link = `${location.origin}/#invite=${code}`;
+  el.innerHTML = `<div class="okbox">Send this link to ${esc(email)}. It's shown once and works only when that email signs in.${codeBlock(link, {label: "Copy link"})}<div class="actions"><button data-cp>${icon("copy", 14)}Copy link</button></div></div>`;
+  $("[data-cp]", el).onclick = () => copy(link);
+}
+
+function orgAuditHtml(a) {
+  const credits = rows => rows.length ? rows.map(r => `<tr><td>${esc(r.org_name || "–")}${r.workspace ? `<div class="xs faint">on ${esc(r.workspace)}</div>` : ""}</td><td class="num">${fmtNum(r.calls)}</td><td class="num">${fmtNum(r.credits)}</td><td class="num">$${(r.usd || 0).toFixed(4)}</td></tr>`).join("")
+    : `<tr><td colspan="4" class="muted">No SIE calls yet.</td></tr>`;
+  return `<div class="grid2"><div class="card flush"><div class="cardhead"><h2>Who queries your sources</h2><p class="small muted">Questions, queries and exports on sources your organization owns, by organization.</p></div>
+    <table><thead><tr><th>Organization</th><th class="num">Queries</th><th class="num">Refused</th><th class="num">People</th></tr></thead><tbody>
+    ${a.by_org.map(b => `<tr><td>${esc(b.org_name)}${b.org === a.org.id ? ` <span class="pill">yours</span>` : ""}</td><td class="num">${b.queries}</td><td class="num">${b.refused}</td><td class="num">${b.people}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">No queries yet.</td></tr>`}</tbody></table></div>
+    <div class="card flush"><div class="cardhead"><h2>SIE cost per organization</h2><p class="small muted">Your organization's requests, and other organizations' requests on your sources.</p></div>
+    <table><thead><tr><th>Organization</th><th class="num">Calls</th><th class="num">Credits</th><th class="num">Cost</th></tr></thead><tbody>${credits(a.costs)}</tbody></table></div></div>
+    <div class="card flush"><div class="cardhead"><h2>Recent queries on your sources</h2></div>
+    <table><thead><tr><th>When</th><th>Who</th><th>Source</th><th>What</th></tr></thead><tbody>
+    ${a.events.slice(0, 60).map(e => `<tr><td class="small muted nowrap">${when(e.created)}</td><td>${esc(e.name || "–")}<div class="xs faint">${esc(e.org_name || "no organization")}</div></td><td class="small">${esc(e.label)}</td>
+      <td class="small"><span class="mono">${esc(e.action)}</span> ${e.outcome !== "ok" && e.outcome !== "answer" ? `<span class="pill">${esc(e.outcome)}</span>` : ""} <span class="muted">${esc(e.question || "")}${e.via === "token" ? " · via token" : ""}</span></td></tr>`).join("") || `<tr><td colspan="4" class="muted">Nothing yet.</td></tr>`}</tbody></table></div>`;
+}
+
+async function viewOrg() {
+  $("#view").innerHTML = `${head("Organization", "")}<div class="card">${skeleton()}</div>`;
+  const fresh = ticket();
+  const o = await guard(() => api("GET", "/api/org")); if (!o || !fresh()) return;
+  if (!o.org) {
+    $("#view").innerHTML = `${head("Organization", "Allied companies can share one LinkIQ: each owns its sources and decides what the others see.")}
+      <div class="card"><h2>Create your organization</h2><p class="muted small" style="margin-top:4px">You become its admin: invite colleagues, form an alliance with other companies, and share sources under rules you set. Joining an existing one? Ask its admin for an invite link.</p>
+      <form id="mko" class="row" style="margin-top:12px"><label class="sr-only" for="on">Organization name</label><input id="on" name="name" placeholder="Acme Retail" required class="grow" style="width:auto"><button class="primary" type="submit">${icon("plus", 14)}Create organization</button></form></div>`;
+    $("#mko").onsubmit = e => { e.preventDefault(); guard(async () => { await api("POST", "/api/orgs", {name: $("#on").value}); S.me = await api("GET", "/api/me"); viewOrg(); }); };
+    return;
+  }
+  const admin = o.org.role === "admin";
+  const aud = admin ? await api("GET", "/api/org/audit").catch(() => null) : null; if (!fresh()) return;
+  const mine = S.me.workspaces.filter(w => w.owner && w.kind !== "system");
+  $("#view").innerHTML = `${head(esc(o.org.name), admin ? "You're an admin: invite people, form alliances with other companies, and decide what each one sees of your sources. Limits are applied in SQL on every answer, saved tool, export and MCP call." : "You're a member. Sources other companies share with yours are below; your admins manage the rest.")}
+    ${o.incoming.length ? `<div class="card flush"><div class="cardhead"><h2>Shared with your organization</h2><p class="small muted">Other companies' sources, under their sharing agreements.</p></div>
+      <table><thead><tr><th>Source</th><th>From</th><th>What you see</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+      ${o.incoming.map(s => `<tr><td>${esc(s.label)}</td><td>${esc(s.from)}</td><td class="small">${ruleText(s)}</td><td style="text-align:right">${s.can_read ? `<button class="small" data-open="${esc(s.workspace)}">${icon("message-square", 14)}Ask</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    <div class="grid2">
+      <div class="card flush"><div class="cardhead"><h2>People</h2></div>
+        <table><tbody>${o.members.map(m => `<tr><td>${esc(m.name || m.email)}<div class="xs faint">${esc(m.email)}</div></td><td>${esc(m.role)}</td><td>${orgStatus(m.status)}</td><td style="text-align:right">${admin && m.email !== S.me.email ? `<button class="small ghost danger" data-rmo="${esc(m.email)}">Remove</button>` : ""}</td></tr>`).join("")}</tbody></table>
+        ${admin ? `<form id="oinv" class="row cardpad" style="margin-top:12px"><label class="sr-only" for="oie">Email</label><input id="oie" name="email" type="email" placeholder="colleague@company.com" required class="grow" style="width:auto">
+          <label class="sr-only" for="oir">Role</label><select id="oir" name="role" style="width:auto"><option value="member">Member</option><option value="admin">Admin</option></select><button class="primary" type="submit">${icon("mail", 14)}Invite</button></form><div id="oilink" class="cardpad"></div>` : ""}</div>
+      <div class="card flush"><div class="cardhead"><h2>Sources your organization owns</h2></div>
+        ${o.sources.length ? `<table><tbody>${o.sources.map(s => `<tr><td>${esc(s.label)}</td><td class="small muted">${esc(s.kind)} · owner ${esc(s.owner || "–")}</td></tr>`).join("")}</tbody></table>` : `<p class="muted small cardpad">None yet. Sharing a source adds it.</p>`}
+        ${admin && mine.length ? `<form id="osrc" class="row cardpad" style="margin-top:12px"><label class="sr-only" for="osw">Source</label><select id="osw" class="grow" style="width:auto">${mine.map(w => `<option value="${esc(w.id)}">${esc(w.label)}</option>`).join("")}</select><button type="submit">${icon("plus", 14)}Add to organization</button></form>` : ""}</div>
+    </div>
+    <div class="card flush"><div class="cardhead row"><h2 class="grow">Alliances</h2>${admin ? `<form id="mka" class="row"><label class="sr-only" for="an">Alliance name</label><input id="an" placeholder="Alliance name" required style="width:auto"><button type="submit">${icon("plus", 14)}Create alliance</button></form>` : ""}</div>
+      ${o.alliances.length ? o.alliances.map(a => `<div class="cardpad"><h3>${esc(a.name)}</h3><div class="cols">${a.orgs.map(x => `<span class="col">${esc(x.name)}${admin && (x.id === o.org.id || a.created_by_org === o.org.id) ? ` <button class="link" data-leave="${esc(a.id)}|${esc(x.id)}">${x.id === o.org.id ? "leave" : "remove"}</button>` : ""}</span>`).join("")}
+        ${a.invites.map(i => `<span class="col"><span class="t">invited</span>${esc(i.email)}</span>`).join("")}</div>
+        ${admin ? `<form class="row" data-ainv="${esc(a.id)}" style="margin-top:10px"><label class="sr-only" for="ai-${esc(a.id)}">Admin email of another company</label><input id="ai-${esc(a.id)}" type="email" placeholder="admin@partner-company.com" required class="grow" style="width:auto"><button type="submit">${icon("mail", 14)}Invite a company</button></form><div data-alink="${esc(a.id)}"></div>` : ""}</div>`).join("")
+        : `<p class="muted small cardpad">${admin ? "Create one, then invite another company by its admin's email. It joins when that admin opens the link." : "Your organization isn't in an alliance yet."}</p>`}</div>
+    ${admin ? `<div class="card flush"><div class="cardhead row"><h2 class="grow">What you share</h2>${o.alliances.length && mine.length ? `<button class="primary" id="mks">${icon("plus", 14)}Share a source</button>` : ""}</div>
+      ${o.shares.length ? `<table><thead><tr><th>Source</th><th>With</th><th>Rules</th><th>Expires</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
+      ${o.shares.map(s => `<tr><td>${esc(s.label)}</td><td>${esc(s.org_name || `all of ${s.alliance_name}`)}</td><td class="small">${ruleText(s.rules)}</td><td class="small muted">${s.expires ? esc(new Date(s.expires * 1000).toLocaleString()) : "never"}</td><td>${orgStatus(s.status)}</td>
+        <td style="text-align:right">${s.status === "active" ? `<button class="small ghost danger" data-rvk="${esc(s.id)}">Stop sharing</button>` : ""}</td></tr>`).join("")}</tbody></table>` : `<p class="muted small cardpad">Nothing shared yet.</p>`}</div>` : ""}
+    ${aud ? orgAuditHtml(aud) : ""}`;
+  $$("[data-open]").forEach(b => b.onclick = () => guard(() => switchTo(b.dataset.open, "ask")));
+  $("#oinv")?.addEventListener("submit", e => { e.preventDefault(); guard(async () => { const f = Object.fromEntries(new FormData(e.target));
+    const r = await api("POST", "/api/org/members", f); await viewOrg(); if (r.code) inviteLink($("#oilink"), r.email, r.code); else toast(`${r.email} is now ${r.role}.`); }); });
+  $$("[data-rmo]").forEach(b => b.onclick = async () => { if (await confirmDialog({title: `Remove ${b.dataset.rmo}?`, body: "They leave your organization, and lose what other companies share with it.", action: "Remove person", danger: true}))
+    guard(async () => { await api("DELETE", `/api/org/members/${encodeURIComponent(b.dataset.rmo)}`); viewOrg(); }); });
+  $("#osrc")?.addEventListener("submit", e => { e.preventDefault(); guard(async () => { await api("POST", "/api/org/sources", {workspace: $("#osw").value}); viewOrg(); }); });
+  $("#mka")?.addEventListener("submit", e => { e.preventDefault(); guard(async () => { await api("POST", "/api/alliances", {name: $("#an").value}); viewOrg(); }); });
+  $$("[data-ainv]").forEach(f => f.onsubmit = e => { e.preventDefault(); const id = f.dataset.ainv; guard(async () => {
+    const r = await api("POST", `/api/alliances/${id}/invites`, {email: $("input", f).value}); await viewOrg(); inviteLink($(`[data-alink="${id}"]`), r.email, r.code); }); });
+  $$("[data-leave]").forEach(b => b.onclick = async () => { const [a, org] = b.dataset.leave.split("|");
+    if (await confirmDialog({title: org === o.org.id ? "Leave this alliance?" : "Remove this organization?", body: "Sharing between it and the alliance stops at once.", action: org === o.org.id ? "Leave" : "Remove", danger: true}))
+      guard(async () => { await api("DELETE", `/api/alliances/${a}/orgs/${org}`); viewOrg(); }); });
+  $$("[data-rvk]").forEach(b => b.onclick = async () => { if (await confirmDialog({title: "Stop sharing?", body: "Partners lose access straight away, including exports of earlier answers.", action: "Stop sharing", danger: true}))
+    guard(async () => { await api("DELETE", `/api/shares/${b.dataset.rvk}`); viewOrg(); }); });
+  $("#mks")?.addEventListener("click", () => shareModal(o, mine));
+}
+
+function shareModal(o, mine) {
+  const targets = o.alliances.flatMap(a => [`<option value="${esc(a.id)}|">Everyone in ${esc(a.name)}</option>`,
+    ...a.orgs.filter(x => x.id !== o.org.id).map(x => `<option value="${esc(a.id)}|${esc(x.id)}">${esc(x.name)} only (${esc(a.name)})</option>`)]).join("");
+  modal(`<h2>Share a source</h2><p>Partners ask it like any source. These limits are applied in SQL on every answer, saved tool, export and MCP call; search and whole-table export stay off for them. Personal columns stay withheld whatever you choose.</p>
+    <form id="shf"><label for="shw">Source</label><select id="shw">${mine.map(w => `<option value="${esc(w.id)}">${esc(w.label)}</option>`).join("")}</select>
+    <label for="sha">With</label><select id="sha">${targets}</select>
+    <fieldset style="margin-top:14px"><legend class="small">Tables and columns (untick to withhold)</legend><div id="shcols">${spinner()}</div></fieldset>
+    <label for="shrc">Only rows where (optional)</label><div class="row"><select id="shrc" class="grow" style="width:auto"></select><label class="sr-only" for="shrv">Allowed values</label><input id="shrv" placeholder="values, comma-separated" class="grow" style="width:auto"></div>
+    <label for="shag"><input type="checkbox" id="shag">Totals only: no row listings</label>
+    <label for="shk">Leave out groups with fewer rows than</label><input id="shk" type="number" min="2" max="1000" value="5" style="width:7em">
+    <label for="she">Expires (optional)</label><input id="she" type="date">
+    <div class="foot"><button class="primary" type="submit">Share</button><button type="button" data-close>Cancel</button></div></form>`, bg => {
+    const load = async () => {
+      const info = await api("GET", `/api/workspaces/${$("#shw", bg).value}`);
+      $("#shcols", bg).innerHTML = info.tables.map(t => `<details><summary><input type="checkbox" data-tb="${esc(t.table)}" checked aria-label="Share ${esc(t.table)}">${esc(t.table)}</summary><div class="cols">${t.columns.map(c => c.withheld
+        ? `<span class="col withheld">${icon("eye-off", 11)}${esc(c.name)}</span>` : `<label class="col" style="margin:0"><input type="checkbox" data-cl="${esc(t.table)}|${esc(c.name)}" checked>${esc(c.name)}</label>`).join("")}</div></details>`).join("");
+      $("#shrc", bg).innerHTML = `<option value="">Every row</option>` + info.tables.flatMap(t => t.columns.filter(c => !c.withheld).map(c => `<option value="${esc(t.table)}|${esc(c.name)}">${short(t.table)} · ${esc(c.name)}</option>`)).join("");
+    };
+    $("#shw", bg).onchange = () => guard(load); guard(load);
+    $("#shf", bg).onsubmit = e => { e.preventDefault(); guard(async () => {
+      const tables = $$("[data-tb]", bg).filter(x => x.checked).map(x => x.dataset.tb), columns = {};
+      for (const t of tables) { const boxes = $$("[data-cl]", bg).filter(b => b.dataset.cl.startsWith(`${t}|`)), on = boxes.filter(b => b.checked);
+        if (on.length < boxes.length) columns[t] = on.map(b => b.dataset.cl.split("|")[1]); }
+      const [alliance, org] = $("#sha", bg).value.split("|"), rc = $("#shrc", bg).value;
+      const values = $("#shrv", bg).value.split(",").map(v => v.trim()).filter(Boolean);
+      await api("POST", "/api/shares", {workspace: $("#shw", bg).value, alliance, org: org || null, tables, columns,
+        rows: rc && values.length ? [{table: rc.split("|")[0], column: rc.split("|")[1], values}] : [],
+        aggregate_only: $("#shag", bg).checked, k: Number($("#shk", bg).value) || 5, expires: $("#she", bg).value || null});
+      bg.remove(); toast("Shared. Partners see it on their next request."); viewOrg(); }); };
+  });
 }
 
 async function viewActivity() {

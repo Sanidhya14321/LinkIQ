@@ -36,6 +36,9 @@ MAX = re.compile(r"\b(max(?:imum)?|highest single|largest single|biggest single)
 MIN = re.compile(r"\b(min(?:imum)?|smallest single|lowest single)\b", re.I)
 RANKING = re.compile(r"\b(most|least|highest|lowest|top|best|worst|biggest|largest|smallest|leading)\b", re.I)
 TOP = re.compile(r"\b(top|best|highest|most|largest|biggest)\s+(\d{1,3})\b", re.I)
+LISTING = re.compile(r"^\s*(?:please\s+)?(?:list|show|display|give me|get|fetch|what are|which are)\b", re.I)
+AGGREGATE = re.compile(r"\b(total|sum|average|avg|mean|count|how many|number of|max(?:imum)?|min(?:imum)?|most|least|highest|"
+                       r"lowest|top|bottom|biggest|largest|smallest|by|per|each|over time|trend|revenue|sales)\b", re.I)
 LOW = re.compile(r"\b(least|lowest|fewest|smallest|worst|bottom|cheapest|weakest|slowest)\b", re.I)
 HIGH = re.compile(r"\b(most|highest|top|best|biggest|largest|greatest|leading|strongest|fastest|priciest)\b", re.I)
 BOTTOM = re.compile(r"\b(bottom|worst|lowest|least|smallest)\s+(\d{1,3})\b", re.I)
@@ -98,6 +101,7 @@ class Result:
 class Planner:
     def __init__(self, sie, memory=None):
         self.sie, self.memory = sie, memory
+        self.glossary = None  # callable(ws) -> the workspace's active glossary entries (F27), set by the service
         self._slots: dict[str, str | None] = {}
         self._index: dict[str, tuple[str, list[str], np.ndarray]] = {}
         self._values: dict[str, np.ndarray] = {}
@@ -212,9 +216,16 @@ class Planner:
         return found
 
     # --- step 5: rules --------------------------------------------------------------------------------------------
-    def rules(self, meta: dict, tables: list[str], question: str, filters: list[dict]) -> dict | None:
+    def rules(self, meta: dict, tables: list[str], question: str, filters: list[dict], pins: dict | None = None) -> dict | None:
+        """`pins` (F27, from the workspace glossary): {"measure": {table, op, column} | None, "dims": {phrase: (table,
+        column)}}. A pinned measure decides the measured table and column; a pinned dimension decides what its phrase
+        groups by. Everything else is read by the same rules as any question."""
         sch = Schema(meta)
         q = question.lower()
+        pin = (pins or {}).get("measure")
+        pin_dims = (pins or {}).get("dims") or {}
+        if LISTING.search(q) and not AGGREGATE.search(q):
+            return None  # "list the orders" asks for rows: never a total of a column that merely shares a word
         if LOW.search(q) and HIGH.search(q):
             return None  # "highest and lowest", "best of the worst": two directions, so the LLM or a question decides
         grain = None
@@ -224,6 +235,8 @@ class Planner:
             if not grain and m.group(2):
                 grain = GRAIN_WORDS.get(m.group(2).lower())
         op = "count" if COUNT.search(q) else "avg" if AVG.search(q) else "max" if MAX.search(q) else "min" if MIN.search(q) else "sum"
+        if pin:  # the term's own aggregate, unless the question asks for the average/highest/lowest of it
+            op = pin["op"] if pin["op"] != "sum" or op == "count" else op
         top = TOP.search(q) or BOTTOM.search(q)
         dims_text = [part.strip() for m in BY.finditer(question)
                      for part in re.split(r"\s*(?:,|\band\b)\s*", m.group(1).strip())
@@ -247,15 +260,17 @@ class Planner:
             measure_text = re.split(r"\b(?:by|per|for each|for every|across|in each|where|with)\b", question, flags=re.I)[0]
         if which:
             measure_text = measure_text_override
-        if op == "count" and (m := COUNT.search(q)):  # "how many tracks per genre": count rows of track
+        if op == "count" and not pin and (m := COUNT.search(q)):  # "how many tracks per genre": count rows of track
             noun = [stem(w) for w in words(re.split(r"\b(?:by|per|in|for|with|from|across)\b", q[m.end():])[0])]
         mwords = [stem(w) for w in re.findall(r"[a-z0-9]+", measure_text.lower()) if w not in STOP or w == "total"]
-        if op == "sum" and RANKING.search(q) and not set(mwords) & MONEY_STEMS:
+        if op == "sum" and not pin and RANKING.search(q) and not set(mwords) & MONEY_STEMS:
             # "which country has the most customers": rows of a table are counted, not summed
             tnames = {stem(x) for t in sch.tables for x in t.split(".", 1)[1].split("_")}
             measures = {stem(x) for t in sch.tables for c, k in sch.tables[t].items() if k in NUMERIC and not c.endswith("_id")
                         and c != "id" for x in c.split("_")}
-            if hit := [w for w in mwords if w in tnames and w not in measures]:  # "population" is a measure: sum it
+            named = {stem(c) for t in sch.tables for c, k in sch.tables[t].items() if k in NUMERIC and not c.endswith("_id")
+                     and c != "id" and "_" not in c}  # "by total invoice total": a whole measure column is named
+            if not set(mwords) & named and (hit := [w for w in mwords if w in tnames and w not in measures]):  # "population" is a measure: sum it
                 op, noun = "count", hit
 
         def reachable(base: str) -> list[str]:
@@ -282,6 +297,8 @@ class Planner:
 
         def measure_for(t: str) -> tuple[str, int] | None:
             """Best measure column in table t for the measure words, with a score."""
+            if pin:
+                return (pin["column"], 9) if t == pin["table"] else None
             nums = numeric_cols(t)
             best = None
             for c in nums:
@@ -307,15 +324,23 @@ class Planner:
             return best
 
         def dim_for(base: str, text: str) -> str | None:
+            said = re.sub(r"\s+", " ", text.lower().strip())
+            for phrase, (t, c) in pin_dims.items():  # a glossary dimension: exactly its column, if this table reaches it
+                if re.fullmatch(rf"(?:the\s+)?{re.escape(phrase)}(?:e?s)?", said):
+                    return None if t not in reachable(base) else c if t == base else f"{t}.{c}"
             dw = [stem(w) for w in words(text)]
             if not dw:
                 return None
             best = lexical_dim(base, dw)
             return best or self._semantic_dim(sch, base, text, reachable(base))
 
+        fan_ok = op in ("max", "min") or bool(noun and re.search(r"\b(distinct|unique|different)\b", q))  # count(DISTINCT)
+
         def lexical_dim(base: str, dw: list[str]) -> str | None:
             best, score = None, 0
             for t in reachable(base):
+                if t != base and not fan_ok and any(h[4] for h in sch.path(base, t)):
+                    continue  # reached only through a table it has many of: a sum or count would double count (refused)
                 tname = {stem(w) for w in t.split(".", 1)[1].split("_")}
                 for c, kind in sch.tables[t].items():
                     if c in sch.pii.get(t, set()) or kind in NUMERIC and not c.endswith(("_id", "year")) and c != "title":
@@ -345,7 +370,7 @@ class Planner:
         candidates = []
         ranked = tables + [t for t in sch.tables if t not in tables]
         for base in ranked:
-            measure = ("*", 1) if op == "count" else measure_for(base)
+            measure = measure_for(base) if pin else ("*", 1) if op == "count" else measure_for(base)
             if not measure:
                 continue
             dims = [d for d in (dim_for(base, d) for d in dims_text) if d]
@@ -385,7 +410,7 @@ class Planner:
             compares = []
             for m in COMPARE.finditer(q):
                 raw = [w for w in re.findall(r"[a-z0-9]+", m.group(1).lower()) if w not in ("is", "are", "was", "the", "a", "an")]
-                tries = (["_".join(raw[-2:])] if len(raw) > 1 else []) + raw[-1:]
+                tries = (["_".join(raw[-3:])] if len(raw) > 2 else []) + (["_".join(raw[-2:])] if len(raw) > 1 else []) + raw[-1:]
                 hit = None
                 for want in tries:  # "unit price above 1" -> unit_price; "total above 15" -> total
                     for t in reachable(cand[1]):
@@ -501,10 +526,10 @@ class Planner:
         "limit": {"type": "integer"}}, "required": ["table", "metrics", "group_by", "filters"]}
 
     def llm(self, meta: dict, tables: list[str], question: str, filters: list[dict], problem: str | None,
-            ws: str | None = None, trace: list | None = None) -> dict | None:
+            ws: str | None = None, trace: list | None = None, terms: list | None = None) -> dict | None:
         lines = []
         sch = Schema(meta)
-        context = list(tables[:3])
+        context = list(dict.fromkeys(list(tables[:3]) + [e["definition"]["table"] for e, _, _ in terms or []]))
         for t in sch.tables:  # the sales table, if the shortlist missed it
             cols = sch.tables[t]
             if t not in context and ("quantity" in cols and "unit_price" in cols) and any(sch.reachable(t, x) for x in context):
@@ -523,6 +548,10 @@ class Planner:
                   "year|quarter|month|week|day, or null. To list rows instead of measuring, give columns and leave metrics empty.\n"
                   "Tables:\n" + "\n".join(lines) + ("\nKeys:\n" + "\n".join(fks[:12]) if fks else "")
                   + ("\nKnown filter values: " + "; ".join(f"{f.get('column')}={f['value']}" for f in filters) if filters else ""))
+        if terms:  # F27: this workspace's own words, as the owner defined them
+            from .glossary import describe
+            system += "\nBusiness terms of this database (use exactly these definitions):\n" + "\n".join(
+                f"\"{p}\" = {e['kind']} {describe(e)}" for e, p, _ in terms)
         examples = self.memory.examples(ws, meta, question) if self.memory and ws else []
         if examples:  # F6: verified plans for nearby questions, nearest first
             system += "\nWorked examples (verified):\n" + "\n".join(
@@ -591,7 +620,8 @@ class Planner:
         return sorted(missing)
 
     # --- the whole thing ------------------------------------------------------------------------------------------
-    def plan(self, ws: str, meta: dict, question: str, history: list[dict], unlockable: list[str]) -> Result:
+    def plan(self, ws: str, meta: dict, question: str, history: list[dict], unlockable: list[str], recall: bool = True) -> Result:
+        """`recall=False` skips plan memory (the self-test measures the planner itself, not what it remembers)."""
         res = Result(question=question)
         text = question.strip()
         if WRITE.search(text):
@@ -624,20 +654,30 @@ class Planner:
                                "An owner can add it with one click.")
                 res.trace.append({"step": "unlock", "table": t})
                 return res
-        if self.memory:  # F4: the same question asked before, with the same values
+        terms = []
+        if self.glossary:  # F27: this workspace's own words come first; a remembered plan may predate a term's edit
+            from .glossary import describe, match
+            terms = match(self.glossary(ws), text)
+            if terms:
+                res.trace.append({"step": "glossary", "how": "business terms of this workspace",
+                                  "result": "; ".join(f"{p} = {describe(e)}" for e, p, _ in terms)})
+        if self.memory and recall and not terms:  # F4: the same question asked before, with the same values
             started = time.perf_counter()
             hit = self.memory.recall(ws, meta, text)
             if hit:
                 try:
                     compile_plan(hit["plan"], meta)
                     res.plan, res.planner = hit["plan"], "memory"
-                    res.trace.append({"step": "plan", "how": f"reused from “{hit['question']}” (similarity {hit['similarity']}, SIE encode)",
+                    res.trace.append({"step": "plan", "how": f"reused from “{hit['question']}” (similarity {hit['similarity']}, SIE encode)"
+                                      + (", checked by the self-test" if hit.get("source") == "selftest" else ""),
                                       "ms": round((time.perf_counter() - started) * 1000)})
                     return res
                 except Denied:
                     pass
         tables = self.route(ws, meta, text, res.trace)
         filters = self.filters(meta, tables, text, res.trace, question if res.interpreted else "")
+        if terms:
+            return self._with_terms(ws, meta, tables, text, filters, terms, res)
         plan = self.rules(meta, tables, text, filters)
         problem = None
         if plan and plan.get("_choices"):
@@ -700,6 +740,8 @@ class Planner:
                 compile_plan(plan, meta)
                 if left := self.unplaced(meta, text, plan):
                     raise Denied(422, "unplaced", f"The plan ignores {', '.join(left)}, which the question names.")
+                if not plan.get("metrics") and (COUNT.search(text) or AVG.search(text) or re.search(r"\b(total|sum)\b", text, re.I)):
+                    raise Denied(422, "unplaced", "The question asks for a count or a total, but the plan only lists rows.")
                 res.plan, res.planner = plan, "llm"
                 res.trace.append({"step": "plan", "how": f"small LLM on SIE ({self.sie_model()})",
                                   "ms": round((time.perf_counter() - started) * 1000), "attempt": attempt + 1})
@@ -716,6 +758,109 @@ class Planner:
             options = [o for _, o in sorted(zip(scores, options), key=lambda x: -x[0])]
         res.choices = options[:4]
         return res
+
+    # --- F27: business glossary terms ----------------------------------------------------------------------------------
+    def _with_terms(self, ws: str, meta: dict, tables: list[str], text: str, filters: list[dict], terms: list,
+                    res: Result) -> Result:
+        """A question naming glossary terms: the rules with the terms pinned, else the small LLM told the definitions.
+        Either plan must use every term as defined, or LinkIQ asks back (rule 2)."""
+        pins: dict = {"measure": None, "dims": {}}
+        stripped, extra = text, []
+        for e, phrase, (a, b) in sorted(terms, key=lambda x: -x[2][0]):  # from the end, so earlier spans stay valid
+            d = e["definition"]
+            if e["kind"] == "filter":
+                extra.append({"table": d["table"], "column": d["column"], "op": d["op"], "value": d["value"], "term": e["term"]})
+                stripped = stripped[:a] + " " + stripped[b:]
+            elif e["kind"] == "measure":
+                pins["measure"] = d
+            else:
+                pins["dims"][phrase] = (d["table"], d["column"])
+        spans = [text[a:b].lower() for _, _, (a, b) in terms]
+        kept = [f for f in filters if not any(str(f.get("value")).lower() in s for s in spans)]  # a value inside a term
+        filters = kept + extra
+        stripped = re.sub(r"\s+", " ", stripped).strip()
+        if sum(1 for e, _, _ in terms if e["kind"] == "measure") <= 1:  # two measure terms: the rules don't choose
+            plan = self.rules(meta, tables, stripped, filters, pins)
+            if plan and not plan.get("_choices"):
+                try:
+                    compile_plan(plan, meta)
+                    if self.honours(meta, plan, terms) and not self.unplaced(meta, text, plan):
+                        if pins["measure"]:
+                            name = next(e["term"] for e, _, _ in terms if e["kind"] == "measure")
+                            m = plan["metrics"][0]
+                            prefix = {"sum": "total", "avg": "average"}.get(m["op"], m["op"])
+                            m["as"] = re.sub(r"[^a-z0-9]+", "_", f"{prefix} {name}").strip("_")[:60]
+                        res.plan, res.planner = plan, "glossary"
+                        res.trace.append({"step": "plan", "how": "glossary terms, then rules (no LLM call)"})
+                        return res
+                except Denied as exc:
+                    if exc.code == "personal_data":
+                        res.refusal = exc.message
+                        return res
+        problem = None
+        for attempt in range(2):
+            started = time.perf_counter()
+            plan = self.llm(meta, tables, text, filters, problem, ws, res.trace if attempt == 0 else None, terms)
+            if plan is None:
+                break
+            try:
+                compile_plan(plan, meta)
+                if left := self.unplaced(meta, text, plan):
+                    raise Denied(422, "unplaced", f"The plan ignores {', '.join(left)}, which the question names.")
+                if not plan.get("metrics") and (COUNT.search(text) or AVG.search(text) or re.search(r"\b(total|sum)\b", text, re.I)):
+                    raise Denied(422, "unplaced", "The question asks for a count or a total, but the plan only lists rows.")
+                if not self.honours(meta, plan, terms):
+                    raise Denied(422, "unplaced", "The plan doesn't use the business terms as defined.")
+                res.plan, res.planner = plan, "llm"
+                res.trace.append({"step": "plan", "how": f"small LLM on SIE ({self.sie_model()}), with the glossary",
+                                  "ms": round((time.perf_counter() - started) * 1000), "attempt": attempt + 1})
+                return res
+            except Denied as exc:
+                if exc.code == "personal_data":
+                    res.refusal = exc.message
+                    return res
+                problem = exc.message
+        names = ", ".join(f"“{p}”" for _, p, _ in terms)
+        res.clarify = (f"Your question uses {names} from this workspace's glossary, and I couldn't build an answer that uses "
+                       "it as defined. Could you name the measure and grouping (for example “revenue by year”)?")
+        return res
+
+    @staticmethod
+    def honours(meta: dict, plan: dict, terms: list) -> bool:
+        """Does the plan use every glossary term exactly as defined?"""
+        sch = Schema(meta)
+        base = sch.table(str(plan.get("table") or ""))
+
+        def owner(ref: str) -> tuple[str, str]:
+            parts = str(ref).strip().split(".")
+            if len(parts) > 1:
+                try:
+                    t = sch.table(".".join(parts[:-1]))
+                except Denied:
+                    return ("", parts[-1])
+                return (t if parts[-1] in sch.tables[t] or parts[-1] not in sch.tables[base] else base, parts[-1])
+            if parts[0] in sch.tables[base]:
+                return (base, parts[0])
+            owners = [t for t in sch.tables if parts[0] in sch.tables[t] and sch.reachable(base, t)]
+            return (owners[0] if len(owners) == 1 else "", parts[0])
+
+        for e, _, _ in terms:
+            d = e["definition"]
+            if e["kind"] == "measure":
+                want = sorted(d["column"].split("*")) if d["column"] != "*" else []
+                ok = any((m.get("op") == d["op"] or d["op"] == "sum" and m.get("op") in ("avg", "min", "max")) and
+                         (base == d["table"] if not want else
+                          sorted(owner(f)[1] for f in str(m.get("column") or "").split("*")) == want and
+                          all(owner(f)[0] == d["table"] for f in str(m.get("column") or "").split("*")))
+                         for m in plan.get("metrics") or [])
+            elif e["kind"] == "filter":
+                ok = any(owner(f.get("column") or "") == (d["table"], d["column"]) and f.get("op") == d["op"]
+                         and str(f.get("value")) == str(d["value"]) for f in plan.get("filters") or [])
+            else:
+                ok = any(owner(g) == (d["table"], d["column"]) for g in plan.get("group_by") or [])
+            if not ok:
+                return False
+        return True
 
     @staticmethod
     def sie_model() -> str:

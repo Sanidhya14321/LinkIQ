@@ -9,7 +9,7 @@ import uuid
 
 from .auth import Denied, Who, require
 from .planner import Planner
-from .query import compile_plan, run
+from .query import Policy, compile_plan, run
 from .sie import SIE
 from .store import Store
 from .workspaces import Workspaces
@@ -29,8 +29,21 @@ class Service:
         self.systems = Systems(store, workspaces, sie)
         from .router import Router
         self.router = Router(sie)
+        from .orchestrator import Orchestrator
+        self.orchestrator = Orchestrator(self)
+        from .adapt import SelfTest
+        from .glossary import Glossary
+        self.glossary = Glossary(store)
+        self.planner.glossary = self._terms
+        self.selftest = SelfTest(store, workspaces, self.planner, self.memory, sie, self.glossary)
 
     # --- ask ------------------------------------------------------------------------------------------------------
+    @staticmethod
+    def view(who: Who, ws: str, info: dict) -> dict:
+        """F25: a source another org shares, as its agreement lets this person see it (tables, columns, values)."""
+        p = who.scopes.get(ws)
+        return info | {"meta": p.view(info["meta"])} if isinstance(p, Policy) and info.get("kind") != "system" else info
+
     def _mask(self, ws: str, meta: dict, result: dict) -> dict:
         """Mask personal spans in columns LinkIQ found to carry them (F7), whatever path produced the rows."""
         masked = meta.get("mask", {})
@@ -48,7 +61,7 @@ class Service:
         question = (question or "").strip()
         require(0 < len(question) <= 500, 422, "invalid_question", "Ask a question of up to 500 characters.")
         from . import guard
-        sources = {ws: info for ws in who.roles if (info := self.ws.get(ws))}
+        sources = {ws: self.view(who, ws, info) for ws in who.roles if (info := self.ws.get(ws))}
         routing = None
         if not conversation and not workspace and len(sources) > 1:
             # The guard and the router run side by side (both are SIE calls; routing only embeds and ranks the
@@ -78,6 +91,10 @@ class Service:
             out["trace"].insert(0, {"step": "route", "how": "your choice of source"})
             return out
         require(sources, 404, "no_sources", "Connect a database or a system first.")
+        if len(sources) > 1:  # F26: a question that needs several sources at once gets checked steps and one combine
+            multi = self.orchestrator.answer(who, question, sources, guard_step)
+            if multi is not None:
+                return multi
         from .router import describe_choices
         r = routing or self.router.route(question, sources)
         if "workspace" in r:
@@ -100,7 +117,7 @@ class Service:
             conv = self.store.one("SELECT * FROM conversations WHERE id=? AND user_id=?", (conversation, who.id))
             require(conv and conv["workspace"] == ws, 404, "no_conversation", "That conversation isn't yours or is in another workspace.")
         started = time.perf_counter()
-        w = self.ws.get(ws)
+        w = self.view(who, ws, self.ws.get(ws))
         from . import guard
         blocked, guard_step = (None, guarded) if guarded else guard.check(self.sie, question)  # F21: first
         if blocked:
@@ -122,7 +139,7 @@ class Service:
             r = json.loads(t["response"])
             history.append({"question": r.get("interpreted") or t["question"], "plan": r.get("plan"),
                             "status": "success" if r.get("kind") == "answer" else r.get("kind")})
-        unlockable = self.ws.unlockable(ws) if who.role(ws) else []
+        unlockable = self.ws.unlockable(ws) if who.role(ws) not in (None, "partner") else []
         translated = None
         from .planner import PERSONAL_ASK, WRITE
         if not choice and not WRITE.search(question) and not PERSONAL_ASK.search(question):  # F13: other languages
@@ -139,7 +156,7 @@ class Service:
             compile_plan(choice, w["meta"])
             res = Result(question=question, plan=choice, planner="choice",
                          trace=[{"step": "plan", "how": "your choice (remembered for next time)"}])
-            self.memory.remember(ws, w["meta"], question, choice, verified=True, source="choice")
+            self.memory.remember(ws, w["meta"], question, choice, verified=True, source="choice", by=who.id)
         else:
             if translated and not translated["english"]:
                 from .planner import Result
@@ -172,7 +189,7 @@ class Service:
                         "sources": [{"table": t, "rows": w["meta"]["rows"].get(t)} for t in result["tables"]],
                         "withheld": {t: c for t, c in w["meta"]["pii"].items() if t in result["tables"]}}
             except Denied as exc:
-                out |= {"kind": "refusal" if exc.code == "personal_data" else "clarify", "message": exc.message}
+                out |= {"kind": "refusal" if exc.code in ("personal_data", "aggregate_only") else "clarify", "message": exc.message}
             except Exception as exc:  # database problems are shown, never hidden
                 out |= {"kind": "error", "message": f"The database couldn't run that: {str(exc).splitlines()[0][:200]}"}
         out["ms"] = round((time.perf_counter() - started) * 1000)
@@ -259,7 +276,10 @@ class Service:
         require(who.can_read(row["workspace"]), 403, "no_access", "You no longer have access to that workspace.")
         r = json.loads(row["response"])
         require(r.get("kind") == "answer", 422, "not_an_answer", "Only answers can be exported.")
-        if r.get("plan") and self.ws.get(row["workspace"])["kind"] != "system":
+        if r.get("dag"):  # F26: every step again (stored plans and calls, no model), under today's access
+            fresh = self.orchestrator.rerun(who, r | {"question": row["question"]})
+            r |= {k: fresh[k] for k in ("rows", "columns", "capped", "scope", "steps", "combine", "masked", "withheld")}
+        elif r.get("plan") and self.ws.get(row["workspace"])["kind"] != "system":
             fresh = self.run_plan(who, row["workspace"], dict(r["plan"], limit=1000))
             r |= {k: fresh[k] for k in ("rows", "columns", "sql", "capped", "scope") if k in fresh}
         return r | {"question": row["question"], "created": row["created"], "workspace": row["workspace"]}
@@ -273,7 +293,7 @@ class Service:
             return rows_csv(r.get("columns") or [], r.get("rows") or []), "text/csv", f"{name}.csv"
         if fmt == "json":
             keep = ("question", "interpreted", "workspace", "workspace_label", "columns", "rows", "sql", "call", "sources",
-                    "withheld", "masked", "scope", "capped", "created")
+                    "withheld", "masked", "scope", "capped", "created", "steps", "combine")
             return json.dumps({k: r.get(k) for k in keep}, indent=2, default=str), "application/json", f"{name}.json"
         require(fmt == "md", 422, "bad_format", "Export as csv, json or md.")
         return turn_markdown(r), "text/markdown", f"{name}.md"
@@ -361,7 +381,7 @@ class Service:
     # --- suggestions (SIE rerank) --------------------------------------------------------------------------------
     def suggestions(self, who: Who, ws: str, context: str = "") -> list[str]:
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
-        w = self.ws.get(ws)
+        w = self.view(who, ws, self.ws.get(ws))
         meta = w["meta"]
         if w["kind"] == "system":  # a system's suggestions are its enabled tools
             return [t["title"] for t in meta.get("tools", []) if t.get("enabled")][:6]
@@ -428,10 +448,10 @@ class Service:
     def feedback(self, who: Who, ws: str, question: str, plan: dict, helpful: bool) -> dict:
         """F6: a thumbs-up makes the plan a verified example (and reusable at once by the plan memory)."""
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
-        meta = self.ws.get(ws)["meta"]
-        compile_plan(plan, meta)
+        meta = self.view(who, ws, self.ws.get(ws))["meta"]
+        compile_plan(plan, meta, who.scopes.get(ws))
         if helpful:
-            self.memory.remember(ws, meta, question, plan, verified=True, source="helpful")
+            self.memory.remember(ws, meta, question, plan, verified=True, source="helpful", by=who.id)
         self.store.audit(ws, who.id, "feedback", helpful=helpful, question=question[:120])
         return {"ok": True, "verified": helpful}
 
@@ -456,7 +476,7 @@ class Service:
         from .extras import find_columns
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
         require(self.sie.ready(), 503, "sie_down", "Needs Superlinked SIE (set LINKIQ_SIE_API_KEY, or run make sie).")
-        return find_columns(self.sie, self.ws.get(ws)["meta"], text)
+        return find_columns(self.sie, self.view(who, ws, self.ws.get(ws))["meta"], text)
 
     def values(self, who: Who, ws: str, text: str) -> list[dict]:
         require(not who.scopes.get(ws), 403, "scoped", "Your access covers only some rows here, so this is limited to "
@@ -473,6 +493,8 @@ class Service:
         for side in (left, right):
             ws, table = side.get("ws"), side.get("table")
             require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+            require(not who.scopes.get(ws), 403, "scoped", "Your access covers only some rows or columns there, so join "
+                    "suggestions (which show example values) are off. Ask a question instead.")
             meta = self.ws.get(ws)["meta"]
             require(table in meta["shared"], 404, "no_table", f"{table} isn't shared in {ws}.")
             from .workspaces import hidden
@@ -535,13 +557,16 @@ class Service:
             db.execute("INSERT INTO saved_tools VALUES (?,?,?,?,?,?,?)", (ws, slug, name, question, json.dumps(plan), who.id, time.time()))
         self.store.audit(ws, who.id, "tool.save", name=name)
         if w["kind"] != "system":
-            self.memory.remember(ws, w["meta"], question, plan, verified=True, source="saved tool")
+            self.memory.remember(ws, w["meta"], question, plan, verified=True, source="saved tool", by=who.id)
         return {"slug": slug, "name": name}
 
     def saved_tools(self, who: Who, ws: str) -> list[dict]:
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
-        return [r | {"plan": json.loads(r["plan"])} for r in self.store.all(
+        tools = [r | {"plan": json.loads(r["plan"])} for r in self.store.all(
             "SELECT s.*, u.name AS author FROM saved_tools s LEFT JOIN users u ON u.id=s.created_by WHERE workspace=? ORDER BY s.created DESC", (ws,))]
+        if isinstance(who.scopes.get(ws), Policy):  # F25: only the tools the sharing agreement lets this org run
+            tools = [t for t in tools if self.ws.get(ws)["kind"] != "system" and allowed(t["plan"], self.ws.get(ws)["meta"], who.scopes[ws])]
+        return tools
 
     def set_scope(self, who: Who, ws: str, email: str, rules: list | None) -> dict:
         """F20: an owner limits an analyst to some rows: [{"table", "column", "values"}]; empty clears it."""
@@ -584,6 +609,102 @@ class Service:
             db.execute("DELETE FROM saved_tools WHERE workspace=? AND slug=?", (ws, slug))
         self.store.audit(ws, who.id, "tool.delete", slug=slug)
 
+    # --- F27: LinkIQ adapts to each source (adapt.py, glossary.py) ------------------------------------------------------
+    def _terms(self, ws: str) -> list[dict]:
+        """Active glossary entries for the planner, seeded from the schema the first time a source is asked."""
+        if not self.glossary.seeded(ws):
+            try:
+                w = self.ws.get(ws)
+                if w["kind"] != "system":
+                    self.glossary.seed(ws, w["meta"], self.ws.url(ws))
+            except Exception:  # noqa: BLE001 - seeding is a nicety; asking must not fail on it
+                return []
+        return self.glossary.entries(ws, active_only=True)
+
+    def start_selftest(self, ws: str) -> bool:
+        """After a database or dataset connects (or an owner asks): run the self-test in the background."""
+        w = self.ws.get(ws)
+        if w["kind"] == "system" or not self.selftest.enabled():
+            return False
+        return self.selftest.run_async(ws)
+
+    def selftest_report(self, who: Who, ws: str) -> dict:
+        """The score for everyone who can read the source; the questions and plans behind it for owners."""
+        require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+        out = dict(self.selftest.report(ws))
+        if not who.owns(ws):
+            out.pop("results", None)
+        return out
+
+    def rerun_selftest(self, who: Who, ws: str) -> dict:
+        require(who.owns(ws), 403, "owner_only", "Only the owner runs the self-test.")
+        require(self.ws.get(ws)["kind"] != "system", 422, "not_applicable", "Self-tests cover databases and datasets.")
+        started = self.selftest.run_async(ws)
+        self.store.audit(ws, who.id, "selftest.start")
+        return {"started": started, "state": "running"}
+
+    def glossary_list(self, who: Who, ws: str) -> list[dict]:
+        from .glossary import describe
+        require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+        w = self.ws.get(ws)
+        require(w["kind"] != "system", 422, "not_applicable", "A glossary belongs to a database or dataset.")
+        self._terms(ws)
+        return [e | {"meaning": describe(e)} for e in self.glossary.entries(ws)]
+
+    def glossary_put(self, who: Who, ws: str, data: dict) -> list[dict]:
+        """Owner edits: {"entry": {...}} adds or replaces one term, {"remove": "term"} drops one, {"entries": [...]}
+        replaces the whole glossary. Every entry is compiled first; plans remembered for changed words are dropped."""
+        from .glossary import phrases, validate
+        require(who.owns(ws), 403, "owner_only", "Only owners edit the glossary.")
+        w = self.ws.get(ws)
+        require(w["kind"] != "system", 422, "not_applicable", "A glossary belongs to a database or dataset.")
+        self._terms(ws)
+        old = {e["term"]: e for e in self.glossary.entries(ws)}
+        if isinstance(data.get("entries"), list):
+            require(len(data["entries"]) <= 100, 422, "invalid_term", "Up to 100 terms.")
+            new = [validate(w["meta"], e) for e in data["entries"]]
+            require(len({e["term"] for e in new}) == len(new), 422, "invalid_term", "Each term appears once.")
+            for t in old:
+                self.glossary.remove(ws, t)
+            changed = list(old.values()) + new
+        elif data.get("remove"):
+            gone = old.get(str(data["remove"]).strip().lower())
+            require(gone, 404, "no_term", "That term isn't in the glossary.")
+            self.glossary.remove(ws, gone["term"])
+            new, changed = [], [gone]
+        else:
+            entry = validate(w["meta"], data.get("entry") or {})
+            new, changed = [entry], [entry] + ([old[entry["term"]]] if entry["term"] in old else [])
+        for e in new:
+            self.glossary.put(ws, e, "owner", who.id)
+        dropped = self.memory.forget(ws, phrases=sorted({p for e in changed for p in phrases(e)}))
+        self.store.audit(ws, who.id, "glossary.edit", terms=[e["term"] for e in changed], forgot=dropped)
+        return self.glossary_list(who, ws)
+
+    def learned(self, who: Who, ws: str) -> list[dict]:
+        """What LinkIQ learned here: clarification choices, helpful answers, saved tools, self-test pairs, reuses."""
+        require(who.owns(ws), 403, "owner_only", "Only the owner sees what LinkIQ learned (it shows everyone's questions).")
+        return self.memory.learned(ws, self.ws.get(ws)["meta"])
+
+    def forget_learned(self, who: Who, ws: str, item: int) -> None:
+        require(who.owns(ws), 403, "owner_only", "Only the owner removes what LinkIQ learned.")
+        require(self.memory.forget(ws, ids=[item]) == 1, 404, "not_found", "That item isn't in this workspace.")
+        self.store.audit(ws, who.id, "learned.remove", item=item)
+
+    def drop_adaptation(self, ws: str) -> None:
+        """A removed workspace takes its glossary and self-test report with it."""
+        self.glossary.drop(ws)
+        with self.store.tx() as db:
+            db.execute("DELETE FROM selftest WHERE ws=?", (ws,))
+
+
+def allowed(plan: dict, meta: dict, scope) -> bool:
+    try:
+        compile_plan(plan, meta, scope)
+        return True
+    except Denied:
+        return False
+
 
 def _cell(v) -> str:
     v = "" if v is None else (json.dumps(v, default=str) if isinstance(v, (dict, list)) else str(v))
@@ -619,6 +740,14 @@ def turn_markdown(r: dict, level: int = 1) -> str:
     out += ["", f"**Source:** {r.get('workspace_label') or r.get('workspace')}" + (f" ({src})" if src else "")]
     if r.get("scope"):
         out.append(f"**Your row rules:** {'; '.join(r['scope'])}")
+    for s in r.get("steps") or []:  # F26: an answer from several sources lists every step
+        out += ["", f"**Step {s.get('id')} · {s.get('label')}:** {s.get('question')}"]
+        out += ["", "```sql", s["sql"], "```"] if s.get("sql") else ["", "```", str(s.get("call") or ""), "```"]
+    if r.get("combine"):
+        c = r["combine"]
+        out += ["", f"**Combined:** {c.get('op')} of {c.get('target')} with {c.get('using') or 'every step'}"
+                + (f" on {' = '.join(c['key'])}" if c.get("key") else "")
+                + (f" at {c['rate']:g} ({c.get('from')} → {c.get('to')})" if c.get("rate") else "")]
     if r.get("sql"):
         out += ["", "```sql", r["sql"], "```"]
     elif r.get("call"):

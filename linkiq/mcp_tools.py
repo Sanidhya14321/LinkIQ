@@ -54,8 +54,13 @@ class McpTools:
             if not info:
                 continue
             prefix = slug(info["label"], 16)
+            policy = who.scopes.get(w) if getattr(who.scopes.get(w), "view", None) else None
             if info["kind"] == "system":
                 tools += self._system_tools(w, info, prefix)
+            elif policy:  # F25: another org's source: its agreement's tables and columns; no listings if totals-only
+                viewed = info | {"meta": policy.view(info["meta"])}
+                tools += [] if policy.aggregate_only else self._table_tools(w, viewed, prefix)
+                tools += self._saved_tools(w, info, prefix, policy)
             else:
                 tools += self._table_tools(w, info, prefix)
                 tools += self._saved_tools(w, info, prefix)
@@ -101,8 +106,11 @@ class McpTools:
                         "target": {"kind": "table", "ws": w, "table": table, "columns": names, "filterable": filterable}})
         return out
 
-    def _saved_tools(self, w: str, info: dict, prefix: str) -> list[dict]:
-        rows = self.store.all("SELECT slug, name, question FROM saved_tools WHERE workspace=? ORDER BY created", (w,))
+    def _saved_tools(self, w: str, info: dict, prefix: str, policy=None) -> list[dict]:
+        rows = self.store.all("SELECT slug, name, question, plan FROM saved_tools WHERE workspace=? ORDER BY created", (w,))
+        if policy is not None:
+            from .service import allowed
+            rows = [r for r in rows if allowed(json.loads(r["plan"]), info["meta"], policy)]
         return [{"name": f"{prefix}_{r['slug']}", "title": f"{info['label']}: {r['name']}",
                  "description": f"Saved by the {info['label']} team: \"{r['question']}\". Runs that checked query; "
                                 "personal columns withheld.",

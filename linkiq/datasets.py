@@ -28,6 +28,7 @@ import psycopg
 from psycopg import sql as S
 
 from .auth import require
+from .query import is_sqlite, lite_select, lite_source
 from .workspaces import PII
 
 SENSITIVE_NAME = re.compile(r"(e_?mail|phone|ssn|password|secret|token|birth|address|mobile|passport|aadhaar)", re.I)
@@ -335,7 +336,23 @@ class Datasets:
         names = list(p["kinds"])
         masked = [i for i, c in enumerate(names) if c in self._masked(p["workspace"], p["table"])]
         count = 0
-        with psycopg.connect(self.sources.url(p["workspace"]), connect_timeout=8) as src:
+        url = self.sources.url(p["workspace"])
+        if is_sqlite(url):  # a SQLite file (F28): its rows come through query.py
+            with conn.cursor().copy(S.SQL("COPY {} ({}) FROM STDIN").format(target, S.SQL(", ").join(S.Identifier(c) for c in names))) as copy:
+                batch = []
+                for row in lite_source(url, p, limit):
+                    count += 1
+                    if count > limit:
+                        break
+                    batch.append(row)
+                    if len(batch) >= MASK_BATCH:
+                        for r in self._mask_rows(p["workspace"], p["table"], names, masked, batch):
+                            copy.write_row(r)
+                        batch = []
+                for r in self._mask_rows(p["workspace"], p["table"], names, masked, batch):
+                    copy.write_row(r)
+            return name, count
+        with psycopg.connect(url, connect_timeout=8) as src:
             src.execute("SET TRANSACTION READ ONLY")
             src.execute(S.SQL("SET statement_timeout = {}").format(S.Literal(TIMEOUT_MS)))
             with src.cursor(name="siq_stage") as cur, conn.cursor().copy(
@@ -533,7 +550,8 @@ class Datasets:
             if ws in workspaces and not data.get("removed") and ws in self.sources.settings:
                 out.append({"workspace": ws, "route_id": self.sources.route_id(ws),
                             "name": self.sources.settings[ws].get("label", ws), **{k: data.get(k) for k in (
-                                "kind", "plan", "rows", "table", "schema", "created_at", "joins", "prepared", "csv")}})
+                                "kind", "plan", "rows", "table", "schema", "created_at", "joins", "prepared", "csv")},
+                            "source": {k: v for k, v in (data.get("source") or {}).items() if k != "secret"} or None})
         return sorted(out, key=lambda d: -(d.get("created_at") or 0))
 
     def remove(self, workspace, actor, correlation):
@@ -569,9 +587,8 @@ class Datasets:
         width = max(len(r) for r in rows) if rows else 0
         return [kind([r[i] if i < len(r) else "" for r in rows]) for i in range(width)]
 
-    def import_csv(self, name, text, key, actor, email, correlation, source: dict | None = None) -> dict:
-        self.ensure()
-        require(NAME.fullmatch(name.strip()), 422, "invalid_name", "Name the dataset with 2-40 letters, digits, spaces or dashes.")
+    def _parse_csv(self, text):
+        """(header, rows, column names, column types) of a CSV text."""
         require(len(text.encode()) <= MAX_CSV_BYTES, 413, "too_large", f"CSV files up to {MAX_CSV_BYTES // (1024 * 1024)} MB.")
         sample = text[:4096]
         try:
@@ -591,6 +608,12 @@ class Datasets:
             seen.add(c)
             cols.append(c[:60])
         kinds = self.infer(rows)[:len(cols)] + ["text"] * max(0, len(cols) - len(self.infer(rows)))
+        return header, rows, cols, kinds
+
+    def import_csv(self, name, text, key, actor, email, correlation, source: dict | None = None) -> dict:
+        self.ensure()
+        require(NAME.fullmatch(name.strip()), 422, "invalid_name", "Name the dataset with 2-40 letters, digits, spaces or dashes.")
+        header, rows, cols, kinds = self._parse_csv(text)
         plan_slug = slug(name)
         schema, table = f"ds_{plan_slug}", plan_slug
         require(plan_slug not in self.sources.settings and not self._exists(schema), 409, "dataset_exists",
@@ -598,6 +621,41 @@ class Datasets:
         kname = key or f"{plan_slug}_id"
         require(sql_name(kname), 422, "invalid_spec", "Use a plain key name.")
         natural = kname in cols
+        with self._write() as conn:
+            conn.execute(S.SQL("CREATE SCHEMA {}").format(S.Identifier(schema)))
+            self._load(conn, schema, table, cols, kinds, rows, kname, natural)
+            conn.commit()
+        lineage = {"source": source, "kind": "csv", "csv": {"columns": dict(zip(cols, kinds)), "renamed": {h: c for h, c in zip(header, cols) if h != c}},
+                   "rows": len(rows), "schema": schema, "table": table, "created_at": time.time(), "creator": actor,
+                   "plan": {"name": name, "combine": "csv", "inputs": [], "columns": cols, "key": {"type": "natural" if natural else "surrogate", "columns": [kname]}}}
+        return self._register(name, schema, lineage, actor, email, correlation)
+
+    def replace_csv(self, workspace, text, source: dict | None, actor, correlation) -> dict:
+        """Refresh an imported table (a file URL or Google Sheet, F28) in place: same dataset, workspace, members and
+        key; new rows and, if the file changed shape, new columns. The caller profiles the workspace again."""
+        found = self.lineage(workspace)
+        require(found and not found.get("removed") and found.get("kind") == "csv" and found.get("table"),
+                404, "not_refreshable", "Only datasets imported from a file URL or Google Sheet can be refreshed.")
+        header, rows, cols, kinds = self._parse_csv(text)
+        kname = found["plan"]["key"]["columns"][0]
+        natural = found["plan"]["key"]["type"] == "natural"
+        require(not natural or kname in cols, 422, "key_missing", f"The new file no longer has the key column {kname}.")
+        schema, table = found["schema"], found["table"]
+        with self._write() as conn:
+            conn.execute(S.SQL("DROP TABLE IF EXISTS {}.{} CASCADE").format(S.Identifier(schema), S.Identifier(table)))
+            self._load(conn, schema, table, cols, kinds, rows, kname, natural)
+            conn.commit()
+        with self.store.transaction(SPACE) as conn:
+            rec = self.store.record(conn, SPACE, "datasets", workspace)
+            data = {**rec["data"], "source": source or rec["data"].get("source"), "rows": len(rows), "refreshed_at": time.time(),
+                    "csv": {"columns": dict(zip(cols, kinds)), "renamed": {h: c for h, c in zip(header, cols) if h != c}},
+                    "plan": {**rec["data"]["plan"], "columns": cols}}
+            self.store.put(conn, SPACE, "datasets", workspace, actor, correlation, data, expected_version=rec["version"])
+        return {"workspace": workspace, "rows": len(rows), "columns": cols}
+
+    def _load(self, conn, schema, table, cols, kinds, rows, kname, natural):
+        """Create `schema.table` with the columns and rows, its primary key and read grants (inside the caller's
+        transaction)."""
         def cast(v, k):
             v = (v or "").strip()
             if v.lower() in MISSING:
@@ -607,27 +665,20 @@ class Datasets:
             if k == "numeric":
                 return v.replace(",", "")
             return v
-        with self._write() as conn:
-            conn.execute(S.SQL("CREATE SCHEMA {}").format(S.Identifier(schema)))
-            target = S.SQL("{}.{}").format(S.Identifier(schema), S.Identifier(table))
-            defs = ([] if natural else [S.SQL("{} bigint GENERATED ALWAYS AS IDENTITY").format(S.Identifier(kname))]) + [
-                S.SQL("{} {}").format(S.Identifier(c), S.SQL(k)) for c, k in zip(cols, kinds)]
-            conn.execute(S.SQL("CREATE TABLE {} ({})").format(target, S.SQL(", ").join(defs)))
-            with conn.cursor().copy(S.SQL("COPY {} ({}) FROM STDIN").format(
-                    target, S.SQL(", ").join(S.Identifier(c) for c in cols))) as copy:
-                for r in rows:
-                    copy.write_row([cast(r[i] if i < len(r) else "", k) for i, k in enumerate(kinds)])
-            try:
-                conn.execute(S.SQL("ALTER TABLE {} ADD PRIMARY KEY ({})").format(target, S.Identifier(kname)))
-            except (psycopg.errors.UniqueViolation, psycopg.errors.NotNullViolation):
-                conn.rollback()
-                require(False, 422, "key_not_unique", f"{kname} repeats or is empty, so it can't be the primary key.")
-            self._grant(conn, schema)
-            conn.commit()
-        lineage = {"source": source, "kind": "csv", "csv": {"columns": dict(zip(cols, kinds)), "renamed": {h: c for h, c in zip(header, cols) if h != c}},
-                   "rows": len(rows), "schema": schema, "table": table, "created_at": time.time(), "creator": actor,
-                   "plan": {"name": name, "combine": "csv", "inputs": [], "columns": cols, "key": {"type": "natural" if natural else "surrogate", "columns": [kname]}}}
-        return self._register(name, schema, lineage, actor, email, correlation)
+        target = S.SQL("{}.{}").format(S.Identifier(schema), S.Identifier(table))
+        defs = ([] if natural else [S.SQL("{} bigint GENERATED ALWAYS AS IDENTITY").format(S.Identifier(kname))]) + [
+            S.SQL("{} {}").format(S.Identifier(c), S.SQL(k)) for c, k in zip(cols, kinds)]
+        conn.execute(S.SQL("CREATE TABLE {} ({})").format(target, S.SQL(", ").join(defs)))
+        with conn.cursor().copy(S.SQL("COPY {} ({}) FROM STDIN").format(
+                target, S.SQL(", ").join(S.Identifier(c) for c in cols))) as copy:
+            for r in rows:
+                copy.write_row([cast(r[i] if i < len(r) else "", k) for i, k in enumerate(kinds)])
+        try:
+            conn.execute(S.SQL("ALTER TABLE {} ADD PRIMARY KEY ({})").format(target, S.Identifier(kname)))
+        except (psycopg.errors.UniqueViolation, psycopg.errors.NotNullViolation):
+            conn.rollback()
+            require(False, 422, "key_not_unique", f"{kname} repeats or is empty, so it can't be the primary key.")
+        self._grant(conn, schema)
 
     def export_csv(self, workspace, table, withheld: set[str]):
         """Stream every non-personal column of a table as CSV, with personal spans masked in masked columns."""
@@ -644,6 +695,14 @@ class Datasets:
             w = csv.writer(buf)
             w.writerow(cols)
             yield buf.getvalue()
+            if is_sqlite(url):  # a SQLite file (F28)
+                for batch in lite_select(url, table, cols, MAX_ROWS, MASK_BATCH):
+                    buf.seek(0)
+                    buf.truncate()
+                    for r in self._mask_rows(workspace, table, cols, masked, batch):
+                        w.writerow(["'" + v if isinstance(v, str) and v[:1] in "=+-@\t\r" else _plain(v) for v in r])
+                    yield buf.getvalue()
+                return
             with psycopg.connect(url, connect_timeout=8) as conn:
                 conn.execute("SET TRANSACTION READ ONLY")
                 with conn.cursor(name="siq_export") as cur:

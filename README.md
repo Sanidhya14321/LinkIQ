@@ -75,6 +75,7 @@ guidance and its deterministic detector. The product brief is [PRODUCT.md](PRODU
 | | |
 |---|---|
 | **Systems** | Connect the tools your company already runs: a remote **MCP server** (Streamable HTTP) or a **REST API** with an OpenAPI 3 spec, with a bearer token, API-key header or basic auth (stored encrypted). Ask in plain English: SIE ranks the tools, the small LLM picks one and fills its inputs, and LinkIQ runs it only if the inputs fit the tool's schema and every value comes from your question. Otherwise it shows the filled-in form. Results are tables with personal columns withheld and emails/phones in text masked. See [Company systems](#company-systems-over-https). |
+| **More sources** | Upload a CSV, Excel (.xlsx) or JSON file, or paste a public file URL or a Google Sheet share link: each becomes a dataset table (refreshable from its link). Connect a **SQLite** database file (read-only, same plans compiled for SQLite) or a **GraphQL** service (one read-only tool per query; mutations need an owner and a confirmation). See [F28](docs/FEATURES.md). |
 | **Connect** | Paste a read-only `postgresql://` URL. LinkIQ reads the schema and foreign keys and withholds personal columns, recognising them by name and by what their values look like (GLiNER PII). Emails and phone numbers *inside* free text are masked rather than the whole column being hidden. Columns are typed by meaning (GLiClass), so "revenue by country" finds `amt_usd` and `ctry`. The URL is stored encrypted. |
 | **Ask** | Plain English, follow-ups ("only Brazil", "by year instead", "top 5"), conversations, summaries, answers as text or tables, CSV download. |
 | **Search** | Find rows by meaning ("songs about love") *and* by exact words ("AC/DC", "Op. 27"). Dense and sparse SIE vectors are fused, then reranked by a cross-encoder. The index is stored and updated incrementally, and each hit says how it matched. |
@@ -118,6 +119,13 @@ with their source.
 - **Personal data:** withheld or masked on every path, for every role (unchanged).
 - **Combined knowledge:** merge tables across databases into a dataset (join suggestions matched by meaning), and the
   dataset becomes one more source to ask.
+- **One answer from several sources (F26):** "Northwind revenue by ship country converted from USD to EUR at the
+  latest ECB rate" or "World Bank population in 2020 of the countries Northwind ships to". The small LLM proposes
+  steps (a sub-question per database, a read-only tool call per system) and one combine from a fixed set (`convert`,
+  `join`, `filter`, `union`); LinkIQ checks every step's words against the question, plans each database step with the
+  normal planner under your row rules, grounds every tool input, matches key values across sources ("USA" → "United
+  States", shown) and combines the rows in Python. Anything it can't place, ground or match asks back
+  (`make check-orchestrator`, `eval/orchestrator.json`).
 
 Proven on real data and real public services by `make check-real-world` (21/21, `eval/real_world.json`): World Bank
 and Northwind in Postgres, the European Central Bank's exchange rates (Frankfurter, OpenAPI), the US National Weather
@@ -141,7 +149,7 @@ Every SIE Cloud response reports the credits it charged; LinkIQ adds them up per
 
 Locally (`make sie`) the same models cost nothing per call but need the RAM.
 
-## All 24 Superlinked SIE features
+## All 28 Superlinked SIE features
 
 Every feature runs on **Superlinked SIE** on your own machine, and each is proven end to end by `make check-features`.
 Status and evidence for each one: [docs/FEATURES.md](docs/FEATURES.md).
@@ -172,6 +180,10 @@ Status and evidence for each one: [docs/FEATURES.md](docs/FEATURES.md).
 | F22 | Cost per call and per feature, live balance | SIE Cloud usage | `GET /api/costs`, `eval/costs.json` |
 | F23 | Every source into every feature: an API result saved as a team tool or a dataset (asked, joined, exported, an MCP tool); Swagger 2.0; plain HTTP by allowlist | `extract` + `encode` on the new table | `make check-integration`: live ECB rates (HTTPS) and httpbin (plain HTTP), answers equal the API |
 | F24 | Export any answer (CSV, JSON, Markdown report) or conversation, recomputed under your current access; MCP `export_answer` | none | `make check-integration`, `tests/test_export.py` |
+| F25 | Alliances: companies with admins and members, alliances by one-time invite, sharing agreements (tables, columns, row rules, totals only with small groups hidden, expiry) enforced in the SQL compiler; per-company audit and SIE cost | none (compiler); per-org cost | `make check-alliance` 34/34, `eval/alliance.json` |
+| F26 | One answer from several sources: a validated plan of steps across databases and services, run in parallel, combined by checked operations (convert, join, filter, union) | `chat` (steps) + `encode` (key matching) | `make check-orchestrator` 12/12, 0 wrong, vs SQL and the live ECB API |
+| F27 | Adapts to each source: self-test on connect with an accuracy score, verified examples, business glossary, learning from use | `encode` + `score` + `extract` + `chat` | `make check-adapt` 21/21: Chinook 39/40, World Bank 15/15, Northwind 40/40, 0 wrong |
+| F28 | More sources: Excel, JSON and CSV files or links, Google Sheets, GraphQL services, SQLite database files | `extract` + `encode` (profiling, index) | `make check-connectors` 34/34; Chinook SQLite vs Postgres 28/29, 0 wrong |
 
 ## How a question is answered
 
@@ -426,7 +438,7 @@ web/              vanilla JS modules, no build step: app.js (signed-in app), lan
 
 - [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md): who the product is for, and its visual system
 - [docs/LIMITS.md](docs/LIMITS.md): how far each measure can still improve, with floors and evidence
-- [docs/FEATURES.md](docs/FEATURES.md): the 24 Superlinked SIE features, each with its status and evidence
+- [docs/FEATURES.md](docs/FEATURES.md): the 28 Superlinked SIE features, each with its status and evidence
 - [docs/presenter-script.md](docs/presenter-script.md): the demo script with expected results
 - `scripts/demo_db.sql`: the demo tickets database; `scripts/eval_search.py`: the search recall eval
 - `eval/`: results of every check (`real_data.json`, `real_data_no_sie.json`, `features.json`, `search.json`)

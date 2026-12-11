@@ -163,6 +163,7 @@
       "detail": [
         "workspaces",
         "ask_anything",
+        "export_answer",
         "describe",
         "ask",
         "search",

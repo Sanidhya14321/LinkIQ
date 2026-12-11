@@ -276,10 +276,93 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 ### F24. Export everywhere
 **Status:** done (2026-12-11): `GET /api/turns/{turn}/export?format=csv|json|md`, `GET /api/conversations/{id}/export`,
 MCP `export_answer`; checked in `make check-integration` and `tests/test_export.py`.
+
+### F26. One answer from several sources (cross-source orchestrator)
+**Status:** done (2026-12-11): `make check-orchestrator` 12/12 right, 0 wrong (`eval/orchestrator.json`): 8 cross-source
+answers equal to SQL + the live ECB API (convert, filter, join), 3 questions that must ask back (no source currency, no
+currencies, no year) and a personal-data refusal; plus export, row rules in every step, one-source routing unchanged
+and MCP `ask_anything`; 21 unit tests in `tests/test_orchestrator.py`.
+- **What:** "Northwind revenue by ship country converted from USD to EUR at the latest ECB rate", or "World Bank
+  population in 2020 of the countries Northwind ships to": questions no single source can answer. Ask everything
+  (F19) notices a question that spans two or more sources, splits it into a small DAG of steps (a sub-question to a
+  database or dataset, or a read-only system tool call) and one combine from a fixed set (`join` on a key with a
+  fan-out guard, `convert` a money column by a rate from another step, `filter` by another step's values, `union`),
+  runs independent steps in parallel and combines the rows in Python.
+- **SIE:** `chat` (tool call) proposes the steps; LinkIQ validates them strictly (sources the person can read, every
+  sub-question word from the question or the source's own schema, every part of the question covered). Each database
+  step then goes through the normal planner (encode, rerank, GLiNER, LLM) and `query.compile_plan` with the person's
+  row rules; each system step through `systems.plan` grounding (every argument from the question or from an earlier
+  step's rows). Key values that differ between sources ("USA" / "United States") are matched by rules, then SIE
+  encode (mutual best match, high threshold), and every mapping is shown.
+- **Rules:** models never write SQL; personal columns withheld and masked columns masked in every step; if any step
+  can't be planned or grounded, or any key value can't be matched, LinkIQ asks back: never a partial answer. Without
+  the small LLM it asks which source to use. Every step is a `trace` entry with its model and time.
+- **Build:** `linkiq/orchestrator.py`, hooked into `Service.ask_all` (POST `/api/ask`, MCP `ask_anything`); the answer
+  has `steps` and `combine`, exports re-run every step under current access; `make check-orchestrator`
+  (`eval/orchestrator.json`) on World Bank + Northwind + live ECB rates.
 - **What:** any answer as CSV (all rows up to 1,000, spreadsheet formulas neutralised), JSON (rows, SQL, sources, row
   rules) or a Markdown report (table, SQL, source, your row rules); a whole conversation as a report. Rows are
   recomputed at export time under the person's current access, so a row rule or a revoked share applies to old
   answers too. Only the person who asked can export; every export is audited.
+
+### F25. Alliances: allied companies share one LinkIQ
+**Status:** done (2026-12-11): `make check-alliance`, 34/34 on Chinook + Northwind with three companies (`eval/alliance.json`:
+visibility only inside the alliance, withheld columns never returned on ask/query/export/MCP, totals-only refuses
+listings and leaves out groups under 5 rows equal to SQL `HAVING`, expiry and revocation, per-org audit and SIE cost);
+11 unit tests in `tests/test_alliance.py`.
+- **What:** organizations (companies) with members and org roles (admin, member). Org admins form alliances and invite
+  other orgs by their admin's email (one-time link, accepted only by that email). An org shares one of its sources with
+  the alliance, or with one org in it, under a sharing agreement: which tables, which columns (the rest withheld), row
+  rules, `aggregate_only` (no row listings; only grouped or total measures, and groups under k rows, default 5, are
+  left out in SQL with `HAVING count(*) >= k`), and an optional expiry. Each org admin sees who, from which org,
+  queried its shared sources, and SIE cost per org.
+- **SIE:** none for enforcement (in the compiler, where no model can reach it); per-org attribution of SIE credits.
+- **Build:** migration 4 (`orgs`, `org_members`, `org_sources`, `alliances`, `alliance_orgs`, `shares`, `org_costs`);
+  `linkiq/alliance.py`; `query.Policy` passed as the person's scope, so every path that applies row rules applies the
+  agreement (ask, ask everything, saved tools, MCP manifest and calls, answer export), and paths that cannot (search,
+  value lookups, table export, join suggestions) refuse. Organization page in the app.
+
+### F28. More source kinds: files, links, Google Sheets, GraphQL, SQLite
+**Status:** done (2026-12-11): `make check-connectors`, `eval/connectors.json` (Chinook SQLite file vs the Postgres
+Chinook ground truth, Microsoft's Financial Sample .xlsx, vega-datasets cars JSON, a public Google Sheet,
+countries.trevorblades.com GraphQL); `tests/test_connectors.py`. The 29 Chinook questions of `check_real`, asked of the
+SQLite file: 28 correct, 1 asked back, 0 wrong.
+- **What:** connect more than Postgres and HTTPS tools.
+  - **Files and links:** upload a CSV, Excel (.xlsx) or JSON array, or paste a public file URL or a Google Sheet share
+    link (read as its CSV export). Each becomes a dataset table through the CSV import, so personal-data detection,
+    column types, search, ask, export, joins and generated MCP tools work unchanged. URL imports refresh in place
+    (`POST /api/workspaces/{ws}/refresh`): same workspace, members and row rules, profiled again.
+  - **GraphQL services** (workspace kind `system`): introspection (two shallow queries, for services that cap query
+    depth) gives one read-only tool per Query field; Mutation fields are tools that change data (off until an owner
+    enables them, confirmed on every call). Inputs are the field's arguments as JSON schema; LinkIQ writes the query
+    from the schema (scalar fields, nested objects to depth 2, capped) and sends values only as variables.
+  - **SQLite database files** (uploaded or by URL): a read-only database workspace. `query.py` compiles the same plans
+    with a SQLite dialect (identifiers mapped to the file's own names, `strftime` for date parts, `ROUND`, `LIKE`,
+    bound values); the Postgres SQL is byte-for-byte unchanged. The file is LinkIQ's own copy, opened `mode=ro` with
+    `query_only` and a time limit; a person can never point LinkIQ at a path.
+- **SIE:** every new source goes through the existing connect path: GLiNER PII and GLiClass column types at import, dense
+  + sparse search index, SIE routing (F19), tool routing + LLM tool choice for GraphQL (F17).
+- **Safety:** every URL (and every redirect hop, at most 5) passes `check_url`; sizes are capped (20 MB files,
+  200 MB SQLite); the source URL is stored encrypted and shown without its query string (a Sheet's id is shortened).
+
+### F27. LinkIQ adapts to each source
+**Status:** done (2026-12-11): `make check-adapt` 21/21 on SIE Cloud (`eval/adapt.json`): self-test Chinook 39/40, World Bank 15/15, Northwind 40/40, 0 wrong, every stored pair re-run; two glossary terms fix wrong answers; held-out Northwind 40/41 before and after the self-test, 0 wrong.
+- **What:** every database and dataset gets its own quality loop. (1) A **self-test** on connect (background thread,
+  billed to "self-test (background)"): 30-50 questions written from the source's schema and profiled values (counts
+  and totals by its categories, top-N, by year, in a year, for a value, above a threshold, its glossary terms, plus a
+  few small-LLM paraphrases), each with its intended plan known by construction. Each is asked through the real
+  planner (without plan memory); both plans run read-only and their **rows** are compared: right / asked back /
+  wrong. Right pairs become verified examples (plan reuse and the LLM's worked examples) for exactly that source;
+  wrong ones are listed for the owner and never stored. (2) A **business glossary** per workspace: terms as validated
+  plan fragments (measure, filter, grouping), seeded from the columns (yes/no columns become active filters; money
+  and typed columns become suggestions) and edited by owners. The planner places terms before its general rules; a
+  question that names a term is never answered without it. (3) **Learning from use**: clarification choices and
+  helpful answers are recorded with who taught them; reused phrasings are recorded; the owner can remove any.
+- **API:** `GET/POST /api/workspaces/{ws}/selftest`, `GET/PUT /api/workspaces/{ws}/glossary`,
+  `GET /api/workspaces/{ws}/learned`, `DELETE /api/workspaces/{ws}/learned/{id}`. UI: the **Quality** page.
+- **SIE:** encode + score (routing, examples), extract (filters, slots), chat (paraphrases, LLM tier) per question.
+- **Prove:** `make check-adapt` (`eval/adapt.json`): scores on Chinook, World Bank and Northwind, every stored pair
+  re-run, a glossary term fixing an answer, and held-out Northwind accuracy not dropping after the self-test.
 
 ---
 
@@ -311,5 +394,9 @@ MCP `export_answer`; checked in `make check-integration` and `tests/test_export.
 | F22 | Costs per call and feature | S | SIE Cloud usage |
 | F23 | Every source into every feature | M | extract + encode (re-profiling, index) |
 | F24 | Export everywhere | S | none |
+| F25 | Alliances: organizations, sharing agreements, per-org audit | L | none (SQL compiler); per-org cost |
+| F28 | Files, links, Google Sheets, GraphQL, SQLite | L | extract + encode (profiling, index), chat (tools) |
+
+| F27 | Adapts to each source (self-test, glossary, learning) | L | encode + score + extract + chat |
 
 For a hackathon demo, the highest-impact order is F1 → F4 → F2 → F5 → F9 → F7 → F12.

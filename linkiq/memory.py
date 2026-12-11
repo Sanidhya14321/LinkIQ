@@ -48,22 +48,30 @@ class Memory:
         v = self.sie.safe(self.sie.encode, [text], is_query=True)
         return None if v is None else v[0].astype(np.float32)
 
-    def remember(self, ws: str, meta: dict, question: str, plan: dict, verified: bool = False, source: str = "answer") -> None:
-        vec = self._vec(question)
+    def remember(self, ws: str, meta: dict, question: str, plan: dict, verified: bool = False, source: str = "answer",
+                 by: str | None = None, vec: np.ndarray | None = None) -> bool:
+        """`by`: who taught it (a clarification choice, a thumbs-up); `vec`: the question's vector if already encoded.
+        A person's verified source (choice, helpful, saved tool) takes over a phrasing remembered another way.
+        False when it couldn't be stored (no embedding: SIE is down)."""
+        vec = self._vec(question) if vec is None else vec.astype(np.float32)
         if vec is None:
-            return
+            return False
         key, sig = schema_key(meta), signature(meta, question)
         with self.store.tx() as db:
             row = db.execute("SELECT id, verified FROM plan_memory WHERE ws=? AND schema_key=? AND lower(question)=?",
                              (ws, key, question.lower())).fetchone()
             if row:
-                db.execute("UPDATE plan_memory SET plan=?, verified=max(verified, ?), uses=uses+1, updated=?, vec=?, model=? "
-                           "WHERE id=?", (json.dumps(plan), int(verified), time.time(), vec.tobytes(), self._model(), row[0]))
+                db.execute("UPDATE plan_memory SET plan=?, verified=max(verified, ?), uses=uses+1, updated=?, vec=?, model=?, "
+                           "source=CASE WHEN ? AND (verified=0 OR source='selftest') THEN ? ELSE source END, "
+                           "learned_by=coalesce(?, learned_by) WHERE id=?",
+                           (json.dumps(plan), int(verified), time.time(), vec.tobytes(), self._model(), int(verified), source,
+                            by, row[0]))
             else:
                 db.execute("INSERT INTO plan_memory (ws, schema_key, question, signature, vec, plan, verified, source, uses, "
-                           "updated, model) VALUES (?,?,?,?,?,?,?,?,1,?,?)", (ws, key, question, sig, vec.tobytes(),
-                                                                             json.dumps(plan), int(verified), source,
-                                                                             time.time(), self._model()))
+                           "updated, model, learned_by) VALUES (?,?,?,?,?,?,?,?,1,?,?,?)",
+                           (ws, key, question, sig, vec.tobytes(), json.dumps(plan), int(verified), source, time.time(),
+                            self._model(), by))
+        return True
 
     def verify(self, ws: str, question: str) -> bool:
         with self.store.tx() as db:
@@ -108,9 +116,10 @@ class Memory:
                 best, best_sim = r, sim
         if not best:
             return None
-        with self.store.tx() as db:
-            db.execute("UPDATE plan_memory SET uses=uses+1 WHERE id=?", (best["id"],))
-        return {"plan": json.loads(best["plan"]), "question": best["question"], "similarity": round(best_sim, 3)}
+        with self.store.tx() as db:  # learn from use (F27): a reused phrasing is recorded
+            db.execute("UPDATE plan_memory SET uses=uses+1, reused=reused+1, last_used=? WHERE id=?", (time.time(), best["id"]))
+        return {"plan": json.loads(best["plan"]), "question": best["question"], "similarity": round(best_sim, 3),
+                "source": best.get("source")}
 
     def examples(self, ws: str, meta: dict, question: str, k: int = 3) -> list[dict]:
         rows = self._rows(ws, meta, verified_only=True)
@@ -128,3 +137,32 @@ class Memory:
 
     def all_questions(self, ws: str) -> list[dict]:
         return self.store.all("SELECT question, plan, verified, uses, source FROM plan_memory WHERE ws=?", (ws,))
+
+    # --- what LinkIQ learned per source (F27) --------------------------------------------------------------------------
+    def learned(self, ws: str, meta: dict) -> list[dict]:
+        """Phrasings people taught (clarification choices, helpful answers, saved tools), pairs the self-test verified,
+        and any remembered phrasing that was reused. Only for the current schema."""
+        rows = self.store.all("SELECT p.id, p.question, p.plan, p.source, p.uses, p.reused, p.last_used, p.updated, "
+                              "u.name AS learned_by FROM plan_memory p LEFT JOIN users u ON u.id=p.learned_by "
+                              "WHERE p.ws=? AND p.schema_key=? AND (p.verified=1 OR p.reused>0) "
+                              "ORDER BY coalesce(p.last_used, p.updated) DESC LIMIT 500", (ws, schema_key(meta)))
+        return [r | {"plan": json.loads(r["plan"])} for r in rows]
+
+    def forget(self, ws: str, ids: list[int] | None = None, source: str | None = None,
+               phrases: list[str] | None = None) -> int:
+        """Drop learned rows by id, by source (before a self-test re-run), or whose question names one of `phrases`
+        (a glossary term changed, so plans that read it another way go)."""
+        n = 0
+        with self.store.tx() as db:
+            if ids:
+                n += db.execute(f"DELETE FROM plan_memory WHERE ws=? AND id IN ({','.join('?' * len(ids))})",
+                                (ws, *[int(i) for i in ids])).rowcount
+            if source:
+                n += db.execute("DELETE FROM plan_memory WHERE ws=? AND source=?", (ws, source)).rowcount
+            pats = [re.compile(rf"(?<![a-z0-9]){re.escape(p.lower())}", re.I) for p in phrases or [] if p.strip()]
+            if pats:
+                gone = [r[0] for r in db.execute("SELECT id, question FROM plan_memory WHERE ws=?", (ws,)).fetchall()
+                        if any(p.search(r[1]) for p in pats)]
+                for i in gone:
+                    n += db.execute("DELETE FROM plan_memory WHERE id=?", (i,)).rowcount
+        return n

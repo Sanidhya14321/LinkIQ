@@ -37,7 +37,7 @@ import numpy as np
 
 from .auth import Denied, Who, require
 
-KINDS = {"mcp": "MCP server", "openapi": "OpenAPI (REST) service"}
+KINDS = {"mcp": "MCP server", "openapi": "OpenAPI (REST) service", "graphql": "GraphQL service"}
 AUTH_TYPES = ("none", "bearer", "header", "basic")
 MAX_SYSTEMS = 20
 MAX_TOOLS = 200
@@ -164,18 +164,21 @@ class Http:
         self.client = httpx.Client(timeout=TIMEOUT, follow_redirects=False, transport=transport,
                                    headers={"User-Agent": "LinkIQ (+https://github.com/Sanidhya14321/LinkIQ)"})
 
-    def request(self, method: str, url: str, **kw) -> Reply:
+    def request(self, method: str, url: str, limit: int = MAX_BYTES, redirect: bool = False, **kw) -> Reply:
+        """`redirect=True` hands a 3xx reply back so the caller can check the next address itself (file URLs, F28)."""
         check_url(url)
         try:
             with self.client.stream(method, url, **kw) as r:
                 body = bytearray()
                 for chunk in r.iter_bytes():
                     body += chunk
-                    if len(body) > MAX_BYTES:
-                        raise Denied(502, "too_large", "The system's answer is larger than 2 MB.")
+                    if len(body) > limit:
+                        raise Denied(502, "too_large", f"The answer is larger than {limit // (1024 * 1024)} MB.")
                 reply = Reply(r.status_code, r.headers, bytes(body))
         except httpx.HTTPError as exc:
             raise Denied(502, "system_unreachable", f"Couldn't reach the system ({type(exc).__name__}).") from None
+        if redirect and 300 <= reply.status < 400 and reply.headers.get("location"):
+            return reply
         if 300 <= reply.status < 400:
             raise Denied(502, "redirect", "The system answered with a redirect. LinkIQ doesn't follow redirects: use the final URL.")
         if reply.status in (401, 403):
@@ -397,6 +400,155 @@ def openapi_request(base: str, tool: dict, args: dict) -> tuple[str, str, dict, 
     return tool["call"]["method"], url, query, args.get("body") if tool["call"]["body"] else None
 
 
+# --- GraphQL (F28) -------------------------------------------------------------------------------------------------
+# Introspection reads the schema; every Query field becomes a read-only tool and every Mutation field a tool that changes
+# data (off until an owner enables it, and confirmed on every call). A tool's inputs are the field's arguments as JSON
+# schema; its selection set is the return type's scalar fields plus those of nested objects (depth 2, capped). The query
+# text is written by LinkIQ from the schema, never by a model, and values travel only as GraphQL variables.
+GQL_TYPE = "kind name ofType { kind name ofType { kind name ofType { kind name } } }"  # [Type!]! needs three levels
+# Two small queries instead of the usual deep one: public services cap query depth (countries.trevorblades.com at 7).
+INTROSPECTION = ("query LinkIQIntrospection { __schema { queryType { name } mutationType { name } types { kind name "
+                 "fields { name description isDeprecated args { name defaultValue type { kind } } type { " + GQL_TYPE + " } } "
+                 "inputFields { name description defaultValue type { " + GQL_TYPE + " } } enumValues { name } } } }")
+INTROSPECT_ROOT = ("query LinkIQRoot($name: String!) { __type(name: $name) { fields { name args { name description defaultValue "
+                   "type { " + GQL_TYPE + " } } } } }")
+GQL_SCALARS = {"Int": {"type": "integer"}, "Float": {"type": "number"}, "Boolean": {"type": "boolean"},
+               "String": {"type": "string"}, "ID": {"type": ["string", "integer"]}}
+GQL_NAME = re.compile(r"^[_A-Za-z][_0-9A-Za-z]{0,127}$")
+MAX_SELECTED = 30
+
+
+def _gql_named(ref: dict) -> dict:
+    while isinstance(ref, dict) and ref.get("ofType") and ref.get("kind") in ("NON_NULL", "LIST"):
+        ref = ref["ofType"]
+    return ref or {}
+
+
+def _gql_type_text(ref: dict) -> str:
+    """`[String!]!` from an introspection type reference (names checked, so they can't change the query)."""
+    kind = ref.get("kind")
+    if kind == "NON_NULL":
+        return _gql_type_text(ref.get("ofType") or {}) + "!"
+    if kind == "LIST":
+        return "[" + _gql_type_text(ref.get("ofType") or {}) + "]"
+    name = str(ref.get("name") or "")
+    require(GQL_NAME.fullmatch(name), 422, "invalid_spec", "The GraphQL schema has a type LinkIQ can't read.")
+    return name
+
+
+def _gql_schema(ref: dict, types: dict, depth: int = 0) -> dict:
+    kind = ref.get("kind")
+    if kind == "NON_NULL":
+        return _gql_schema(ref.get("ofType") or {}, types, depth)
+    if kind == "LIST":
+        return {"type": "array", "items": _gql_schema(ref.get("ofType") or {}, types, depth)}
+    t = types.get(ref.get("name")) or {}
+    if kind == "ENUM":
+        return {"type": "string", "enum": [e["name"] for e in t.get("enumValues") or []][:100]}
+    if kind == "INPUT_OBJECT" and depth < 3:
+        fields = (t.get("inputFields") or [])[:40]
+        props = {f["name"]: _gql_schema(f["type"], types, depth + 1) | ({"description": str(f["description"])[:200]} if f.get("description") else {})
+                 for f in fields}
+        return {"type": "object", "properties": props, "additionalProperties": False,
+                "required": [f["name"] for f in fields if (f.get("type") or {}).get("kind") == "NON_NULL" and f.get("defaultValue") is None]}
+    return dict(GQL_SCALARS.get(ref.get("name"), {}))  # custom scalars (DateTime, JSON): any value
+
+
+def _gql_selection(ref: dict, types: dict, depth: int = 0) -> str:
+    """The scalar fields of the return type, then nested objects' scalar fields (depth 2), at most MAX_SELECTED."""
+    t = types.get(_gql_named(ref).get("name")) or {}
+    if t.get("kind") in ("SCALAR", "ENUM"):
+        return ""
+    if t.get("kind") == "UNION":
+        return "{ __typename }"
+    plain, nested = [], []
+    for f in t.get("fields") or []:
+        if f.get("isDeprecated") or not GQL_NAME.fullmatch(str(f.get("name") or "")) or any(
+                (a.get("type") or {}).get("kind") == "NON_NULL" and a.get("defaultValue") is None for a in f.get("args") or []):
+            continue  # fields that need inputs of their own are left out
+        inner = types.get(_gql_named(f.get("type") or {}).get("name")) or {}
+        if inner.get("kind") in ("SCALAR", "ENUM"):
+            plain.append(f["name"])
+        elif depth < 1 and inner.get("kind") in ("OBJECT", "INTERFACE"):
+            nested.append(f)
+    picked = plain[:MAX_SELECTED if depth == 0 else 8]
+    for f in nested:
+        if len(picked) >= MAX_SELECTED:
+            break
+        sub = _gql_selection(f["type"], types, depth + 1)
+        if sub and sub != "{ __typename }":
+            picked.append(f"{f['name']} {sub}")
+    return "{ " + " ".join(picked or ["__typename"]) + " }"
+
+
+def graphql_schema(post) -> dict:
+    """The schema by introspection; `post(body)` sends one GraphQL request and returns its JSON."""
+    reply = post({"query": INTROSPECTION, "operationName": "LinkIQIntrospection"})
+    schema = reply["data"].get("__schema") if isinstance(reply, dict) and isinstance(reply.get("data"), dict) else None
+    require(isinstance(schema, dict), 422, "no_introspection",
+            "That GraphQL service doesn't allow schema introspection, so LinkIQ can't discover its queries.")
+    types = {t.get("name"): t for t in schema.get("types") or [] if isinstance(t, dict)}
+    for root in ("queryType", "mutationType"):
+        name = (schema.get(root) or {}).get("name")
+        if not name or name not in types:
+            continue
+        found = post({"query": INTROSPECT_ROOT, "variables": {"name": name}, "operationName": "LinkIQRoot"})
+        fields = ((found.get("data") or {}).get("__type") or {}).get("fields") or [] if isinstance(found, dict) else []
+        args = {f.get("name"): f.get("args") or [] for f in fields if isinstance(f, dict)}
+        for f in types[name].get("fields") or []:
+            f["args"] = args.get(f.get("name"), [])
+    return schema
+
+
+def graphql_tools(schema: dict) -> list[dict]:
+    """One tool per Query field (read-only) and per Mutation field (changes data)."""
+    types = {t["name"]: t for t in schema.get("types") or [] if isinstance(t, dict) and t.get("name")}
+    tools = []
+    for op, root in (("query", (schema.get("queryType") or {}).get("name")), ("mutation", (schema.get("mutationType") or {}).get("name"))):
+        for f in (types.get(root) or {}).get("fields") or []:
+            if not GQL_NAME.fullmatch(str(f.get("name") or "")) or f.get("isDeprecated") or len(tools) >= MAX_TOOLS:
+                continue
+            args = [a for a in f.get("args") or [] if GQL_NAME.fullmatch(str(a.get("name") or ""))]
+            try:
+                variables = {a["name"]: _gql_type_text(a["type"]) for a in args}
+                selection = _gql_selection(f["type"], types)
+            except Denied:
+                continue
+            props = {a["name"]: _gql_schema(a["type"], types) | ({"description": str(a["description"])[:200]} if a.get("description") else {})
+                     for a in args}
+            required = [a["name"] for a in args if (a.get("type") or {}).get("kind") == "NON_NULL" and a.get("defaultValue") is None]
+            name = f["name"] if op == "query" else f"mutation_{f['name']}"
+            title = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", f["name"]).replace("_", " ").strip().capitalize()
+            tools.append({"name": name, "fn": _fn_name(name), "title": title if op == "query" else f"{title} (change)",
+                          "description": str(f.get("description") or f"GraphQL {op} {f['name']}")[:600],
+                          "input_schema": {"type": "object", "properties": props, "required": required, "additionalProperties": False},
+                          "read_only": op == "query",
+                          "call": {"op": op, "field": f["name"], "variables": variables, "selection": selection}})
+    return tools
+
+
+def graphql_request(tool: dict, args: dict) -> dict:
+    """The request body for one tool call: a query LinkIQ writes from the schema, the inputs as variables."""
+    c = tool["call"]
+    require(c.get("op") in ("query", "mutation") and GQL_NAME.fullmatch(c.get("field") or ""), 422, "invalid_spec", "That tool can't be called.")
+    used = {k: v for k, v in c["variables"].items() if k in args and args[k] is not None}
+    sig = ", ".join(f"${k}: {v}" for k, v in used.items())
+    call = ", ".join(f"{k}: ${k}" for k in used)
+    text = f"{c['op']} LinkIQ{'(' + sig + ')' if sig else ''} {{ {c['field']}{'(' + call + ')' if call else ''} {c['selection']} }}"
+    return {"query": text.replace("  ", " "), "variables": {k: args[k] for k in used}, "operationName": "LinkIQ"}
+
+
+def graphql_data(reply, field: str):
+    """The field's data, or Denied with the service's own error message."""
+    require(isinstance(reply, dict), 502, "bad_reply", "The GraphQL service didn't answer with JSON.")
+    errors = reply.get("errors") or []
+    data = reply["data"].get(field) if isinstance(reply.get("data"), dict) else None
+    if errors and data is None:
+        msg = "; ".join(str(e.get("message") if isinstance(e, dict) else e) for e in errors[:3])
+        raise Denied(502, "tool_error", f"The GraphQL service reported an error: {msg[:300]}")
+    return data
+
+
 # --- results -----------------------------------------------------------------------------------------------------------
 def _flat(obj: dict, prefix: str = "", depth: int = 0) -> dict:
     out = {}
@@ -565,6 +717,10 @@ class Systems:
             server = info.get("serverInfo") or {}
             return {"tools": tools, "base": None, "server": f"{server.get('name', 'MCP server')} {server.get('version', '')}".strip(),
                     "protocol": info.get("protocolVersion")}
+        if kind == "graphql":
+            schema = graphql_schema(lambda body: self.http.request("POST", url, json=body,
+                                                                    headers={**headers, "Accept": "application/json"}).json())
+            return {"tools": graphql_tools(schema), "base": None, "server": f"GraphQL at {urlsplit(url).hostname}"}
         spec = self.http.request("GET", url, headers={**headers, "Accept": "application/json"}).json()
         base, tools = openapi_tools(spec, url, base_url)
         check_url(base)
@@ -576,7 +732,7 @@ class Systems:
     def connect(self, who: Who, label: str, kind: str, url: str, auth: dict | None = None, base_url: str | None = None) -> dict:
         require(who.via == "session", 403, "session_only", "Connect systems from the web app.")
         self.ws.check_label(label or "")
-        require(kind in KINDS, 422, "invalid_kind", "Connect an MCP server or an OpenAPI service.")
+        require(kind in KINDS, 422, "invalid_kind", "Connect an MCP server, an OpenAPI service or a GraphQL service.")
         require(self.ws.count_owned(who, "system") < MAX_SYSTEMS, 409, "too_many", f"Up to {MAX_SYSTEMS} systems per person.")
         url = check_url(url)
         base_url = check_url(base_url) if base_url else None
@@ -656,6 +812,13 @@ class Systems:
                 finally:
                     client.close()
                 ran = f"MCP tools/call {name} at {w['meta']['system']['url']}"
+            elif w["meta"]["system"]["kind"] == "graphql":
+                body = graphql_request(tool, args)
+                data = graphql_data(self.http.request("POST", secret["url"], json=body,
+                                                      headers={**headers, "Accept": "application/json"}).json(), tool["call"]["field"])
+                if isinstance(data, dict):  # one object (country(code: BR)) is one row, not its first nested list
+                    data = [data]
+                ran = f"GraphQL {body['query']} at {w['meta']['system']['url']}"
             else:
                 method, url, query, body = openapi_request(secret["base"], tool, args)
                 reply = self.http.request(method, url, params=query, json=body,

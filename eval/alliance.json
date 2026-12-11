@@ -1,0 +1,385 @@
+{
+  "passed": 34,
+  "total": 34,
+  "checks": [
+    {
+      "check": "three organizations, each with its own source",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "an org invite link doesn't work for another email",
+      "ok": true,
+      "detail": 403
+    },
+    {
+      "check": "an alliance invite link doesn't work for another org's admin",
+      "ok": true,
+      "detail": 403
+    },
+    {
+      "check": "Beta joins the alliance through its admin's link",
+      "ok": true,
+      "detail": {
+        "kind": "alliance",
+        "alliance": "a_931fc29aee83",
+        "label": "Retail d45613",
+        "role": "member (Beta d45613)"
+      }
+    },
+    {
+      "check": "sharing agreements created (columns limited; totals only)",
+      "ok": true,
+      "detail": [
+        {
+          "id": "s_4445bc8b8697",
+          "workspace": "chinook_d45613",
+          "alliance": "a_931fc29aee83",
+          "org": null,
+          "rules": {
+            "tables": [
+              "public.genre",
+              "public.invoice",
+              "public.invoice_line",
+              "public.track"
+            ],
+            "columns": {
+              "public.invoice": [
+                "billing_country",
+                "customer_id",
+                "invoice_date",
+                "invoice_id",
+                "total"
+              ]
+            },
+            "rows": [],
+            "aggregate_only": false,
+            "k": 5
+          },
+          "expires": null
+        },
+        {
+          "id": "s_8fc2ccc446dc",
+          "workspace": "northwind_d45613",
+          "alliance": "a_931fc29aee83",
+          "org": null,
+          "rules": {
+            "tables": [
+              "public.categories",
+              "public.order_details",
+              "public.orders",
+              "public.products"
+            ],
+            "columns": {},
+            "rows": [],
+            "aggregate_only": true,
+            "k": 5
+          },
+          "expires": null
+        }
+      ]
+    },
+    {
+      "check": "Beta and its member Bob see Chinook as partners",
+      "ok": true,
+      "detail": {
+        "acme": {
+          "chinook_d45613": "owner",
+          "northwind_d45613": "partner"
+        },
+        "beta": {
+          "chinook_d45613": "partner",
+          "northwind_d45613": "owner"
+        },
+        "bob": {
+          "chinook_d45613": "partner"
+        },
+        "gamma": {}
+      }
+    },
+    {
+      "check": "Acme sees Northwind as a partner",
+      "ok": true,
+      "detail": {
+        "chinook_d45613": "owner",
+        "northwind_d45613": "partner"
+      }
+    },
+    {
+      "check": "Gamma (outside the alliance) sees neither",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "check": "Gamma is refused on every path",
+      "ok": true,
+      "detail": [
+        403,
+        403,
+        403
+      ]
+    },
+    {
+      "check": "Data page: only shared tables, unshared columns marked withheld",
+      "ok": true,
+      "detail": {
+        "tables": [
+          "public.genre",
+          "public.invoice",
+          "public.invoice_line",
+          "public.track"
+        ],
+        "shown": [
+          "billing_country",
+          "customer_id",
+          "invoice_date",
+          "invoice_id",
+          "total"
+        ]
+      }
+    },
+    {
+      "check": "listing invoices leaves the unshared columns out",
+      "ok": true,
+      "detail": [
+        "invoice_id",
+        "customer_id",
+        "invoice_date",
+        "billing_country",
+        "total"
+      ]
+    },
+    {
+      "check": "asking for an unshared column is refused",
+      "ok": true,
+      "detail": {
+        "error": {
+          "code": "personal_data",
+          "message": "public.invoice.billing_city isn't shared with your organization, so LinkIQ withholds it from every answer."
+        }
+      }
+    },
+    {
+      "check": "grouping by an unshared column is refused",
+      "ok": true,
+      "detail": {
+        "error": {
+          "code": "personal_data",
+          "message": "public.invoice.billing_state isn't shared with your organization, so LinkIQ withholds it from every answer."
+        }
+      }
+    },
+    {
+      "check": "Beta asks Chinook: revenue by billing country equals SQL",
+      "ok": true,
+      "detail": {
+        "kind": "answer",
+        "message": null
+      }
+    },
+    {
+      "check": "a question about an unshared column returns none of it",
+      "ok": true,
+      "detail": {
+        "kind": "answer",
+        "columns": [
+          "billing_country"
+        ]
+      }
+    },
+    {
+      "check": "export of a partner answer has no unshared column",
+      "ok": true,
+      "detail": [
+        "invoice_id,customer_id,invoice_date,billing_country,total"
+      ]
+    },
+    {
+      "check": "MCP: Chinook's invoice tool offers only shared columns",
+      "ok": true,
+      "detail": [
+        "billing_country",
+        "customer_id",
+        "invoice_date",
+        "invoice_id",
+        "total"
+      ]
+    },
+    {
+      "check": "MCP: calling it for an unshared column is refused",
+      "ok": true,
+      "detail": {
+        "error": {
+          "code": "invalid_input",
+          "message": "Choose columns from the tool's list."
+        }
+      }
+    },
+    {
+      "check": "MCP: a call returns rows without unshared columns",
+      "ok": true,
+      "detail": [
+        "invoice_id",
+        "customer_id",
+        "invoice_date",
+        "billing_country",
+        "total"
+      ]
+    },
+    {
+      "check": "search, value lookups and whole-table export are refused for partners",
+      "ok": true,
+      "detail": [
+        403,
+        403,
+        403
+      ]
+    },
+    {
+      "check": "totals-only share: a row listing is refused",
+      "ok": true,
+      "detail": {
+        "error": {
+          "code": "aggregate_only",
+          "message": "This source is shared by Beta d45613; totals only, groups under 5 rows left out: ask for a count, sum or average, overall or by a grouping, not a list of rows."
+        }
+      }
+    },
+    {
+      "check": "totals-only share: max (a single row's value) is refused",
+      "ok": true,
+      "detail": {
+        "error": {
+          "code": "aggregate_only",
+          "message": "This source is shared by Beta d45613; totals only, groups under 5 rows left out: minimum and maximum would show single rows. Ask for a count, sum or average."
+        }
+      }
+    },
+    {
+      "check": "totals-only share: asking for a list is refused in plain words",
+      "ok": true,
+      "detail": "This source is shared by Beta d45613; totals only, groups under 5 rows left out: ask for a count, sum or average, overall or by a grouping, not a list of rows."
+    },
+    {
+      "check": "totals-only share: groups under 5 rows are left out (SQL HAVING), the rest equal SQL",
+      "ok": true,
+      "detail": {
+        "left_out": 8,
+        "returned": 62
+      }
+    },
+    {
+      "check": "totals-only share: Acme asks Northwind in plain English, equal to SQL",
+      "ok": true,
+      "detail": {
+        "kind": "answer",
+        "message": null,
+        "got": 21
+      }
+    },
+    {
+      "check": "totals-only share: no row-listing MCP tools are generated",
+      "ok": true,
+      "detail": [
+        "chinook_d45613_album",
+        "chinook_d45613_artist",
+        "chinook_d45613_customer",
+        "chinook_d45613_employee",
+        "chinook_d45613_genre",
+        "chinook_d45613_invoice",
+        "chinook_d45613_invoice_line",
+        "chinook_d45613_media_type",
+        "chinook_d45613_playlist",
+        "chinook_d45613_playlist_track",
+        "chinook_d45613_track",
+        "chinook_d45613_artist_payouts"
+      ]
+    },
+    {
+      "check": "ask everything reaches the partner source (answer or offered)",
+      "ok": true,
+      "detail": {
+        "kind": "answer",
+        "workspace": "chinook_d45613",
+        "message": null
+      }
+    },
+    {
+      "check": "Acme's audit shows Beta's queries on Chinook, with Beta's org",
+      "ok": true,
+      "detail": {
+        "events": 8
+      }
+    },
+    {
+      "check": "Acme's audit counts queries per org",
+      "ok": true,
+      "detail": [
+        {
+          "org": "o_dac2490f6765",
+          "org_name": "Beta d45613",
+          "queries": 8,
+          "refused": 0,
+          "people": 1
+        }
+      ]
+    },
+    {
+      "check": "Beta's audit shows Acme's questions on Northwind",
+      "ok": true,
+      "detail": 3
+    },
+    {
+      "check": "a member who isn't an admin can't open the audit",
+      "ok": true,
+      "detail": 403
+    },
+    {
+      "check": "SIE cost per org (when SIE ran)",
+      "ok": true,
+      "detail": {
+        "costs": [
+          {
+            "org": "o_dac2490f6765",
+            "org_name": "Beta d45613",
+            "calls": 39,
+            "credits": 158.0,
+            "usd": 0.00158
+          },
+          {
+            "org": "o_7bd95ee758a9",
+            "org_name": "Acme d45613",
+            "calls": 20,
+            "credits": 76.0,
+            "usd": 0.00076
+          }
+        ],
+        "on_sources": [
+          {
+            "org": "o_dac2490f6765",
+            "org_name": "Beta d45613",
+            "workspace": "chinook_d45613",
+            "calls": 39,
+            "credits": 158.0,
+            "usd": 0.00158
+          }
+        ]
+      }
+    },
+    {
+      "check": "expiry: the share works until it expires, then access stops everywhere",
+      "ok": true,
+      "detail": {
+        "before": true,
+        "after": false,
+        "status": 403
+      }
+    },
+    {
+      "check": "revoking: Northwind leaves Acme's sources",
+      "ok": true,
+      "detail": null
+    }
+  ],
+  "ran": "2026-12-11 13:37"
+}

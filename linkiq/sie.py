@@ -127,6 +127,7 @@ class SIE:
         self.account_error: str | None = None  # set when the hosted account refuses (credits, key)
         self.models = default_models(self.cloud)
         self._ready: dict[str, tuple[float, bool]] = {}
+        self._seen_ok: dict[str, float] = {}
         self._lock = threading.Lock()
         self.stats = defaultdict(int)
         self.timings: dict[str, deque] = defaultdict(lambda: deque(maxlen=500))
@@ -146,12 +147,19 @@ class SIE:
                 return hit[1]
         try:
             if self.cloud:  # the hosted gateway has no /readyz: an authorised model list means it is reachable
-                ok = self.account_error is None and self.http.get(f"{base}/v1/models", timeout=8, headers=self._auth(base)).status_code == 200
+                ok = self.account_error is None and self.http.get(f"{base}/v1/models", timeout=20, headers=self._auth(base)).status_code == 200
             else:
                 ok = self.http.get(f"{base}/readyz", timeout=1.5).text.strip() == "ok"
         except httpx.HTTPError:
             ok = False
         with self._lock:
+            seen = self._seen_ok.get(base, 0.0)
+            if ok:
+                self._seen_ok[base] = time.monotonic()
+            elif self.cloud and self.account_error is None and time.monotonic() - seen < 180:
+                # a slow or failed probe of a hosted gateway that answered in the last 3 minutes: keep it up. Each call
+                # still has its own fallback (safe()), so a real outage degrades call by call instead of all at once.
+                ok = True
             self._ready[base] = (time.monotonic(), ok)
         return ok
 

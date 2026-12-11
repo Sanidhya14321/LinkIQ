@@ -24,7 +24,10 @@ from pathlib import Path
 from fastapi import Body, Depends, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
+from . import connectors
+from .alliance import BILL, Alliances
 from .auth import Auth, Denied, Who, require
 from .datasets import Datasets, python_recipe
 from .glue import Ledger, Sources
@@ -47,6 +50,9 @@ service = Service(store, workspaces, sie)
 mcp_tools = McpTools(store, workspaces, service, sie)
 datasets = Datasets(Sources(workspaces), Ledger(store), None, url=os.environ.get("LINKIQ_DATASETS_URL", ""))
 datasets.sie = sie
+alliances = Alliances(store, workspaces)
+files = connectors.Files(STATE)
+http = connectors.Http()
 
 app = FastAPI(title="LinkIQ", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
@@ -68,12 +74,13 @@ async def crashed(_req: Request, exc: Exception):
 FEATURES = [  # route -> the feature its SIE calls are billed to (first match wins)
     (r"^/api/workspaces/[^/]+/ask$", "ask (questions and follow-ups)"), (r"^/api/ask$", "ask everything"),
     (r"^/api/workspaces/[^/]+/search", "search"), (r"^/api/workspaces$", "connect a database (profiling, PII, types)"),
-    (r"^/api/systems$", "connect a system"), (r"^/api/workspaces/[^/]+/system/", "company systems"),
+    (r"^/api/systems$", "connect a system"), (r"^/api/(sqlite$|datasets/(file|url)$|workspaces/[^/]+/refresh$)", "files, URLs and SQLite (F28)"), (r"^/api/workspaces/[^/]+/system/", "company systems"),
     (r"^/api/workspaces/[^/]+/(columns|values)$", "column and value lookups"),
     (r"^/api/workspaces/[^/]+/suggestions$", "suggested questions"), (r"^/api/workspaces/[^/]+/insights?$", "insights"),
     (r"^/api/workspaces/[^/]+/unlock$", "unlock tables"), (r"^/api/datasets", "datasets and ML"),
     (r"^/api/mcp/", "MCP generated tools"), (r"^/api/models/warm$", "warm-up"),
-    (r"^/api/conversations", "conversation summaries"), (r"^/api/workspaces/[^/]+/(query|tools)", "saved tools and queries"),
+    (r"^/api/conversations", "conversation summaries"), (r"^/api/workspaces/[^/]+/(selftest|glossary|learned)", "quality (F27)"), (r"^/api/workspaces/[^/]+/(query|tools)", "saved tools and queries"),
+    (r"^/api/(org|orgs|alliances|shares)\b", "alliances"),
 ]
 
 
@@ -84,17 +91,25 @@ async def meter(request: Request, call_next):
     FEATURE.set(next((name for pat, name in FEATURES if re.search(pat, path)), "other"))
     spent = [0.0, 0]
     SPENT.set(spent)
+    m = re.match(r"^/api/workspaces/([^/]+)/", path)
+    bill = {"ws": m.group(1) if m else ""}  # F25: filled in by `who` (the org) and by ask everything (the source)
+    BILL.set(bill)
     response = await call_next(request)
     if spent[1]:
         response.headers["x-linkiq-sie-calls"] = str(spent[1])
         response.headers["x-linkiq-sie-credits"] = f"{spent[0]:.3f}"
+        if bill.get("org"):
+            await run_in_threadpool(alliances.bill, bill["org"], bill["ws"], FEATURE.get(), spent[1], spent[0])
     return response
 
 
 def who(request: Request) -> Who:
     header = request.headers.get("authorization", "")
     secret = header[7:].strip() if header.lower().startswith("bearer ") else request.cookies.get(COOKIE)
-    return auth.who(secret)
+    w = auth.who(secret)
+    if (bill := BILL.get()) is not None:
+        bill["org"] = w.org
+    return w
 
 
 def body_of(data: dict, *keys: str) -> list:
@@ -133,7 +148,10 @@ def login(request: Request, data: dict = JSON):
 
 @app.post("/api/invites/accept")
 def accept_invite(data: dict = JSON, w: Who = Depends(who)):
-    return auth.accept_invite(w, str(data.get("code") or ""))
+    code = str(data.get("code") or "")
+    if code.startswith(("liq_org_", "liq_ally_")):  # F25: joining an organization, or an org joining an alliance
+        return alliances.accept(w, code)
+    return auth.accept_invite(w, code)
 
 
 @app.post("/api/logout")
@@ -147,7 +165,13 @@ def logout(request: Request):
 
 @app.get("/api/me")
 def me(w: Who = Depends(who)):
-    return {"name": w.name, "email": w.email, "via": w.via, "workspaces": workspaces.listing(w),
+    org = {"id": w.org, "role": w.org_role} if w.org else None
+    listed = workspaces.listing(w)
+    for item in listed:  # F25: a partner counts the tables its agreement shares
+        if item["role"] == "partner":
+            item["tables"] = len(service.view(w, item["id"], workspaces.get(item["id"]))["meta"]["shared"])
+            item["shared_by"] = w.scopes[item["id"]].org_name
+    return {"name": w.name, "email": w.email, "via": w.via, "workspaces": listed, "org": org,
             "datasets_enabled": datasets.enabled(), "sie": sie.status()}
 
 
@@ -189,13 +213,14 @@ def connect(data: dict = JSON, w: Who = Depends(who)):
     label, url = body_of(data, "label", "url")
     out = workspaces.connect(w, label or "", (url or "").strip())
     service.index.build_async(out["id"])  # F3: search index builds in the background
+    service.start_selftest(out["id"])  # F27: the self-test and glossary seeding run in the background too
     return out
 
 
 @app.get("/api/workspaces/{ws}")
 def workspace(ws: str, w: Who = Depends(who)):
     require(w.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
-    info = workspaces.get(ws)
+    info = service.view(w, ws, workspaces.get(ws))  # F25: a partner sees only what the agreement shares
     meta = info["meta"]
     if info["kind"] == "system":
         from .systems import public
@@ -206,8 +231,15 @@ def workspace(ws: str, w: Who = Depends(who)):
         {"name": c["name"], "type": c["type"], "withheld": c["name"] in meta["pii"].get(t, []),
          "masked": c["name"] in meta.get("mask", {}).get(t, [])} for c in meta["tables"][t]]}
         for t in meta["shared"]]
+    partner = w.role(ws) == "partner"
+    lineage = None if partner else datasets.lineage(ws)
+    if lineage and isinstance(lineage.get("source"), dict):  # the encrypted source URL stays on the server
+        lineage = lineage | {"source": {k: v for k, v in lineage["source"].items() if k != "secret"}}
     return {"id": ws, "label": info["label"], "kind": info["kind"], "role": w.role(ws), "tables": tables,
-            "fks": meta.get("fks", []), "writable": bool(meta.get("writable")), "lineage": datasets.lineage(ws),
+            "file": {k: v for k, v in meta["file"].items() if k != "secret"} if meta.get("file") and not partner else None,
+            "fks": meta.get("fks", []), "writable": bool(meta.get("writable")) and not partner, "lineage": lineage,
+            "share": {"from": (p := w.scopes[ws]).org_name, "aggregate_only": p.aggregate_only, "k": p.k,
+                      "rows": list(p)} if partner else None,
             "unlockable": workspaces.unlockable(ws) if w.owns(ws) else [],
             "members": workspaces.members(ws) if w.owns(ws) else None}
 
@@ -242,8 +274,12 @@ def remove_workspace(ws: str, w: Who = Depends(who)):
         require(w.owns(ws), 403, "owner_only", "Only the owner can remove it.")
         datasets.remove(ws, w.id, uuid.uuid4().hex)
     else:
+        sqlite_file = workspaces.url(ws) if workspaces.get(ws)["meta"].get("engine") == "sqlite" else None
         workspaces.remove(w, ws)
+        if sqlite_file:
+            files.remove(sqlite_file)  # the stored copy goes with the workspace
     service.index.forget(ws)  # stored vectors go with the workspace
+    service.drop_adaptation(ws)  # and its glossary and self-test report (F27)
     return {"ok": True}
 
 
@@ -292,7 +328,10 @@ def ask(ws: str, data: dict = JSON, w: Who = Depends(who)):
 def ask_everything(data: dict = JSON, w: Who = Depends(who)):
     """F19: one question across every source you can read; asks back when the source isn't clear."""
     question, conversation, ws = body_of(data, "question", "conversation", "workspace")
-    return service.ask_all(w, question or "", conversation, ws)
+    out = service.ask_all(w, question or "", conversation, ws)
+    if (bill := BILL.get()) is not None and out.get("workspace"):
+        bill["ws"] = out["workspace"]  # bill the routed source (F25)
+    return out
 
 
 @app.post("/api/workspaces/{ws}/query")
@@ -413,6 +452,40 @@ def summary(cid: str, w: Who = Depends(who)):
     return service.summary(w, cid)
 
 
+# --- F27: LinkIQ adapts to each source ------------------------------------------------------------------------------------
+@app.get("/api/workspaces/{ws}/selftest")
+def selftest(ws: str, w: Who = Depends(who)):
+    """The self-test score (right / asked back / wrong); owners also get each question, its plans and the outcome."""
+    return service.selftest_report(w, ws)
+
+
+@app.post("/api/workspaces/{ws}/selftest")
+def selftest_run(ws: str, w: Who = Depends(who)):
+    return service.rerun_selftest(w, ws)
+
+
+@app.get("/api/workspaces/{ws}/glossary")
+def glossary(ws: str, w: Who = Depends(who)):
+    return service.glossary_list(w, ws)
+
+
+@app.put("/api/workspaces/{ws}/glossary")
+def glossary_put(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    """{"entry": {term, kind, definition, aliases?, note?, active?}} | {"remove": term} | {"entries": [...]}."""
+    return service.glossary_put(w, ws, data)
+
+
+@app.get("/api/workspaces/{ws}/learned")
+def learned(ws: str, w: Who = Depends(who)):
+    return service.learned(w, ws)
+
+
+@app.delete("/api/workspaces/{ws}/learned/{item}")
+def forget_learned(ws: str, item: int, w: Who = Depends(who)):
+    service.forget_learned(w, ws, item)
+    return {"ok": True}
+
+
 # --- saved tools ----------------------------------------------------------------------------------------------------------
 @app.get("/api/workspaces/{ws}/tools")
 def tools(ws: str, w: Who = Depends(who)):
@@ -445,7 +518,7 @@ def _datasets_on():
 def list_datasets(w: Who = Depends(who)):
     if not datasets.enabled():
         return {"enabled": False, "datasets": [], "sources": []}
-    return {"enabled": True, "datasets": datasets.mine(w.id, list(w.roles)),
+    return {"enabled": True, "datasets": datasets.mine(w.id, [ws for ws, r in w.roles.items() if r != "partner"]),
             "sources": datasets.catalog_for(sorted(owned(w)))}
 
 
@@ -459,14 +532,114 @@ def preview_dataset(data: dict = JSON, w: Who = Depends(who)):
 def create_dataset(data: dict = JSON, w: Who = Depends(who)):
     _datasets_on()
     require(w.via == "session", 403, "session_only", "Build datasets from the web app.")
-    return datasets.create(data, owned(w), w.id, w.email, uuid.uuid4().hex)
+    out = datasets.create(data, owned(w), w.id, w.email, uuid.uuid4().hex)
+    if out.get("workspace"):
+        service.start_selftest(out["workspace"])  # F27
+    return out
 
 
 @app.post("/api/datasets/csv")
 def upload_csv(data: dict = JSON, w: Who = Depends(who)):
     _datasets_on()
     require(w.via == "session", 403, "session_only", "Upload from the web app.")
-    return datasets.import_csv(data.get("name") or "", data.get("text") or "", data.get("key"), w.id, w.email, uuid.uuid4().hex)
+    out = datasets.import_csv(data.get("name") or "", data.get("text") or "", data.get("key"), w.id, w.email, uuid.uuid4().hex)
+    if out.get("workspace"):
+        service.start_selftest(out["workspace"])  # F27
+    return out
+
+
+# --- more source kinds (F28): files, file URLs, Google Sheets, SQLite files -----------------------------------------
+def _file_dataset(w: Who, name: str, data: bytes, fmt: str | None, hint: str, sheet, key, source: dict | None):
+    fmt = fmt or connectors.detect(data, hint)
+    require(fmt != "sqlite", 422, "is_sqlite", "That's a SQLite database file: connect it as a database instead.")
+    text, info = connectors.to_csv(data, fmt, str(sheet) if sheet else None)
+    made = datasets.import_csv(name, text, key, w.id, w.email, uuid.uuid4().hex,
+                               source=source or {"type": "upload", "format": fmt, "file": str(hint)[:120], **info})
+    store.audit(made["workspace"], w.id, "file.import", format=fmt, rows=made["dataset"]["rows"], via="url" if source else "upload")
+    service.index.build_async(made["workspace"])
+    return made | {"format": fmt, **info}
+
+
+@app.post("/api/datasets/file")
+def upload_file(data: dict = JSON, w: Who = Depends(who)):
+    """A CSV, Excel (.xlsx) or JSON file (base64 in `content`, or CSV/JSON as `text`) as a dataset table."""
+    _datasets_on()
+    require(w.via == "session", 403, "session_only", "Upload from the web app.")
+    name, fmt, filename, text, content, sheet, key = body_of(data, "name", "format", "filename", "text", "content", "sheet", "key")
+    require(fmt in (None, "", *connectors.FORMATS), 422, "invalid_format", "Import a CSV, Excel (.xlsx) or JSON file.")
+    raw = str(text).encode() if text else connectors.decode(content, connectors.MAX_FILE_BYTES)
+    require(len(raw) <= connectors.MAX_FILE_BYTES, 413, "too_large", "Files up to 20 MB.")
+    return _file_dataset(w, name or "", raw, fmt or None, filename or "", sheet, key, None)
+
+
+@app.post("/api/datasets/url")
+def import_url(data: dict = JSON, w: Who = Depends(who)):
+    """A public CSV, Excel or JSON URL, or a Google Sheet shared by link, as a dataset table that can be refreshed."""
+    _datasets_on()
+    require(w.via == "session", 403, "session_only", "Import from the web app.")
+    name, url, fmt, sheet, key = body_of(data, "name", "url", "format", "sheet", "key")
+    require(fmt in (None, "", *connectors.FORMATS), 422, "invalid_format", "Import a CSV, Excel (.xlsx) or JSON file.")
+    url = str(url or "").strip()
+    target = connectors.sheets_url(url) or url
+    final, ctype, raw = connectors.fetch(http, target, connectors.MAX_FILE_BYTES)
+    fmt = fmt or ("csv" if target != url else connectors.detect(raw, f"{final} {ctype}"))
+    require(not (target != url and raw.lstrip()[:15].lower().startswith((b"<!doctype", b"<html"))), 422, "sheet_private",
+            "Google answered with a web page, not the sheet: share it as \"Anyone with the link\" (Viewer) and try again.")
+    source = connectors.source_of(url, final, fmt, {"sheet": sheet} if sheet else {}, workspaces.encrypt)
+    return _file_dataset(w, name or "", raw, fmt, final, sheet, key, source)
+
+
+@app.post("/api/workspaces/{ws}/refresh")
+def refresh_source(ws: str, w: Who = Depends(who)):
+    """Fetch a URL import or Google Sheet again (or a SQLite file from its URL) and replace its rows in place."""
+    require(w.owns(ws), 403, "owner_only", "Only the owner can refresh a source.")
+    require(w.via == "session", 403, "session_only", "Refresh from the web app.")
+    info = workspaces.get(ws)
+    if info["kind"] == "dataset":
+        found = datasets.lineage(ws) or {}
+        source = found.get("source") or {}
+        require(source.get("secret"), 422, "not_refreshable", "Only datasets imported from a URL or Google Sheet can be refreshed.")
+        url = workspaces.fernet.decrypt(source["secret"].encode()).decode()
+        final, ctype, raw = connectors.fetch(http, connectors.sheets_url(url) or url, connectors.MAX_FILE_BYTES)
+        text, extra = connectors.to_csv(raw, source.get("format") or "csv", source.get("sheet"))
+        out = datasets.replace_csv(ws, text, source | {"fetched": time.time()}, w.id, uuid.uuid4().hex)
+    else:
+        file = info["meta"].get("file") or {}
+        require(info["meta"].get("engine") == "sqlite" and file.get("secret"), 422, "not_refreshable",
+                "Only sources imported from a URL can be refreshed.")
+        url = workspaces.fernet.decrypt(file["secret"].encode()).decode()
+        _, _, raw = connectors.fetch(http, url, connectors.MAX_SQLITE_BYTES)
+        _, facts = files.store(raw, replace=workspaces.url(ws)[len("sqlite://"):])
+        info["meta"]["file"] = file | facts
+        workspaces.save_meta(ws, info["meta"])
+        out = {"workspace": ws, **facts}
+    reloaded = workspaces.reload(ws)
+    store.audit(ws, w.id, "source.refresh", rows=sum(reloaded["rows"].values()))
+    service.index.build_async(ws)
+    return out | {"withheld": reloaded["withheld"], "masked": reloaded["masked"], "rows": reloaded["rows"]}
+
+
+@app.post("/api/sqlite")
+def connect_sqlite(data: dict = JSON, w: Who = Depends(who)):
+    """A SQLite database file (base64 in `content`, or a public `url`) as a read-only database workspace."""
+    require(w.via == "session", 403, "session_only", "Connect databases from the web app.")
+    label, content, url, filename = body_of(data, "label", "content", "url", "filename")
+    workspaces.check_label(label or "")
+    file: dict = {"name": str(filename or "")[:120]}
+    if url:
+        url = str(url).strip()
+        final, _, raw = connectors.fetch(http, url, connectors.MAX_SQLITE_BYTES)
+        file |= {"url": connectors.display_url(url), "secret": workspaces.encrypt(url)}
+    else:
+        raw = connectors.decode(content, connectors.MAX_SQLITE_BYTES)
+    path, facts = files.store(raw)
+    try:
+        out = workspaces.connect(w, label or "", path, file=file | facts)
+    except Exception:
+        files.remove(path)
+        raise
+    service.index.build_async(out["id"])
+    return out | {"engine": "sqlite"}
 
 
 @app.post("/api/workspaces/{ws}/system/snapshot")
@@ -491,6 +664,7 @@ def snapshot_system(ws: str, data: dict = JSON, w: Who = Depends(who)):
     made = datasets.import_csv(name or "", buf.getvalue(), None, w.id, w.email, uuid.uuid4().hex, source=source)
     store.audit(ws, w.id, "system.snapshot", tool=tool, rows=len(result["rows"]), dataset=made.get("workspace"))
     service.index.build_async(made["workspace"])
+    service.start_selftest(made["workspace"])  # F27
     return made | {"source": source, "withheld_columns": result.get("withheld_columns"), "masked": result.get("masked")}
 
 
@@ -517,7 +691,7 @@ def prepare(ws: str, data: dict = JSON, w: Who = Depends(who)):
 
 @app.get("/api/datasets/{ws}/recipe.py", response_class=PlainTextResponse)
 def recipe_py(ws: str, table: str, w: Who = Depends(who)):
-    require(w.can_read(ws), 403, "no_access", "You don't have access to that dataset.")
+    require(w.can_read(ws) and w.role(ws) != "partner", 403, "no_access", "You don't have access to that dataset.")
     found = datasets.lineage(ws) or {}
     stored = found.get(f"recipe:{table}") or found.get(f"recipe:{table.split('.', 1)[-1]}")  # the UI links schema.table
     require(stored, 404, "no_recipe", "That table wasn't prepared by LinkIQ.")
@@ -534,6 +708,75 @@ def export(ws: str, table: str, w: Who = Depends(who)):
     name = table.replace(".", "_") + ".csv"
     return StreamingResponse(datasets.export_csv(ws, table, withheld), media_type="text/csv",
                              headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# --- organizations and alliances (F25) ------------------------------------------------------------------------------------
+@app.get("/api/org")
+def org_overview(w: Who = Depends(who)):
+    """Your organization: members, sources, alliances, sharing agreements (outgoing, for admins) and shares you get."""
+    return alliances.overview(w)
+
+
+@app.post("/api/orgs")
+def create_org(data: dict = JSON, w: Who = Depends(who)):
+    return alliances.create_org(w, str(data.get("name") or ""))
+
+
+@app.post("/api/org/members")
+def invite_org_member(data: dict = JSON, w: Who = Depends(who)):
+    email, role = body_of(data, "email", "role")
+    return alliances.invite_member(w, str(email or ""), str(role or "member"))
+
+
+@app.delete("/api/org/members/{email}")
+def remove_org_member(email: str, w: Who = Depends(who)):
+    alliances.remove_member(w, email)
+    return {"ok": True}
+
+
+@app.post("/api/org/sources")
+def add_org_source(data: dict = JSON, w: Who = Depends(who)):
+    return alliances.add_source(w, str(data.get("workspace") or ""))
+
+
+@app.get("/api/org/audit")
+def org_audit(w: Who = Depends(who)):
+    """Who, from which org, queried your org's sources; SIE cost per org."""
+    return alliances.audit(w)
+
+
+@app.post("/api/alliances")
+def create_alliance(data: dict = JSON, w: Who = Depends(who)):
+    return alliances.create_alliance(w, str(data.get("name") or ""))
+
+
+@app.post("/api/alliances/{alliance}/invites")
+def invite_to_alliance(alliance: str, data: dict = JSON, w: Who = Depends(who)):
+    """Invite another organization by its admin's email: a one-time link only that email can accept."""
+    return alliances.invite_org(w, alliance, str(data.get("email") or ""))
+
+
+@app.delete("/api/alliances/{alliance}/orgs/{org}")
+def remove_from_alliance(alliance: str, org: str, w: Who = Depends(who)):
+    alliances.remove_org(w, alliance, org)
+    return {"ok": True}
+
+
+@app.post("/api/shares")
+def create_share(data: dict = JSON, w: Who = Depends(who)):
+    """{workspace, alliance, org?, tables?, columns?, rows?, aggregate_only?, k?, expires?}"""
+    return alliances.share(w, data)
+
+
+@app.patch("/api/shares/{sid}")
+def update_share(sid: str, data: dict = JSON, w: Who = Depends(who)):
+    return alliances.update_share(w, sid, data)
+
+
+@app.delete("/api/shares/{sid}")
+def revoke_share(sid: str, w: Who = Depends(who)):
+    alliances.revoke(w, sid)
+    return {"ok": True}
 
 
 # --- status and the web app ----------------------------------------------------------------------------------------------

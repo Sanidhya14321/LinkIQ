@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import time
 from pathlib import Path
 
@@ -16,6 +17,7 @@ import psycopg
 from cryptography.fernet import Fernet
 
 from .auth import Denied, Who, require
+from .query import is_sqlite, lite_inspect, lite_profile
 from .store import Store
 
 SYSTEM = ("pg_catalog", "information_schema", "pg_toast")
@@ -37,6 +39,8 @@ def personal(column: str) -> bool:
 
 def inspect(url: str, schemas: list[str] | None = None) -> dict:
     """Tables and columns the login can see, plus whether it could write (it shouldn't)."""
+    if is_sqlite(url):  # a SQLite file (F28): opened read-only
+        return lite_inspect(url)
     with psycopg.connect(url, connect_timeout=8) as conn:
         conn.execute("SET TRANSACTION READ ONLY")
         rows = conn.execute(
@@ -77,6 +81,8 @@ def hidden(meta: dict, table: str) -> set[str]:
 def profile(url: str, tables: dict, pii: dict, mask: dict | None = None) -> dict:
     """Row counts and, for short text columns, their distinct values (planner filter matching). Withheld and masked
     columns are never profiled: their values would otherwise sit in LinkIQ's store and reach value lookups."""
+    if is_sqlite(url):
+        return lite_profile(url, tables, pii, mask, PROFILE_DISTINCT)
     out: dict = {"rows": {}, "values": {}}
     with psycopg.connect(url, connect_timeout=8) as conn:
         conn.execute("SET TRANSACTION READ ONLY")
@@ -151,15 +157,17 @@ class Workspaces:
 
     # --- connecting ------------------------------------------------------------------------------------------
     def connect(self, who: Who, label: str, url: str, kind: str = "database", lineage: dict | None = None,
-                schemas: list[str] | None = None, ws_id: str | None = None) -> dict:
+                schemas: list[str] | None = None, ws_id: str | None = None, file: dict | None = None) -> dict:
+        """`file`: a SQLite file LinkIQ stored itself (F28); a sqlite URL is never accepted from a person."""
         require(who.via == "session", 403, "session_only", "Connect databases from the web app.")
         self.check_label(label)
-        require(url.startswith(("postgresql://", "postgres://")), 422, "invalid_url", "Paste a postgresql:// URL.")
+        require(url.startswith(("postgresql://", "postgres://")) or (file and is_sqlite(url)), 422, "invalid_url",
+                "Paste a postgresql:// URL.")
         if kind == "database":
             require(self.count_owned(who, "database") < MAX_SOURCES, 409, "too_many", f"Up to {MAX_SOURCES} databases per person.")
         try:
             found = inspect(url, schemas)
-        except psycopg.Error as exc:
+        except (psycopg.Error, sqlite3.Error) as exc:
             raise_unreachable(exc)
         require(found["tables"], 422, "no_tables", "That login can't read any tables.")
         pii = {t: [c["name"] for c in cols if personal(c["name"])] for t, cols in found["tables"].items()}
@@ -171,6 +179,8 @@ class Workspaces:
         meta = {"tables": found["tables"], "shared": sorted(found["tables"]), "pii": pii, "writable": found["writable"], "fks": found["fks"],
                 "rows": prof["rows"], "values": prof["values"], "lineage": lineage, "schemas": schemas,
                 "types": understood["types"], "mask": understood["mask"], "kinds": understood["kinds"]}
+        if file:
+            meta |= {"engine": "sqlite", "file": file}
         ws = self.create(who, label, kind, url, meta, ws_id)
         self.store.audit(ws, who.id, f"{kind}.connect", tables=len(meta["shared"]), withheld=sum(map(len, pii.values())),
                          writable=len(found["writable"]))
@@ -204,7 +214,7 @@ class Workspaces:
         from .profiling import analyse
         try:
             return analyse(url, tables, pii, self.sie)
-        except psycopg.Error:
+        except (psycopg.Error, sqlite3.Error):
             return {"types": {}, "withhold": {}, "mask": {}, "kinds": {}}
 
     def _merge_understanding(self, meta: dict, url: str, new: dict) -> None:
@@ -266,7 +276,7 @@ class Workspaces:
             return []
         try:
             live = inspect(self.url(ws), w["meta"].get("schemas"))["tables"]
-        except psycopg.Error:
+        except (psycopg.Error, sqlite3.Error):
             return []
         return sorted(t for t in live if t not in w["meta"]["shared"])
 
@@ -309,6 +319,24 @@ class Workspaces:
         meta["values"].update(prof["values"])
         with self.store.tx() as db:
             db.execute("UPDATE workspaces SET meta=? WHERE id=?", (json.dumps(meta), ws))
+
+    def reload(self, ws: str) -> dict:
+        """Read a workspace's tables again after its data was replaced (a refreshed file, URL or Sheet, F28): columns,
+        keys, personal data, column types and profiles are all redone; members, row rules and the id stay."""
+        w, url = self.get(ws), self.url(ws)
+        found = inspect(url, w["meta"].get("schemas"))
+        require(found["tables"], 422, "no_tables", "The refreshed source has no tables.")
+        pii = {t: [c["name"] for c in cols if personal(c["name"])] for t, cols in found["tables"].items()}
+        understood = self._understand(url, found["tables"], pii)
+        for t, cols in understood["withhold"].items():
+            pii[t] = pii.get(t, []) + cols
+        pii = {t: sorted(set(c)) for t, c in pii.items() if c}
+        prof = profile(url, found["tables"], pii, understood["mask"])
+        meta = w["meta"] | {"tables": found["tables"], "shared": sorted(found["tables"]), "pii": pii, "fks": found["fks"],
+                            "rows": prof["rows"], "values": prof["values"], "types": understood["types"],
+                            "mask": understood["mask"], "kinds": understood["kinds"]}
+        self.save_meta(ws, meta)
+        return {"id": ws, "tables": len(meta["shared"]), "withheld": pii, "masked": meta["mask"], "rows": prof["rows"]}
 
     # --- team ------------------------------------------------------------------------------------------------
     def invite(self, who: Who, ws: str, email: str, role: str) -> dict:

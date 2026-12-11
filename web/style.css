@@ -204,6 +204,7 @@ fieldset { border-color: var(--line); }
 .pill { display: inline-flex; align-items: center; gap: var(--s-2); height: 22px; padding: 0 var(--s-3); border-radius: 999px; font-size: var(--t-xs);
   font-weight: 500; background: var(--sunk); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
 .pill.ok { background: var(--ok-soft); color: var(--ok-text); border-color: var(--ok-line); }
+.pill.bad { background: var(--bad-soft); color: var(--bad-text); border-color: var(--bad-line); }
 .pill.accent { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-line); }
 .dot { width: 7px; height: 7px; border-radius: 999px; background: var(--faint); display: inline-block; flex: none; }
 .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in oklch, var(--ok) 22%, transparent); } .dot.off { background: var(--faint); } .dot.warn { background: var(--warn); }

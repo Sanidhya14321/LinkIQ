@@ -22,6 +22,8 @@ import numpy as np
 import psycopg
 from psycopg import sql as S
 
+from .query import is_sqlite, lite_rows
+
 MAX_ROWS = 20000
 DENSE_BATCH, SPARSE_BATCH = 256, 64
 RRF_K = 60
@@ -42,6 +44,15 @@ class SearchIndex:
     # --- building --------------------------------------------------------------------------------------------------
     def _rows(self, ws: str):
         meta = self.ws.get(ws)["meta"]
+        url = self.ws.url(ws)
+        if is_sqlite(url):  # a SQLite file (F28)
+            for t in meta["shared"]:
+                cols = [c["name"] for c in meta["tables"][t] if c["type"] in ("text", "character varying")
+                        and c["name"] not in meta["pii"].get(t, [])]
+                if cols:
+                    key_col, rows = lite_rows(url, t, cols, MAX_ROWS)
+                    yield from self._yield(ws, t, cols, key_col, rows)
+            return
         with psycopg.connect(self.ws.url(ws), connect_timeout=8) as conn:
             conn.execute("SET TRANSACTION READ ONLY")
             conn.execute("SET LOCAL statement_timeout = 30000")
@@ -63,14 +74,18 @@ class SearchIndex:
                 rows = conn.execute(S.SQL("SELECT {}, {} FROM {}.{} LIMIT {}").format(
                     key_sql, S.SQL(", ").join(S.Identifier(c) for c in cols),
                     S.Identifier(schema), S.Identifier(name), S.Literal(MAX_ROWS))).fetchall()
-                columns = {c: [r[i + 1] for r in rows] for i, c in enumerate(cols)}
-                if self.mask:
-                    columns = {c: self.mask(ws, t, c, v) for c, v in columns.items()}
-                for j, r in enumerate(rows):
-                    parts = {c: columns[c][j] for c in cols}
-                    text = " · ".join(str(v) for v in parts.values() if v)
-                    if text:
-                        yield t, str(r[0]), f"{name.replace('_', ' ')}: {text}", {"table": t, "key": key_col, "id": r[0], **parts}
+                yield from self._yield(ws, t, cols, key_col, rows)
+
+    def _yield(self, ws: str, t: str, cols: list[str], key_col: str, rows: list):
+        name = t.split(".", 1)[1]
+        columns = {c: [r[i + 1] for r in rows] for i, c in enumerate(cols)}
+        if self.mask:
+            columns = {c: self.mask(ws, t, c, v) for c, v in columns.items()}
+        for j, r in enumerate(rows):
+            parts = {c: columns[c][j] for c in cols}
+            text = " · ".join(str(v) for v in parts.values() if v)
+            if text:
+                yield t, str(r[0]), f"{name.replace('_', ' ')}: {text}", {"table": t, "key": key_col, "id": r[0], **parts}
 
     def build(self, ws: str) -> dict:
         """(Re)index a workspace: encode only new or changed rows; drop rows that disappeared."""

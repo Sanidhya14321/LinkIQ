@@ -7,14 +7,14 @@
       "check": "warm-up loads every model",
       "ok": true,
       "evidence": {
-        "embed": 338,
-        "sparse": 349,
-        "rerank": 489,
-        "entities": 355,
-        "classify": 322,
-        "pii": 372,
-        "slots": 375,
-        "guard": 665
+        "embed": 356,
+        "sparse": 338,
+        "rerank": 514,
+        "entities": 428,
+        "classify": 337,
+        "pii": 373,
+        "slots": 405,
+        "guard": 402
       }
     },
     {
@@ -26,7 +26,7 @@
         "rows": 5259,
         "encoded": 5259,
         "removed": 0,
-        "seconds": 87.0,
+        "seconds": 232.3,
         "sparse": true
       }
     },
@@ -39,7 +39,7 @@
         "rows": 5259,
         "encoded": 0,
         "removed": 0,
-        "seconds": 0.0,
+        "seconds": 0.1,
         "sparse": true
       }
     },
@@ -51,7 +51,7 @@
         "top": "artist: AC/DC",
         "matched_by": "both",
         "lexical": "sparse (SIE)",
-        "ms": 1384
+        "ms": 1192
       }
     },
     {
@@ -62,7 +62,7 @@
         "top": "track: Love Don't Mean a Thing \u00b7 D.Coverdale/G.Hughes/Glenn ",
         "matched_by": "meaning",
         "lexical": "sparse (SIE)",
-        "ms": 1099
+        "ms": 1214
       }
     },
     {
@@ -95,8 +95,8 @@
       "check": "same question reuses the plan",
       "ok": true,
       "evidence": {
-        "first": "rules 40994ms",
-        "again": "memory 1158ms"
+        "first": "rules 59423ms",
+        "again": "memory 1212ms"
       }
     },
     {
@@ -412,11 +412,11 @@
         "rows": [
           {
             "stars": 5,
-            "e1": 0.31
+            "e1": 0.3078
           },
           {
             "stars": 1,
-            "e1": -0.32
+            "e1": -0.3238
           }
         ]
       }

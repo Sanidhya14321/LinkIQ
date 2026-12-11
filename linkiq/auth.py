@@ -80,6 +80,8 @@ class Who:
     via: str  # "session" | "token"
     roles: dict[str, str] = field(default_factory=dict)  # workspace -> owner|analyst
     scopes: dict[str, list] = field(default_factory=dict)  # workspace -> row rules (F20); analysts only
+    org: str | None = None  # F25: the person's organization (one at most) and their role in it (admin | member)
+    org_role: str | None = None
 
     def role(self, workspace: str) -> str | None:
         return self.roles.get(workspace)
@@ -176,7 +178,12 @@ class Auth:
         scopes = {r["workspace"]: json.loads(r["scope"]) for r in rows if r["scope"] and r["role"] != "owner"}
         if row["kind"] == "token":  # personal tokens are read-only everywhere
             roles = {ws: "analyst" for ws in roles}
-        return Who(row["id"], row["email"], row["name"], row["kind"], roles, scopes)
+        from .alliance import partner_access
+        org, org_role, shared = partner_access(self.store, row["email"])
+        for ws, policy in shared.items():  # F25: sources other orgs share with yours, under their agreement
+            if ws not in roles:
+                roles[ws], scopes[ws] = "partner", policy
+        return Who(row["id"], row["email"], row["name"], row["kind"], roles, scopes, org, org_role)
 
     # --- invitations --------------------------------------------------------------------------------------------
     @staticmethod

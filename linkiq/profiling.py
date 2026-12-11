@@ -13,6 +13,8 @@ import re
 import psycopg
 from psycopg import sql as S
 
+from .query import is_sqlite, lite_sample
+
 NUM_LABELS = {"money amount or price": "money", "rating from 1 to 5": "rating", "number of things or duration": "count",
               "identifier code": "identifier", "percentage": "percentage"}
 TEXT_LABELS = {"country": "country", "city": "city", "category or type": "category", "person name": "person",
@@ -33,6 +35,8 @@ def kind_from_name(column: str) -> str:
 
 
 def sample(url: str, tables: dict, n: int = 30) -> dict[tuple[str, str], list]:
+    if is_sqlite(url):
+        return lite_sample(url, tables, n)
     out: dict[tuple[str, str], list] = {}
     with psycopg.connect(url, connect_timeout=8) as conn:
         conn.execute("SET TRANSACTION READ ONLY")

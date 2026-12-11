@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import decimal
 import re
+import time
 from collections import deque
 
 import psycopg
@@ -40,12 +41,60 @@ def _plain(v):
     return v
 
 
+class Policy(list):
+    """F25: a sharing agreement another org made with yours, used as your scope (so every path that applies row rules
+    applies it). The list holds its row rules; `tables` and `columns` say what is shared (None: everything the owner
+    shares); `aggregate_only` allows only totals and groups, each of at least `k` rows. Always truthy, so paths that
+    can't apply rules (search, value lookups, table export) refuse even when there are no row rules."""
+
+    AGG_OPS = {"count", "count_distinct", "sum", "avg"}  # min/max would show one row's value
+
+    def __init__(self, rows=(), tables=None, columns=None, aggregate_only=False, k=5, share="", org="", org_name=""):
+        super().__init__(rows or [])
+        self.tables, self.columns = (list(tables) if tables else None), dict(columns or {})
+        self.aggregate_only, self.k = bool(aggregate_only), max(2, int(k or 5))
+        self.share, self.org, self.org_name = share, org, org_name
+
+    def __bool__(self) -> bool:
+        return True
+
+    def view(self, meta: dict) -> dict:
+        """The workspace as this org sees it: shared tables only; columns outside the agreement are withheld like
+        personal ones (and listed in `unshared`); their profiled values are dropped. Idempotent."""
+        tables = [t for t in meta["shared"] if self.tables is None or t in self.tables]
+        out = dict(meta, shared=tables, tables={t: meta["tables"][t] for t in tables}, pii={}, unshared={}, values={})
+        for t in tables:
+            names = [c["name"] for c in meta["tables"][t]]
+            allowed = self.columns.get(t)
+            gone = [c for c in names if allowed is not None and c not in allowed]
+            pii = sorted(set(meta.get("pii", {}).get(t, [])) | set(gone))
+            if pii:
+                out["pii"][t] = pii
+            if gone:
+                out["unshared"][t] = gone
+            vals = {c: v for c, v in meta.get("values", {}).get(t, {}).items() if c not in pii}
+            if vals:
+                out["values"][t] = vals
+        for key in ("rows", "types", "kinds", "mask"):
+            if isinstance(meta.get(key), dict):
+                out[key] = {t: v for t, v in meta[key].items() if t in tables}
+        out["fks"] = [f for f in meta.get("fks", []) if f[0] in tables and f[2] in tables]
+        return out
+
+    def describe(self) -> str:
+        parts = [f"shared by {self.org_name or self.org}"]
+        if self.aggregate_only:
+            parts.append(f"totals only, groups under {self.k} rows left out")
+        return "; ".join(parts)
+
+
 class Schema:
     """What a plan may touch in one workspace."""
 
     def __init__(self, meta: dict):
         self.tables = {t: {c["name"]: c["type"] for c in meta["tables"][t]} for t in meta["shared"]}
         self.pii = {t: set(c) for t, c in meta.get("pii", {}).items()}
+        self.unshared = {t: set(c) for t, c in meta.get("unshared", {}).items()}  # F25: not in the sharing agreement
         self.edges: dict[str, list[tuple[str, str, str]]] = {}
         for a, ac, b, bc in meta.get("fks", []):
             if a in self.tables and b in self.tables:
@@ -107,7 +156,11 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         v = f.get("value") if isinstance(f, dict) else None
         if not isinstance(f, dict) or isinstance(v, dict) or (isinstance(v, list) and any(isinstance(x, (dict, list)) for x in v)):
             raise Denied(422, "invalid_plan", "A filter value must be a plain value or a list of values.")
+    policy = scope if isinstance(scope, Policy) else None
+    if policy:  # F25: another org's source: only what its agreement shares
+        meta = policy.view(meta)
     sch = Schema(meta)
+    lite = meta.get("engine") == "sqlite"  # a SQLite file (F28): same plan, SQLite spellings of the date and number parts
     base = sch.table(str(plan.get("table") or ""))
     joined: dict[str, str] = {base: "t0"}  # table -> alias
     joins: list[S.Composable] = []
@@ -143,6 +196,8 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
             if name not in sch.tables[table] and base != table and name in sch.tables[base]:
                 table = base
         require(name in sch.tables[table], 422, "unknown_column", f"{table} has no column {name!r}.")
+        require(name not in sch.unshared.get(table, set()), 403, "personal_data",  # refused like personal data
+                f"{table}.{name} isn't shared with your organization, so LinkIQ withholds it from every answer.")
         require(allow_pii or name not in sch.pii.get(table, set()), 403, "personal_data",
                 f"{name.replace('_', ' ').capitalize()} ({table}.{name}) is personal data, so LinkIQ withholds it from every answer.")
         last[0] = (table, name)
@@ -158,7 +213,7 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         expr, kind, _ = col(grain["column"])
         require(kind in DATES, 422, "not_a_date", f"{grain['column']} isn't a date.")
         g = grain["grain"]
-        e = (S.SQL("EXTRACT(YEAR FROM {})::int").format(expr) if g == "year" else
+        e = _lite_grain(g, expr) if lite else (S.SQL("EXTRACT(YEAR FROM {})::int").format(expr) if g == "year" else
              S.SQL("to_char(date_trunc('quarter', {0}), 'YYYY-\"Q\"Q')").format(expr) if g == "quarter" else
              S.SQL("to_char(date_trunc('month', {}), 'YYYY-MM')").format(expr) if g == "month" else
              S.SQL("to_char(date_trunc('week', {}), 'YYYY-MM-DD')").format(expr) if g == "week" else
@@ -181,6 +236,11 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         names.append(label)
 
     metrics = plan.get("metrics") or []
+    if policy and policy.aggregate_only:
+        require(metrics, 403, "aggregate_only", f"This source is {policy.describe()}: ask for a count, sum or average, "
+                "overall or by a grouping, not a list of rows.")
+        require(all(m.get("op") in Policy.AGG_OPS for m in metrics), 403, "aggregate_only",
+                f"This source is {policy.describe()}: minimum and maximum would show single rows. Ask for a count, sum or average.")
     for m in metrics:
         op = m.get("op")
         require(op in OPS, 422, "bad_metric", f"Measures can be {', '.join(sorted(OPS))}.")
@@ -196,8 +256,10 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
                 require(all(k in NUMERIC for _, k, _ in parts), 422, "not_numeric", f"{column} isn't a number.")
             # real (float4) sums in float4 and casts to numeric with 6 significant digits (13771.28 -> 13771.3): use
             # each value as stored in decimal (its shortest text form), so totals are exact
-            inner = S.SQL(" * ").join(S.SQL("{}::text::numeric").format(p[0]) if p[1] == "real" else p[0] for p in parts)
+            inner = S.SQL(" * ").join(S.SQL("{}::text::numeric").format(p[0]) if p[1] == "real" and not lite else p[0] for p in parts)
             expr = (S.SQL("count(DISTINCT {})").format(inner) if op == "count_distinct" else
+                    S.SQL("round({0}({1}), CASE WHEN abs({0}({1})) < 10 THEN 4 ELSE 2 END)").format(S.SQL(op), inner)
+                    if lite and op in ("sum", "avg") else
                     # 2 decimals, or 4 below 10 (exchange rates, ratios, scores): 1.0521 must not become 1.05
                     S.SQL("round(({0}({1}))::numeric, CASE WHEN abs({0}({1})) < 10 THEN 4 ELSE 2 END)").format(S.SQL(op), inner)
                     if op in ("sum", "avg") else
@@ -226,12 +288,16 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         require(op in FILTER_OPS, 422, "bad_filter", f"Filters can use {', '.join(sorted(FILTER_OPS))}.")
         expr, kind, _ = col(f["column"])
         v = f.get("value")
-        if op == "year":
+        if op == "year" and lite:
+            where.append(S.SQL("CAST(strftime('%Y', {}) AS INTEGER) = {}").format(expr, S.Literal(int(v))))
+        elif op == "year":
             where.append(S.SQL("EXTRACT(YEAR FROM {}) = {}").format(expr, S.Literal(int(v))))
         elif op == "in":
             values = v if isinstance(v, list) else [v]
             require(0 < len(values) <= 50, 422, "bad_filter", "Filter on 1–50 values.")
             where.append(S.SQL("{} IN ({})").format(expr, S.SQL(", ").join(S.Literal(x) for x in values)))
+        elif op == "contains" and lite:
+            where.append(S.SQL("CAST({} AS TEXT) LIKE {}").format(expr, S.Literal(f"%{v}%")))  # LIKE ignores case in SQLite
         elif op == "contains":
             where.append(S.SQL("{}::text ILIKE {}").format(expr, S.Literal(f"%{v}%")))
         elif op == "between":
@@ -273,18 +339,24 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         query = S.SQL("{} WHERE {}").format(query, S.SQL(" AND ").join(where))
     if group and metrics:
         query = S.SQL("{} GROUP BY {}").format(query, S.SQL(", ").join(group))
+    if policy and policy.aggregate_only:  # small groups (or a small total) could single out a row: leave them out
+        query = S.SQL("{} HAVING count(*) >= {}").format(query, S.Literal(policy.k))
     if metrics:
         direction = S.SQL("ASC" if plan.get("order") == "asc" else "DESC")
         order = S.SQL("1 ASC") if (grain or plan.get("sort") == "label") and not plan.get("order") else S.SQL("{} {} NULLS LAST").format(
             S.Identifier(names[len(group)]), direction)
         query = S.SQL("{} ORDER BY {}").format(query, order)
     query = S.SQL("{} LIMIT {}").format(query, S.Literal(limit + 1))
+    if policy:
+        applied.append(policy.describe())
     out = Compiled(query, names, sorted(joined), limit, origins)
     out.scope = applied
     return out
 
 
 def run(url: str, compiled: Compiled) -> dict:
+    if is_sqlite(url):
+        return _lite_run(url, compiled)
     with psycopg.connect(url, connect_timeout=8) as conn:
         conn.execute("SET TRANSACTION READ ONLY")
         conn.execute(S.SQL("SET LOCAL statement_timeout = {}").format(S.Literal(TIMEOUT_MS)))
@@ -294,3 +366,294 @@ def run(url: str, compiled: Compiled) -> dict:
     capped = len(rows) > compiled.limit
     return {"rows": rows[:compiled.limit], "columns": compiled.columns, "origins": compiled.origins, "sql": sql_text.replace(f" LIMIT {compiled.limit + 1}", f" LIMIT {compiled.limit}"),
             "capped": capped, "tables": compiled.tables, "scope": compiled.scope}
+
+
+# --- SQLite database files (F28) ------------------------------------------------------------------------------------
+# A SQLite file is a read-only source like a Postgres database. Plans compile through the same compile_plan (one
+# dialect switch: date parts, ROUND, LIKE); the result is rendered here with bound values. Tables and columns are shown
+# to the planner in snake_case (`InvoiceLine.UnitPrice` -> `main.invoice_line.unit_price`) and mapped back when the SQL
+# is written. The file is opened read-only (`mode=ro`, `query_only`, `trusted_schema=OFF`), with a time limit.
+LITE = "sqlite:///"
+LITE_TYPES = [("INT", "integer"), ("CHAR", "character varying"), ("CLOB", "text"), ("TEXT", "text"), ("BLOB", "bytea"),
+              ("REAL", "double precision"), ("FLOA", "double precision"), ("DOUB", "double precision"),
+              ("DATETIME", "timestamp without time zone"), ("TIMESTAMP", "timestamp without time zone"), ("DATE", "date"),
+              ("BOOL", "boolean")]
+
+
+def is_sqlite(url: str) -> bool:
+    return str(url or "").startswith(LITE)
+
+
+def _lite_grain(g: str, expr) -> S.Composable:
+    return (S.SQL("CAST(strftime('%Y', {}) AS INTEGER)").format(expr) if g == "year" else
+            S.SQL("strftime('%Y', {0}) || '-Q' || ((CAST(strftime('%m', {0}) AS INTEGER) + 2) / 3)").format(expr) if g == "quarter" else
+            S.SQL("strftime('%Y-%m', {})").format(expr) if g == "month" else
+            S.SQL("date({}, '-6 days', 'weekday 1')").format(expr) if g == "week" else  # the Monday on or before
+            S.SQL("date({})").format(expr))
+
+
+def snake(name: str) -> str:
+    s = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", str(name))
+    s = re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_") or "column"
+    return s if re.match(r"[a-z_]", s) else f"c_{s}"
+
+
+def lite_type(declared: str) -> str:
+    d = (declared or "").upper()
+    return next((kind for key, kind in LITE_TYPES if key in d), "numeric" if d else "text")
+
+
+def _lite_open(url: str, timeout_ms: int = TIMEOUT_MS):
+    import sqlite3
+    from urllib.parse import quote
+    path = str(url)[len(LITE) - 1:]
+    require(is_sqlite(url) and path.startswith("/"), 422, "invalid_url", "That isn't a SQLite file LinkIQ stored.")
+    conn = sqlite3.connect(f"file:{quote(path)}?mode=ro", uri=True, timeout=5, check_same_thread=False)
+    conn.execute("PRAGMA query_only = ON")
+    conn.execute("PRAGMA trusted_schema = OFF")
+    deadline = time.monotonic() + timeout_ms / 1000
+    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10000)
+    return conn
+
+
+def _q(name: str) -> str:
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def _lite_names(conn) -> dict:
+    """{"tables": {snake: real}, "columns": {real table: [(snake, real, declared type, pk position)]}, "all": {snake: real}}."""
+    tables, columns, every = {}, {}, {}
+
+    def claim(real: str) -> str:
+        name = snake(real)
+        while name in every and every[name].lower() != real.lower():
+            name += "_2"
+        every[name] = real
+        return name
+
+    for (real,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").fetchall():
+        tables[claim(real)] = real
+        info = conn.execute(f"PRAGMA table_info({_q(real)})").fetchall()  # cid, name, type, notnull, default, pk
+        columns[real] = [(claim(c[1]), c[1], c[2] or "", c[5]) for c in info]
+    return {"tables": tables, "columns": columns, "all": every}
+
+
+def _lite_value(v):
+    if isinstance(v, bool):
+        return int(v)
+    if isinstance(v, decimal.Decimal):
+        return float(v)
+    if isinstance(v, dt.datetime):
+        return v.isoformat(sep=" ")
+    if isinstance(v, dt.date):
+        return v.isoformat()
+    return v
+
+
+def _lite_literal(v) -> str:
+    v = _lite_value(v)
+    if v is None:
+        return "NULL"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    return "'" + str(v).replace("'", "''") + "'"
+
+
+def lite_sql(query: S.Composable, names: dict, inline: bool = False) -> tuple[str, list]:
+    """A composed query as SQLite text: identifiers mapped to the file's real names and quoted, values bound as `?`
+    (or written out, for showing the SQL that ran)."""
+    out: list[str] = []
+    params: list = []
+
+    def walk(node):
+        if isinstance(node, S.Composed):
+            for part in node:
+                walk(part)
+        elif isinstance(node, S.SQL):
+            out.append(node.as_string(None))
+        elif isinstance(node, S.Identifier):
+            out.append(".".join(_q(names.get(p, p)) for p in node._obj))
+        elif isinstance(node, S.Literal):
+            if inline:
+                out.append(_lite_literal(node._obj))
+            else:
+                out.append("?")
+                params.append(_lite_value(node._obj))
+        else:
+            raise Denied(422, "invalid_plan", "That query can't run on a SQLite file.")
+    walk(query)
+    return "".join(out), params
+
+
+def _lite_plain(v):
+    return v.hex() if isinstance(v, (bytes, bytearray, memoryview)) else _plain(v)
+
+
+def _lite_run(url: str, compiled: Compiled) -> dict:
+    conn = _lite_open(url)
+    try:
+        names = _lite_names(conn)["all"]
+        text, params = lite_sql(compiled.query, names)
+        shown, _ = lite_sql(compiled.query, names, inline=True)
+        rows = [dict(zip(compiled.columns, map(_lite_plain, r))) for r in conn.execute(text, params).fetchall()]
+    finally:
+        conn.close()
+    capped = len(rows) > compiled.limit
+    return {"rows": rows[:compiled.limit], "columns": compiled.columns, "origins": compiled.origins,
+            "sql": shown.replace(f" LIMIT {compiled.limit + 1}", f" LIMIT {compiled.limit}"),
+            "capped": capped, "tables": compiled.tables, "scope": compiled.scope}
+
+
+def lite_inspect(url: str) -> dict:
+    """Tables, columns (snake_case names, Postgres-style types) and foreign keys of a SQLite file, as `inspect` returns them."""
+    conn = _lite_open(url, 10000)
+    try:
+        n = _lite_names(conn)
+        snake_of = {real: s for s, real in n["tables"].items()}
+        tables = {f"main.{s}": [{"name": c[0], "type": lite_type(c[2])} for c in n["columns"][real]] for s, real in n["tables"].items()}
+        fks = []
+        for s, real in n["tables"].items():
+            cols = {c[1].lower(): c[0] for c in n["columns"][real]}
+            for fk in conn.execute(f"PRAGMA foreign_key_list({_q(real)})").fetchall():  # id, seq, table, from, to, ...
+                target = next((t for t in n["tables"].values() if t.lower() == str(fk[2]).lower()), None)
+                if not target:
+                    continue
+                tcols = {c[1].lower(): c[0] for c in n["columns"][target]}
+                to = fk[4] or next((c[1] for c in n["columns"][target] if c[3] == 1), None)
+                if fk[3] and to and fk[3].lower() in cols and str(to).lower() in tcols:
+                    fks.append([f"main.{s}", cols[fk[3].lower()], f"main.{snake_of[target]}", tcols[str(to).lower()]])
+    finally:
+        conn.close()
+    return {"tables": tables, "writable": [], "fks": sorted(fks), "engine": "sqlite"}
+
+
+def _lite_rel(n: dict, table: str) -> tuple[str, dict]:
+    """(quoted real table, {snake column: quoted real column}) for `main.<snake>`."""
+    real = n["tables"].get(table.split(".", 1)[-1])
+    require(real, 404, "unknown_table", "No such table in that SQLite file.")
+    return _q(real), {c[0]: _q(c[1]) for c in n["columns"][real]}
+
+
+def lite_profile(url: str, tables: dict, pii: dict, mask: dict | None = None, distinct: int = 3000) -> dict:
+    """Row counts and short text columns' distinct values, as `workspaces.profile` returns them (withheld and masked
+    columns are never read)."""
+    out: dict = {"rows": {}, "values": {}}
+    conn = _lite_open(url, 8000)
+    try:
+        n = _lite_names(conn)
+        for table, cols in tables.items():
+            rel, real = _lite_rel(n, table)
+            out["rows"][table] = conn.execute(f"SELECT count(*) FROM {rel}").fetchone()[0]
+            for c in cols:
+                if c["name"] in pii.get(table, []) or c["name"] in (mask or {}).get(table, []) \
+                        or c["type"] not in ("text", "character varying", "character"):
+                    continue
+                col = real[c["name"]]
+                values = conn.execute(f"SELECT DISTINCT {col} FROM {rel} WHERE {col} IS NOT NULL LIMIT ?", (distinct + 1,)).fetchall()
+                if 0 < len(values) <= distinct:
+                    out["values"].setdefault(table, {})[c["name"]] = sorted(str(v[0]) for v in values)
+    finally:
+        conn.close()
+    return out
+
+
+def _lite_typed(v, kind: str):
+    """A sampled value as Postgres would hand it over: SQLite keeps dates as text ("2021-01-01 00:00:00"), which must
+    reach profiling as a date, not as a string of digits that looks like a phone number."""
+    v = _lite_plain(v)
+    if kind in DATES and isinstance(v, str):
+        try:
+            return dt.datetime.fromisoformat(v) if kind != "date" else dt.date.fromisoformat(v[:10])
+        except ValueError:
+            return v
+    return v
+
+
+def lite_sample(url: str, tables: dict, n: int = 30) -> dict:
+    """Up to n distinct values per column, for column types and personal-data detection at connect."""
+    out = {}
+    conn = _lite_open(url, 10000)
+    try:
+        names = _lite_names(conn)
+        for table, cols in tables.items():
+            rel, real = _lite_rel(names, table)
+            for c in cols:
+                col = real[c["name"]]
+                out[(table, c["name"])] = [_lite_typed(r[0], c["type"]) for r in conn.execute(
+                    f"SELECT DISTINCT {col} FROM {rel} WHERE {col} IS NOT NULL LIMIT ?", (n,)).fetchall()]
+    finally:
+        conn.close()
+    return out
+
+
+def lite_distinct(url: str, table: str, column: str, n: int = 300) -> list[str]:
+    conn = _lite_open(url, 10000)
+    try:
+        rel, real = _lite_rel(_lite_names(conn), table)
+        col = real.get(column)
+        require(col, 404, "unknown_column", "No such column.")
+        rows = conn.execute(f"SELECT DISTINCT CAST({col} AS TEXT) FROM {rel} WHERE {col} IS NOT NULL LIMIT ?", (n,)).fetchall()
+    finally:
+        conn.close()
+    return [r[0] for r in rows if r[0] and r[0].strip()]
+
+
+def lite_rows(url: str, table: str, columns: list[str], limit: int) -> tuple[str, list]:
+    """(key column label, rows of (row key, *values)) for the search index: the primary key, else the rowid."""
+    conn = _lite_open(url, 30000)
+    try:
+        n = _lite_names(conn)
+        rel, real = _lite_rel(n, table)
+        pk = sorted((c for c in n["columns"][n["tables"][table.split(".", 1)[-1]]] if c[3]), key=lambda c: c[3])
+        key = " || '|' || ".join(f"CAST({_q(c[1])} AS TEXT)" for c in pk) if pk else "CAST(rowid AS TEXT)"
+        rows = conn.execute(f"SELECT {key}, {', '.join(real[c] for c in columns)} FROM {rel} LIMIT ?", (limit,)).fetchall()
+    finally:
+        conn.close()
+    return (",".join(c[0] for c in pk) if pk else "row"), rows
+
+
+def lite_select(url: str, table: str, columns: list[str], limit: int, batch: int = 256):
+    """Every row of some columns, in batches (CSV export)."""
+    conn = _lite_open(url, 60000)
+    try:
+        rel, real = _lite_rel(_lite_names(conn), table)
+        cur = conn.execute(f"SELECT {', '.join(real[c] for c in columns)} FROM {rel} LIMIT ?", (limit,))
+        while rows := cur.fetchmany(batch):
+            yield [tuple(map(_lite_plain, r)) for r in rows]
+    finally:
+        conn.close()
+
+
+def lite_source(url: str, p: dict, limit: int):
+    """One dataset input's rows from a SQLite file: its columns, or measures per grouping, with its filters (the spec was
+    validated by datasets.py against the workspace; values are bound)."""
+    conn = _lite_open(url, 60000)
+    try:
+        rel, real = _lite_rel(_lite_names(conn), p["table"])
+        ops = {"count_distinct": "COUNT(DISTINCT {})", "count": "COUNT({})", "sum": "SUM({})", "avg": "AVG({})",
+               "min": "MIN({})", "max": "MAX({})"}
+        if p["metrics"]:
+            parts = [real[c] for c in p["group_by"]] + [
+                ops[m["op"]].format(real[m["column"]] if m["column"] else "*") + " AS " + _q(m["as"]) for m in p["metrics"]]
+        else:
+            parts = [real[c] for c in p["output"]]
+        where, params = [], []
+        cmp = {"=": "=", "!=": "<>", ">": ">", ">=": ">=", "<": "<", "<=": "<="}
+        for f in p["filters"]:
+            if f["op"] == "not_null":
+                where.append(f"{real[f['column']]} IS NOT NULL")
+            elif f["op"] == "in":
+                vals = list(f["value"])
+                where.append(f"{real[f['column']]} IN ({', '.join('?' * len(vals))})")
+                params += [_lite_value(v) for v in vals]
+            else:
+                where.append(f"{real[f['column']]} {cmp[f['op']]} ?")
+                params.append(_lite_value(f["value"]))
+        text = f"SELECT {', '.join(parts)} FROM {rel}" + (" WHERE " + " AND ".join(where) if where else "")
+        if p["group_by"]:
+            text += " GROUP BY " + ", ".join(real[c] for c in p["group_by"])
+        cur = conn.execute(text + " LIMIT ?", (*params, limit + 1))
+        while rows := cur.fetchmany(5000):
+            yield from (tuple(map(_lite_plain, r)) for r in rows)
+    finally:
+        conn.close()

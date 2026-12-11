@@ -15,11 +15,15 @@ import numpy as np
 import psycopg
 from psycopg import sql as S
 
+from .query import is_sqlite, lite_distinct
+
 NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
 
 
 # --- F9 ---------------------------------------------------------------------------------------------------------------
 def _distinct(url: str, table: str, column: str, n: int = 300) -> list[str]:
+    if is_sqlite(url):
+        return lite_distinct(url, table, column, n)
     schema, name = table.split(".", 1)
     with psycopg.connect(url, connect_timeout=8) as conn:
         conn.execute("SET TRANSACTION READ ONLY")

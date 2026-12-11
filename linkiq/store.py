@@ -56,6 +56,38 @@ MIGRATIONS = [
     """ALTER TABLE plan_memory ADD COLUMN model TEXT;""",
     # 3: row rules per member (F20): JSON list of {table, column, values}; NULL means every row.
     """ALTER TABLE members ADD COLUMN scope TEXT;""",
+    # 4: alliances (F25). Organizations (companies) with members and org roles; a person is active in one org at most.
+    #    An org owns sources (org_sources; workspaces keep their per-person owner too). Alliances are groups of orgs;
+    #    another org joins only through a one-time link accepted by its admin's email. A share is a sharing agreement
+    #    on one source with the alliance (target_org NULL) or one org in it: rules JSON {tables, columns, rows,
+    #    aggregate_only, k}, optional expiry. org_costs: SIE calls and credits per requesting org, feature and source.
+    """CREATE TABLE IF NOT EXISTS orgs (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, created_by TEXT NOT NULL,
+         created REAL NOT NULL);
+       CREATE TABLE IF NOT EXISTS org_members (org TEXT NOT NULL, email TEXT NOT NULL, role TEXT NOT NULL,
+         status TEXT NOT NULL DEFAULT 'pending', code TEXT, invited_by TEXT, created REAL NOT NULL, PRIMARY KEY (org, email));
+       CREATE UNIQUE INDEX IF NOT EXISTS org_members_one_org ON org_members (email) WHERE status='active';
+       CREATE TABLE IF NOT EXISTS org_sources (workspace TEXT PRIMARY KEY, org TEXT NOT NULL, added_by TEXT, created REAL NOT NULL);
+       CREATE TABLE IF NOT EXISTS alliances (id TEXT PRIMARY KEY, name TEXT NOT NULL, created_by_org TEXT NOT NULL,
+         created REAL NOT NULL);
+       CREATE TABLE IF NOT EXISTS alliance_orgs (alliance TEXT NOT NULL, org TEXT NOT NULL, joined REAL NOT NULL,
+         PRIMARY KEY (alliance, org));
+       CREATE TABLE IF NOT EXISTS alliance_invites (alliance TEXT NOT NULL, email TEXT NOT NULL, code TEXT NOT NULL,
+         invited_by TEXT, created REAL NOT NULL, PRIMARY KEY (alliance, email));
+       CREATE TABLE IF NOT EXISTS shares (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, org TEXT NOT NULL, alliance TEXT NOT NULL,
+         target_org TEXT, rules TEXT NOT NULL, expires REAL, created_by TEXT, created REAL NOT NULL, revoked INTEGER DEFAULT 0);
+       CREATE INDEX IF NOT EXISTS shares_by_alliance ON shares (alliance, revoked);
+       CREATE TABLE IF NOT EXISTS org_costs (org TEXT NOT NULL, workspace TEXT NOT NULL DEFAULT '', feature TEXT NOT NULL,
+         calls INTEGER NOT NULL DEFAULT 0, credits REAL NOT NULL DEFAULT 0, PRIMARY KEY (org, workspace, feature));""",
+    # 5: LinkIQ adapts to each source (F27). Learned phrasings say who taught them and when they were last reused;
+    #    a business glossary per workspace (validated plan fragments); the latest self-test report per workspace.
+    """ALTER TABLE plan_memory ADD COLUMN learned_by TEXT;
+       ALTER TABLE plan_memory ADD COLUMN reused INTEGER NOT NULL DEFAULT 0;
+       ALTER TABLE plan_memory ADD COLUMN last_used REAL;
+       CREATE TABLE IF NOT EXISTS glossary (ws TEXT NOT NULL, term TEXT NOT NULL, kind TEXT NOT NULL,
+         definition TEXT NOT NULL, aliases TEXT NOT NULL DEFAULT '[]', note TEXT, active INTEGER NOT NULL DEFAULT 1,
+         source TEXT NOT NULL, created_by TEXT, updated REAL NOT NULL, PRIMARY KEY (ws, term));
+       CREATE TABLE IF NOT EXISTS selftest (ws TEXT PRIMARY KEY, state TEXT NOT NULL, report TEXT NOT NULL,
+         updated REAL NOT NULL);""",
 ]
 
 

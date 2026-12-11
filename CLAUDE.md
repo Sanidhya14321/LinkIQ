@@ -4,7 +4,7 @@ LinkIQ: ask PostgreSQL databases in plain English, merge datasets and prepare ML
 Superlinked SIE (local `sie-server`). Built for a hackathon sponsored by Superlinked. Licence: Apache-2.0. Public repo:
 https://github.com/Sanidhya14321/LinkIQ.
 
-**Features:** `docs/FEATURES.md` lists the 24 Superlinked features. All are done, and each has its evidence on its
+**Features:** `docs/FEATURES.md` lists the 28 Superlinked features. All are done, and each has its evidence on its
 status line. For new work, add a feature there first, then implement, prove it in `scripts/check_features.py`, and
 update its status line.
 
@@ -22,6 +22,10 @@ make demo-db                    # linkiq_demo.tickets (amt_usd/ctry/csat, notes 
 make check-features             # 35 end-to-end checks, one or more per feature (needs make dev + demo-db); writes eval/features.json
 make check-real-world          # F19-F22 on real data + public APIs (ECB rates, weather.gov, DeepWiki), two people, costs
 make check-integration          # F23/F24: ECB (HTTPS) + httpbin (plain HTTP, LINKIQ_SYSTEMS_HTTP_HOSTS=httpbin.org) -> tool, saved tool, dataset, ask, export, MCP
+make check-alliance            # F25: three companies on Chinook + Northwind, sharing agreements on every path; eval/alliance.json
+make check-orchestrator        # F26: cross-source questions (World Bank + Northwind + live ECB) vs SQL and the API, 0 wrong
+make check-connectors          # F28: Chinook SQLite file vs Postgres truth (0 wrong), xlsx/JSON/Sheets by URL, GraphQL
+make check-adapt               # F27: self-test on Chinook/World Bank/Northwind, glossary fixes, Northwind after; eval/adapt.json
 make check-mcp-tools           # F18: generated MCP tools over stdio (needs make dev + make demo-system), 15 checks
 make check-search / check-mcp   # search recall per mode; MCP over stdio with a fresh token
 make lint                       # ruff (also runs in CI with the unit tests: .github/workflows/ci.yml)
@@ -74,13 +78,26 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
   (`sie.chat_tool`), `grounded()` (every argument value must come from the question, else `kind: "confirm"` with the
   form), results tabulated then `protect()`ed (personal columns by name, spans masked). Never loosen grounding or let a
   non-read-only tool run without `confirmed` from a session.
+- `linkiq/alliance.py` (F25): orgs, alliances, sharing agreements. A share becomes the partner's scope (`query.Policy`),
+  so every path that applies row rules applies the agreement; paths that can't (search, values, table export) refuse.
+- `linkiq/connectors.py` (F28): files (CSV/XLSX/JSON), file URLs and Google Sheets become dataset tables via
+  `import_csv` (refresh: `replace_csv` + `workspaces.reload`); SQLite files are stored under `<state>/files/` and
+  connected as `kind: database` with `meta["engine"] == "sqlite"`. Their SQL lives in `query.py` (`lite_*`, a dialect
+  switch inside `compile_plan`); never accept a `sqlite://` URL from a person. GraphQL systems live in `systems.py`.
 - `linkiq/router.py` (F19): ask everything. Cards per source, SIE encode + rerank; routes only when both agree with a
   clear lead and no other source covers every word of the question, else asks which source. Never loosen this.
+- `linkiq/orchestrator.py` (F26): questions that name two or more sources get a validated DAG of steps (planner per
+  database step, `systems.plan` per tool step) and one fixed combine in Python. Never loosen `validate()` (sub-question
+  words from the question or schema, full coverage) or let a combine drop unmatched keys.
 - `linkiq/guard.py` (F21): rules, then the guard model (Qwen3Guard on SIE Cloud) before routing or planning.
 - Row rules (F20): `members.scope`, applied only in `query.compile_plan(..., scope)`. Any new path that returns rows
   must go through `compile_plan` with `who.scopes`, or refuse for scoped members (as search, values and export do).
 - Costs (F22): `sie.costs()`; the middleware in `app.py` bills each request to a feature (`FEATURES`) and sets
   `x-linkiq-sie-credits`. Background threads set `sie.FEATURE` themselves.
+- `linkiq/adapt.py` + `linkiq/glossary.py` (F27): self-test on connect (background, `recall=False`, rows of the
+  planner's plan vs a constructed plan; only matching pairs stored as `source='selftest'` verified examples) and a
+  per-workspace glossary of validated plan fragments the planner places first (`Planner._with_terms`, `honours`).
+  Never store a self-test pair whose rows didn't match; never answer a question naming a term without the term.
 - `linkiq/store.py`: schema changes go in `MIGRATIONS` (numbered, `PRAGMA user_version`); never edit an old one.
 - `linkiq/mcp_server.py`: MCP over stdio (mcp 2.x: `MCPServer`, not FastMCP), with a read-only personal token.
   It has 12 fixed tools (`system_tools`, `call_system_tool` for systems, `refresh_tools`) plus tools generated per person
