@@ -10,6 +10,12 @@
     A URL import refreshes in place.
   * GraphQL: countries.trevorblades.com, introspected into one read-only tool per query; tool calls and a plain-English
     question are compared with a direct GraphQL request.
+  * DuckDB and Parquet: the same Chinook file copied into DuckDB and exported as 11 Parquet files; every Chinook
+    question again (0 wrong), plus several hundred plans run in-process on Postgres, the SQLite file and the DuckDB file
+    with identical rows. A new version of the SQLite file (with a view) uploaded in place; the view read as a table.
+  * Several Excel sheets: Microsoft's customer feedback workbook (Power BI sample), 4 of its 7 sheets as one dataset.
+  * GraphQL more: a field with an argument (Country.name(lang:)), a nested list as rows (continent -> countries), a
+    pasted introspection result and a pasted SDL schema.
   * Refusals: private addresses, non-https, files that aren't what they claim.
 Writes eval/connectors.json.
 """
@@ -18,8 +24,10 @@ from __future__ import annotations
 import base64
 import csv
 import io
+import itertools
 import json
 import os
+import sqlite3
 import statistics
 import sys
 import time
@@ -30,6 +38,7 @@ from pathlib import Path
 import httpx
 import psycopg
 
+from linkiq.query import NUMERIC
 from scripts.check_real import CASES, PG, norm, same
 
 BASE = os.environ.get("LINKIQ_URL", "http://127.0.0.1:8300")
@@ -39,6 +48,10 @@ CARS_JSON = "https://raw.githubusercontent.com/vega/vega-datasets/main/data/cars
 SHEET = "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit#gid=0"  # Google's public "Class Data"
 SHEET_CSV = "https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/export?format=csv&gid=0"
 GRAPHQL = "https://countries.trevorblades.com/"
+# Microsoft's Power BI blog sample: 7 sheets (customers, tickets, devices and small lookup tables), 7.8 MB
+FEEDBACK_XLSX = ("https://raw.githubusercontent.com/microsoft/powerbi-desktop-samples/main/Monthly%20Desktop%20Blog%20Samples/"
+                 "2019/customerfeedback.xlsx")
+DATA = Path(os.environ.get("LINKIQ_DATA_DIR", ".data"))  # downloads and the files made from them (git-ignored)
 results: list[dict] = []
 
 
@@ -70,17 +83,8 @@ def gql(query, variables=None):
     return httpx.post(GRAPHQL, json={"query": query, "variables": variables or {}}, timeout=30).json()["data"]
 
 
-def sqlite_part(c) -> dict:
-    print("\nSQLite: Chinook file vs the Postgres Chinook ground truth")
-    db = api(c, "POST", "/api/sqlite", json={"label": "Chinook file", "url": CHINOOK_SQLITE})
-    ws = db["id"]
-    check("connect the public Chinook SQLite file by URL (11 tables)", db["tables"] == 11, db)
-    withheld = db["withheld"]
-    check("personal columns withheld (customer email, phone, address; employee birth date)",
-          {"email", "phone", "address"} <= set(withheld.get("main.customer", [])) and "birth_date" in withheld.get("main.employee", [])
-          and "invoice_date" not in withheld.get("main.invoice", []), withheld)  # dates kept as text must still read as dates
-    info = api(c, "GET", f"/api/workspaces/{ws}")
-    check("foreign keys read from the file (invoice_line -> track -> genre ...)", len(info["fks"]) >= 10, info["fks"])
+def chinook_questions(c, ws, what: str) -> tuple[list[dict], Counter]:
+    """Every Chinook question of check_real asked of a Chinook copy, compared with the Postgres ground truth."""
     out, conv, tally = [], None, Counter()
     for question, truth_sql, how in CASES["chinook"]:
         follow = question.startswith("+ ")
@@ -100,8 +104,23 @@ def sqlite_part(c) -> dict:
         out.append({"question": question, "ok": ok, "outcome": kind, "kind": answer.get("kind"), "planner": answer.get("planner"),
                     "ms": ms, "note": note, "sql": answer.get("sql")})
         print(f"    {'✓' if ok else '·' if kind == 'asked back' else '✗'} {question:<62} {answer.get('planner') or '':<6} {ms:>5} ms {'' if ok else note}")
-    check(f"Chinook questions on the SQLite file: {tally['correct']}/{len(out)} correct, {tally['asked back']} asked back, 0 wrong",
+    check(f"Chinook questions on {what}: {tally['correct']}/{len(out)} correct, {tally['asked back']} asked back, 0 wrong",
           tally["wrong"] == 0 and tally["correct"] >= len(out) - 3, dict(tally))
+    return out, tally
+
+
+def sqlite_part(c) -> dict:
+    print("\nSQLite: Chinook file vs the Postgres Chinook ground truth")
+    db = api(c, "POST", "/api/sqlite", json={"label": "Chinook file", "url": CHINOOK_SQLITE})
+    ws = db["id"]
+    check("connect the public Chinook SQLite file by URL (11 tables)", db["tables"] == 11, db)
+    withheld = db["withheld"]
+    check("personal columns withheld (customer email, phone, address; employee birth date)",
+          {"email", "phone", "address"} <= set(withheld.get("main.customer", [])) and "birth_date" in withheld.get("main.employee", [])
+          and "invoice_date" not in withheld.get("main.invoice", []), withheld)  # dates kept as text must still read as dates
+    info = api(c, "GET", f"/api/workspaces/{ws}")
+    check("foreign keys read from the file (invoice_line -> track -> genre ...)", len(info["fks"]) >= 10, info["fks"])
+    out, tally = chinook_questions(c, ws, "the SQLite file")
     sql = next((r["sql"] for r in out if r["sql"]), "")
     check("the SQL shown is SQLite (the file's own table names, strftime for years)",
           '"InvoiceLine"' in " ".join(r["sql"] or "" for r in out) and "strftime" in " ".join(r["sql"] or "" for r in out), sql[:200])
@@ -234,6 +253,248 @@ def graphql_part(c) -> dict:
     return {"workspace": ws, "tools": len(tools)}
 
 
+# --- F28 gaps: DuckDB, Parquet, SQLite views and new versions, several Excel sheets, GraphQL arguments and schemas -----
+def sqlite_to_duckdb(src: Path, dst: Path) -> None:
+    """Copy a SQLite file into a new DuckDB file: same table and column names, types, primary and foreign keys."""
+    import duckdb
+    lite = sqlite3.connect(src)
+    tables = [r[0] for r in lite.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+    info = {t: lite.execute(f'PRAGMA table_info("{t}")').fetchall() for t in tables}
+    fks = {t: lite.execute(f'PRAGMA foreign_key_list("{t}")').fetchall() for t in tables}
+    order, left = [], list(tables)
+    while left:  # referenced tables first
+        for t in list(left):
+            if all(f[2] in order or f[2] == t for f in fks[t]):
+                order.append(t)
+                left.remove(t)
+
+    def kind(decl: str) -> str:
+        d = decl.upper()
+        return ("TIMESTAMP" if "DATE" in d or "TIME" in d else "INTEGER" if "INT" in d else
+                d.replace("NUMERIC", "DECIMAL") if d.startswith("NUMERIC") else "DOUBLE" if "REAL" in d or "FLOA" in d else "VARCHAR")
+    dst.unlink(missing_ok=True)
+    duck = duckdb.connect(str(dst))
+    for t in order:
+        pk = [c[1] for c in sorted(info[t], key=lambda c: c[5]) if c[5]]
+        cons = ([f"PRIMARY KEY ({', '.join(chr(34) + p + chr(34) for p in pk)})"] if pk else []) + \
+               [f'FOREIGN KEY ("{f[3]}") REFERENCES "{f[2]}" ("{f[4]}")' for f in fks[t]]
+        duck.execute(f'CREATE TABLE "{t}" ({", ".join([f"{chr(34)}{c[1]}{chr(34)} {kind(c[2] or str())}" for c in info[t]] + cons)})')
+        rows = lite.execute(f'SELECT * FROM "{t}"').fetchall()
+        if rows:
+            duck.executemany(f'INSERT INTO "{t}" VALUES ({", ".join("?" * len(info[t]))})', rows)
+    duck.execute("CHECKPOINT")
+    duck.close()
+    lite.close()
+
+
+def dialect_plans(pg_meta: dict) -> list[tuple[str, dict]]:
+    """Several hundred plans over Chinook: every measure, grouping (also through joins), time grain and filter kind."""
+    plans = []
+    for t in ("invoice", "invoice_line", "track", "customer"):
+        cols = {c["name"]: c["type"] for c in pg_meta["tables"][f"public.{t}"]}
+        nums = [c for c, k in cols.items() if k in NUMERIC and not c.endswith("_id")][:3]
+        texts = [c for c, k in cols.items() if k in ("text", "character varying")][:2]
+        dates = [c for c, k in cols.items() if "timestamp" in k or k == "date"][:1]
+        joins = {"invoice_line": ["track.name", "genre.name", "invoice.billing_country"], "track": ["genre.name", "album.title"]}.get(t, [])
+        ms = [[{"op": op, "column": n}] for n in nums for op in ("sum", "avg", "min", "max", "count_distinct")] + [[{"op": "count", "column": "*"}]]
+        gs = [[]] + [[g] for g in texts + joins]
+        grs = [None] + [{"column": d, "grain": g} for d in dates for g in ("year", "quarter", "month", "week", "day")]
+        fs = [[]] + [[{"column": c, "op": "contains", "value": "ra"}] for c in texts[:1]] + \
+             [[{"column": d, "op": "year", "value": 2022}] for d in dates] + [[{"column": n, "op": ">", "value": 1}] for n in nums[:1]]
+        plans += [(t, {"metrics": m, "group_by": g, "time_grain": gr, "filters": f, "limit": 1000})
+                  for m, g, gr, f in itertools.product(ms, gs, grs, fs)]
+    return plans
+
+
+def dialect_check(name: str, file_url: str) -> dict:
+    """The same plans on Postgres Chinook and on a Chinook file, compiled by query.py for each engine: rows must match
+    (text trimmed: the public file has 'Edinburgh ' where Postgres has 'Edinburgh'; capped results are skipped, since
+    ties past the cap may order either way)."""
+    from linkiq.auth import Denied
+    from linkiq.query import compile_plan, lite_inspect, run
+    from linkiq.workspaces import inspect
+    chinook = os.environ.get("CHINOOK_URL", "postgresql://chinook_reader@127.0.0.1:55432/chinook")
+    pg, fl = inspect(chinook), lite_inspect(file_url)
+    pmeta = {"tables": pg["tables"], "shared": sorted(pg["tables"]), "pii": {}, "fks": pg["fks"]}
+    fmeta = {"tables": fl["tables"], "shared": sorted(fl["tables"]), "pii": {}, "fks": fl["fks"], "engine": fl["engine"]}
+
+    def rows(r):
+        return sorted((tuple(norm(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else (str(v).strip() if v is not None else None)
+                             for v in x.values()) for x in r["rows"]), key=repr)
+    tally, diffs = Counter(), []
+    for t, p in dialect_plans(pmeta):
+        try:
+            a = run(chinook, compile_plan(p | {"table": f"public.{t}"}, pmeta))
+        except Denied:
+            tally["refused"] += 1
+            continue
+        if a["capped"]:
+            tally["capped"] += 1
+            continue
+        b = run(file_url, compile_plan(p | {"table": f"main.{t}"}, fmeta))
+        if rows(a) == rows(b):
+            tally["same"] += 1
+        else:
+            tally["different"] += 1
+            diffs.append({"plan": p | {"table": t}, "sql": b["sql"][:300]})
+    check(f"{name}: {tally['same']} plans give the same rows as Postgres Chinook, {tally['different']} differ",
+          tally["different"] == 0 and tally["same"] > 600, {"tally": dict(tally), "diffs": diffs[:3]})
+    return dict(tally)
+
+
+def database_files_part(c, chinook_ws: str) -> dict:
+    print("\nDuckDB and Parquet: the public Chinook file as DuckDB and as Parquet files, vs the Postgres ground truth")
+    import duckdb
+    DATA.mkdir(parents=True, exist_ok=True)
+    src = DATA / "chinook_public.sqlite"
+    if not src.exists():
+        src.write_bytes(httpx.get(CHINOOK_SQLITE, follow_redirects=True, timeout=120).content)
+    duck_path = DATA / "chinook.duckdb"
+    sqlite_to_duckdb(src, duck_path)
+    pq_dir = DATA / "chinook_parquet"
+    pq_dir.mkdir(exist_ok=True)
+    names = {"InvoiceLine": "invoice_line", "MediaType": "media_type", "PlaylistTrack": "playlist_track"}
+    conn = duckdb.connect(str(duck_path), read_only=True)
+    for (t,) in conn.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'").fetchall():
+        conn.execute(f"COPY \"{t}\" TO '{pq_dir / (names.get(t, t.lower()) + '.parquet')}' (FORMAT parquet)")
+    conn.close()
+    out: dict = {"dialect": {"sqlite": dialect_check("SQLite dialect (public Chinook file)", f"sqlite://{src.resolve()}"),
+                             "duckdb": dialect_check("DuckDB dialect (Chinook as DuckDB)", f"duckdb://{duck_path.resolve()}")}}
+
+    db = api(c, "POST", "/api/sqlite", json={"label": "Chinook duck", "filename": "chinook.duckdb",
+                                              "content": base64.b64encode(duck_path.read_bytes()).decode()})
+    check("connect a DuckDB file (11 tables, personal columns withheld)", db["engine"] == "duckdb" and db["tables"] == 11
+          and {"email", "phone"} <= set(db["withheld"].get("main.customer", [])), db)
+    info = api(c, "GET", f"/api/workspaces/{db['id']}")
+    check("foreign keys read from the DuckDB file", len(info["fks"]) >= 10 and info["file"]["engine"] == "duckdb", info["fks"])
+    questions, tally = chinook_questions(c, db["id"], "the DuckDB file")
+    sqls = " ".join(r["sql"] or "" for r in questions)
+    check("the SQL shown is DuckDB's (the file's own names, DECIMAL rounding, date_trunc/strftime)",
+          '"InvoiceLine"' in sqls and "DECIMAL(38,10)" in sqls, sqls[:200])
+    out["duckdb"] = {"workspace": db["id"], "tally": dict(tally), "questions": questions}
+
+    files = [{"filename": p.name, "content": base64.b64encode(p.read_bytes()).decode()} for p in sorted(pq_dir.glob("*.parquet"))]
+    pq = api(c, "POST", "/api/sqlite", json={"label": "Chinook parquet", "files": files})
+    check("connect 11 Parquet files as one source (a table each)", pq["engine"] == "duckdb" and pq["tables"] == 11
+          and len(pq.get("parquet") or []) == 11, {k: pq.get(k) for k in ("tables", "parquet", "engine")})
+    pinfo = api(c, "GET", f"/api/workspaces/{pq['id']}")
+    check("Parquet has no keys: <name>_id links are inferred (invoice_line -> track -> genre)",
+          ["main.track", "genre_id", "main.genre", "genre_id"] in pinfo["fks"] and ["main.invoice_line", "track_id", "main.track", "track_id"] in pinfo["fks"],
+          pinfo["fks"])
+    questions, tally = chinook_questions(c, pq["id"], "the Parquet files")
+    out["parquet"] = {"workspace": pq["id"], "tally": dict(tally), "questions": questions}
+
+    # a new version of a database file, uploaded in place: same workspace, members and rules; new tables wait to be shared
+    copy = DATA / "chinook_view.sqlite"
+    copy.write_bytes(src.read_bytes())
+    lite = sqlite3.connect(copy)
+    lite.execute("CREATE VIEW CountryRevenue AS SELECT BillingCountry, SUM(Total) AS Revenue, COUNT(*) AS Invoices FROM Invoice GROUP BY BillingCountry")
+    lite.commit()
+    lite.close()
+    ref = api(c, "POST", f"/api/workspaces/{chinook_ws}/refresh", json={"filename": "chinook_view.sqlite",
+                                                                         "content": base64.b64encode(copy.read_bytes()).decode()})
+    check("upload a new version of the SQLite file: same workspace, profiled again, the new view waits to be shared",
+          ref["workspace"] == chinook_ws and sum(ref["rows"].values()) > 15000 and "main.country_revenue" in ref["unlockable"],
+          {k: ref.get(k) for k in ("workspace", "unlockable")})
+    api(c, "POST", f"/api/workspaces/{chinook_ws}/unlock", json={"table": "main.country_revenue"})
+    info = api(c, "GET", f"/api/workspaces/{chinook_ws}")
+    view = next((t for t in info["tables"] if t["table"] == "main.country_revenue"), {})
+    check("a SQLite view is read as a read-only table (typed from its values)", view.get("view") is True
+          and {"name": "revenue", "type": "double precision", "withheld": False, "masked": False} in view.get("columns", []), view)
+    exp = c.get(f"/api/workspaces/{chinook_ws}/export", params={"table": "main.country_revenue"})
+    got = sorted((r["billing_country"], norm(float(r["revenue"]))) for r in csv.DictReader(io.StringIO(exp.text)))
+    with psycopg.connect(PG + "chinook") as conn:
+        want = sorted((k, norm(v)) for k, v in conn.execute("select billing_country, sum(total) from invoice group by 1").fetchall())
+    check("the view's rows equal the Postgres ground truth (24 countries)", got == want, {"got": got[:3], "want": want[:3]})
+    a = ask(c, chinook_ws, "total revenue by country")
+    check("questions still answer after the new version", a.get("kind") == "answer" and len(a.get("rows") or []) == 24, a.get("message"))
+    code, bad = api(c, "POST", f"/api/workspaces/{db['id']}/refresh", expect=True,
+                    json={"content": base64.b64encode(copy.read_bytes()).decode()})
+    check("a new version must be the same kind of file (SQLite into a DuckDB source is refused)", code == 422, bad)
+    return out
+
+
+def sheets_part(c) -> dict:
+    print("\nExcel: several sheets of Microsoft's customer feedback workbook (Power BI sample) as one dataset")
+    tag = uuid.uuid4().hex[:4]
+    listed = api(c, "POST", "/api/datasets/sheets", json={"url": FEEDBACK_XLSX})
+    names = [s["sheet"] for s in listed["sheets"]]
+    check("list the workbook's sheets with row counts (7 sheets)", names == ["Customer Table", "Support Tickets", "Device", "Company",
+                                                                              "Subscription", "Geography", "Role"], listed)
+    chosen = ["Customer Table", "Geography", "Subscription", "Company"]
+    made = api(c, "POST", "/api/datasets/url", json={"name": f"Feedback {tag}", "url": FEEDBACK_XLSX, "sheets": chosen})
+    ds = made["dataset"]
+    import openpyxl
+    book = openpyxl.load_workbook(io.BytesIO(httpx.get(FEEDBACK_XLSX, timeout=120).content), read_only=True, data_only=True)
+    sheet_rows = {n: [r for r in book[n].iter_rows(values_only=True) if any(v is not None for v in r)] for n in chosen}
+    check("4 chosen sheets become 4 tables of one dataset, every row imported",
+          [t["sheet"] for t in ds["tables"]] == chosen and all(t["rows"] == len(sheet_rows[t["sheet"]]) - 1 for t in ds["tables"]),
+          [(t["table"], t["rows"]) for t in ds["tables"]])
+    info = api(c, "GET", f"/api/workspaces/{made['workspace']}")
+    check("the sheets are linked by their ID columns (customer_table -> geography)",
+          any(f[0].endswith(".customer_table") and f[1] == "geography_id" for f in info["fks"]), info["fks"])
+    hdr = sheet_rows["Geography"][0]
+    continent = {r[hdr.index("Geography ID")]: r[hdr.index("Continent")] for r in sheet_rows["Geography"][1:]}
+    chdr = sheet_rows["Customer Table"][0]
+    want = sorted(Counter(continent[r[chdr.index("Geography ID")]] for r in sheet_rows["Customer Table"][1:]).items(), key=lambda x: -x[1])
+    a = ask(c, made["workspace"], "number of customers by continent")
+    got = sorted(rows_of(a), key=lambda x: -x[-1]) if a.get("kind") == "answer" else []
+    ok = got == [(k, norm(v)) for k, v in want]
+    check("ask across sheets: customers by continent equals the workbook (joined, or asked back, never wrong)",
+          ok or a.get("kind") != "answer", {"got": got, "want": want, "kind": a.get("kind"), "msg": a.get("message")})
+    ref = api(c, "POST", f"/api/workspaces/{made['workspace']}/refresh")
+    check("refresh the workbook in place: all 4 sheets re-read", sum(ref["rows"].values()) == sum(len(v) - 1 for v in sheet_rows.values()), ref["rows"])
+    return {"workspace": made["workspace"], "tables": ds["tables"], "answer_correct": ok}
+
+
+COUNTRIES_SDL = """
+type Query {
+  "A country by its ISO code"
+  country(code: ID!): Country
+  continents: [Continent!]!
+}
+type Country { code: ID! name(lang: String): String! capital: String currency: String }
+type Continent { code: ID! name: String! }
+"""
+
+
+def graphql_more_part(c, ws: str) -> dict:
+    print("\nGraphQL: fields with arguments, nested lists as rows, a pasted schema")
+    info = api(c, "GET", f"/api/workspaces/{ws}")
+    tools = {t["name"]: t for t in info["tools"]}
+    props = (tools.get("country") or {}).get("input_schema", {}).get("properties", {})
+    check("a field that takes an argument (Country.name(lang:)) is a tool input", "name_lang" in props, sorted(props))
+    pt = api(c, "POST", f"/api/workspaces/{ws}/system/call", json={"tool": "country", "arguments": {"code": "BR", "name_lang": "pt"}})
+    truth = gql('{ country(code: "BR") { name native: name(lang: "pt") } }')["country"]
+    check("call country(code: BR) with name_lang pt: equal to a direct GraphQL request",
+          pt["rows"] and pt["rows"][0].get("name_lang") == truth["native"] and pt["rows"][0].get("name") == truth["name"],
+          {"row": (pt["rows"] or [{}])[0], "truth": truth})
+    oc = api(c, "POST", f"/api/workspaces/{ws}/system/call", json={"tool": "continent", "arguments": {"code": "OC"}})
+    truth = gql('{ continent(code: "OC") { name countries { code } } }')["continent"]
+    check("continent(code: OC): its countries are the rows (not JSON text), with the continent's fields",
+          sorted(r.get("code") for r in oc["rows"]) == sorted(x["code"] for x in truth["countries"])
+          and all(r.get("continent.name") == truth["name"] for r in oc["rows"]), {"got": len(oc["rows"]), "cols": oc["columns"][:8]})
+    # an introspection result as a person would paste it (read in LinkIQ's two shallow queries: the service caps depth)
+    from linkiq.systems import graphql_schema
+    schema = {"data": {"__schema": graphql_schema(lambda body: httpx.post(GRAPHQL, json=body, timeout=30).json())}}
+    pasted = api(c, "POST", "/api/systems", json={"label": "Countries json", "kind": "graphql", "url": GRAPHQL, "schema": json.dumps(schema)})
+    pinfo = api(c, "GET", f"/api/workspaces/{pasted['id']}")
+    check("a pasted introspection result (JSON) gives the same query tools", {t["name"] for t in pinfo["tools"]} >= set(tools)
+          and pinfo["system"]["schema"] == "pasted", sorted(t["name"] for t in pinfo["tools"]))
+    sdl = api(c, "POST", "/api/systems", json={"label": "Countries sdl", "kind": "graphql", "url": GRAPHQL, "schema": COUNTRIES_SDL})
+    res = api(c, "POST", f"/api/workspaces/{sdl['id']}/system/call", json={"tool": "continents", "arguments": {}})
+    truth = sorted(x["name"] for x in gql("{ continents { name } }")["continents"])
+    check("a pasted SDL schema: tools call the live service (continents equal a direct request)", sdl["tools"] == 2
+          and sorted(r["name"] for r in res["rows"]) == truth, {"tools": sdl["tools"], "rows": res["rows"][:2]})
+    a = api(c, "POST", f"/api/workspaces/{ws}/ask", json={"question": "list the countries of the continent with code OC"})
+    got = sorted(r.get("code") for r in a.get("rows") or [])
+    want = sorted(x["code"] for x in gql('{ continent(code: "OC") { countries { code } } }')["continent"]["countries"])
+    check("ask 'countries of the continent with code OC': rows equal GraphQL (or the form, never a guess)",
+          (a.get("kind") == "answer" and got == want) or a.get("kind") in ("confirm", "clarify"),
+          {"kind": a.get("kind"), "got": got[:5], "msg": a.get("message")})
+    return {"pasted_json": pasted["id"], "pasted_sdl": sdl["id"]}
+
+
 def refusals_part(c):
     print("\nRefusals")
     for name, path, body, codes in [
@@ -256,10 +517,14 @@ def main() -> int:
     lite = sqlite_part(c)
     files = files_part(c, lite["workspace"])
     graph = graphql_part(c)
+    dbfiles = database_files_part(c, lite["workspace"])
+    sheets = sheets_part(c)
+    graph |= graphql_more_part(c, graph["workspace"])
     refusals_part(c)
     out = {"when": time.strftime("%Y-%m-%d %H:%M"), "passed": sum(r["ok"] for r in results), "total": len(results),
            "seconds": round(time.time() - started), "sqlite": {"tally": lite["tally"], "questions": lite["questions"]},
-           "files": files, "graphql": graph, "checks": results}
+           "files": files, "graphql": graph, "duckdb": {k: dbfiles.get(k) for k in ("duckdb", "parquet")},
+           "dialect": dbfiles["dialect"], "excel_sheets": sheets, "checks": results}
     Path("eval/connectors.json").write_text(json.dumps(out, indent=2, default=str) + "\n")
     print(f"\n{out['passed']}/{out['total']} passed -> eval/connectors.json")
     return 0 if out["passed"] == out["total"] else 1

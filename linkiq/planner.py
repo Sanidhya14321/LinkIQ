@@ -779,6 +779,12 @@ class Planner:
                 except Denied:
                     pass
         vocab = {root(x) for t in tables for x in t.split(".", 1)[-1].split("_") if x}
+        if any(m.get("op") == "count" for m in plan.get("metrics") or []):
+            # Counting rows counts what a row is: in class_data, keyed by student_name, a row is a student.
+            for c in sch.tables.get(base, {}):
+                bits = c.lower().split("_")
+                if len(bits) == 2 and bits[1] in ("name", "id", "key", "code", "no", "number") and bits[0]:
+                    vocab.add(root(bits[0]))
         types = meta.get("types", {})
         for t, c in cols:
             vocab |= {root(x) for x in c.lower().split("_") if x}

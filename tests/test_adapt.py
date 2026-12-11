@@ -441,3 +441,14 @@ def test_listing_cannot_honour_an_ordering_word():
     plan = {"table": "public.tickets", "columns": ["opened"], "limit": 1}
     assert "latest" in Planner.loose_words(meta, "the latest opened date", plan)
     assert "oldest" in Planner.loose_words(meta, "show the oldest opened dates", {**plan, "limit": 5})
+
+
+def test_counting_rows_counts_what_a_row_names():
+    from linkiq.planner import Planner
+    meta = {"tables": {"ds.class_data": COLS(("student_name", "text"), ("major", "text"))},
+            "pii": {}, "fks": [], "values": {}, "rows": {"ds.class_data": 30}, "shared": ["ds.class_data"]}
+    plan = {"table": "ds.class_data", "metrics": [{"op": "count", "column": "*"}], "group_by": ["major"]}
+    assert Planner.loose_words(meta, "how many students per major", plan) == []
+    assert "big" in Planner.loose_words(meta, "how many big students per major", plan)
+    assert "students" in Planner.loose_words(meta, "average students per major",
+                                             {**plan, "metrics": [{"op": "avg", "column": "major"}]})

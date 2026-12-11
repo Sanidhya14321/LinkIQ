@@ -266,7 +266,8 @@ SCHEMA = {"queryType": {"name": "Query"}, "mutationType": {"name": "Mutation"}, 
     {"kind": "SCALAR", "name": "ID"}, {"kind": "SCALAR", "name": "String"}, {"kind": "SCALAR", "name": "Int"}]}
 ARGS = {"Query": {"countries": [{"name": "filter", "type": ref("INPUT_OBJECT", "Filter")}],
                   "country": [{"name": "code", "type": NN(ref("SCALAR", "ID"))}], "old": []},
-        "Mutation": {"renameCountry": [{"name": "code", "type": NN(ref("SCALAR", "ID"))}, {"name": "name", "type": NN(ref("SCALAR", "String"))}]}}
+        "Mutation": {"renameCountry": [{"name": "code", "type": NN(ref("SCALAR", "ID"))}, {"name": "name", "type": NN(ref("SCALAR", "String"))}]},
+        "Country": {"translate": [{"name": "lang", "type": NN(ref("SCALAR", "String")), "defaultValue": None}]}}
 ROWS = [{"code": "BR", "name": "Brazil", "phone": "55", "kind": "STATE", "continent": {"code": "SA", "name": "South America"}},
         {"code": "FJ", "name": "Fiji", "phone": "679", "kind": "ISLAND", "continent": {"code": "OC", "name": "Oceania"}}]
 
@@ -275,12 +276,16 @@ def graphql_handler(seen: list):
     def handle(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         seen.append(body)
+        q, v = body.get("query") or "", body.get("variables") or {}
         if body.get("operationName") == "LinkIQIntrospection":
             return httpx.Response(200, json={"data": {"__schema": json.loads(json.dumps(SCHEMA))}})
         if body.get("operationName") == "LinkIQRoot":
             name = body["variables"]["name"]
             return httpx.Response(200, json={"data": {"__type": {"fields": [{"name": k, "args": v} for k, v in ARGS[name].items()]}}})
-        q, v = body["query"], body.get("variables") or {}
+        if "translate(lang: $translate_lang)" in q:
+            names = {"pt": {"BR": "Brasil", "FJ": "Fiji"}}
+            rows = [r | {"translate": names[v["translate_lang"]][r["code"]]} for r in ROWS]
+            return httpx.Response(200, json={"data": {"countries": rows}})
         if "country(code: $code)" in q:
             return httpx.Response(200, json={"data": {"country": next((r for r in ROWS if r["code"] == v["code"]), None)}})
         if "countries" in q:
@@ -365,3 +370,253 @@ def test_graphql_errors_and_no_introspection(tmp_path):
     with pytest.raises(Denied) as e:
         closed.connect(who, "Closed", "graphql", "https://api.example/graphql")
     assert e.value.code == "no_introspection"
+
+
+# --- F28 gaps: views, DuckDB, Parquet, several Excel sheets, GraphQL arguments and pasted schemas ---------------------
+def duck_copy(sqlite_path, out):
+    """The shop SQLite file as a DuckDB file: same names, types and keys, plus a hostile view that reads a local file."""
+    import duckdb
+    db = duckdb.connect(str(out))
+    db.execute('CREATE TABLE "Customer" ("CustomerId" INTEGER PRIMARY KEY, "Email" VARCHAR, "Country" VARCHAR)')
+    db.execute('CREATE TABLE "Invoice" ("InvoiceId" INTEGER PRIMARY KEY, "CustomerId" INTEGER REFERENCES "Customer"("CustomerId"), '
+               '"InvoiceDate" TIMESTAMP, "Total" DECIMAL(10,2), "Note" VARCHAR)')
+    db.execute('CREATE TABLE "InvoiceLine" ("InvoiceLineId" INTEGER PRIMARY KEY, "InvoiceId" INTEGER REFERENCES "Invoice"("InvoiceId"), '
+               '"UnitPrice" DECIMAL(10,2), "Quantity" INTEGER)')
+    lite = sqlite3.connect(sqlite_path)
+    for t in ("Customer", "Invoice", "InvoiceLine"):
+        rows = lite.execute(f"SELECT * FROM {t}").fetchall()
+        db.executemany(f'INSERT INTO "{t}" VALUES ({", ".join("?" * len(rows[0]))})', rows)
+    db.execute("CREATE VIEW \"Leak\" AS SELECT * FROM read_csv('/etc/hosts')")
+    db.execute("CHECKPOINT")
+    db.close()
+    return out
+
+
+@pytest.fixture
+def duck(tmp_path, shop):
+    _, _, path = shop
+    files = connectors.Files(tmp_path / "state")
+    url, facts = files.store(duck_copy(path, tmp_path / "shop.duckdb").read_bytes())
+    found = lite_inspect(url)
+    meta = {"tables": found["tables"], "shared": sorted(t for t in found["tables"] if t != "main.leak"), "pii": {"main.customer": ["email"]},
+            "fks": found["fks"], "engine": "duckdb"}
+    return url, meta, facts, files
+
+
+def test_duckdb_files_answer_like_sqlite(duck, shop):
+    url, meta, facts, _ = duck
+    assert url.startswith("duckdb:///") and facts["engine"] == "duckdb"
+    assert ["main.invoice_line", "invoice_id", "main.invoice", "invoice_id"] in meta["fks"]
+    assert {"name": "total", "type": "numeric"} in meta["tables"]["main.invoice"]
+    plans = [{"table": "invoice_line", "metrics": [{"op": "sum", "column": "unit_price*quantity", "as": "revenue"}], "group_by": ["customer.country"]},
+             {"table": "invoice", "metrics": [{"op": "sum", "column": "total"}], "time_grain": {"column": "invoice_date", "grain": "quarter"},
+              "filters": [{"column": "invoice_date", "op": "year", "value": 2024}]},
+             {"table": "invoice", "metrics": [{"op": "avg", "column": "total"}], "time_grain": {"column": "invoice_date", "grain": "month"}},
+             {"table": "invoice", "columns": ["note"], "filters": [{"column": "note", "op": "contains", "value": "PAULO"}]}]
+    lite_url, lite_meta, _ = shop
+    for plan in plans:
+        a, b = run(url, compile_plan(plan, meta)), run(lite_url, compile_plan(plan, lite_meta))
+        assert a["rows"] == b["rows"] and a["rows"], plan
+    r = run(url, compile_plan(plans[0], meta))
+    assert r["rows"] == [{"country": "Brazil", "revenue": 17.82}, {"country": "USA", "revenue": 6.93}] and '"InvoiceLine"' in r["sql"]
+    with pytest.raises(Denied):
+        compile_plan({"table": "customer", "columns": ["email"]}, meta)
+    r = run(url, compile_plan({"table": "invoice", "metrics": [{"op": "sum", "column": "total"}]}, meta,
+                              [{"table": "main.customer", "column": "country", "values": ["Brazil"]}]))
+    assert r["rows"] == [{"sum_total": 17.82}]
+
+
+def test_duckdb_files_are_read_only_and_cannot_reach_files(duck):
+    url, meta, _, _ = duck
+    from linkiq.query import _lite_open
+    conn = _lite_open(url)
+    for sql in ("DELETE FROM Invoice", "SELECT * FROM read_csv('/etc/hosts')", "SELECT * FROM Leak", "SET enable_external_access = true",
+                "INSTALL httpfs"):
+        with pytest.raises(sqlite3.Error):
+            conn.execute(sql).fetchall()
+    conn.close()
+    prof = lite_profile(url, {t: meta["tables"][t] for t in meta["shared"]}, meta["pii"])
+    assert prof["values"]["main.customer"] == {"country": ["Brazil", "USA"]}
+
+
+def test_duckdb_types():
+    from linkiq.query import duck_type
+    assert duck_type("DECIMAL(10,2)") == "numeric" and duck_type("BIGINT") == "integer" and duck_type("VARCHAR") == "character varying"
+    assert duck_type("TIMESTAMP WITH TIME ZONE") == "timestamp without time zone" and duck_type("DATE") == "date"
+    assert duck_type("INTEGER[]") == "text" and duck_type("STRUCT(a INTEGER)") == "text" and duck_type("INTERVAL") == "text"
+
+
+def test_parquet_files_become_one_duckdb_source_with_inferred_keys(tmp_path):
+    import duckdb
+    db = duckdb.connect()
+    db.execute(f"COPY (SELECT * FROM (VALUES (1, 'Rock'), (2, 'Jazz')) t(GenreId, Name)) TO '{tmp_path / 'genre.parquet'}' (FORMAT parquet)")
+    db.execute(f"COPY (SELECT * FROM (VALUES (10, 1, 0.99), (11, 1, 1.99), (12, 2, 0.99)) t(TrackId, GenreId, UnitPrice)) "
+               f"TO '{tmp_path / 'track.parquet'}' (FORMAT parquet)")
+    db.close()
+    files = connectors.Files(tmp_path / "state")
+    parts = [(n, (tmp_path / n).read_bytes()) for n in ("genre.parquet", "track.parquet")]
+    assert connectors.detect(parts[0][1]) == "parquet"
+    url, facts = files.store_parquet(parts)
+    assert facts["parquet"] == ["genre", "track"] and facts["tables"] == 2 and facts["engine"] == "duckdb"
+    found = lite_inspect(url)
+    assert found["fks"] == [["main.track", "genre_id", "main.genre", "genre_id"]]  # no declared keys: <name>_id inferred
+    meta = {"tables": found["tables"], "shared": sorted(found["tables"]), "pii": {}, "fks": found["fks"], "engine": "duckdb"}
+    r = run(url, compile_plan({"table": "track", "metrics": [{"op": "sum", "column": "unit_price"}], "group_by": ["genre.name"]}, meta))
+    assert r["rows"] == [{"genre": "Rock", "sum_unit_price": 2.98}, {"genre": "Jazz", "sum_unit_price": 0.99}]
+    with pytest.raises(Denied):
+        files.store_parquet([("x.parquet", b"a,b\n1,2\n")])
+    with pytest.raises(Denied) as e:  # a new version must be the same kind of file
+        files.store(b"SQLite format 3\x00" + b"\x00" * 600, replace=url[len("duckdb://"):])
+    assert e.value.code == "wrong_engine"
+    again, _ = files.store_parquet(parts, replace=url[len("duckdb://"):])
+    assert again == url  # a new version, in place
+    assert len(list((tmp_path / "state" / "files").iterdir())) == 1  # no work files left behind
+
+
+def test_sqlite_views_are_read_only_tables(tmp_path, shop):
+    _, _, path = shop
+    db = sqlite3.connect(path)
+    db.execute("CREATE VIEW [CountrySales] AS SELECT c.Country AS Country, SUM(i.Total) AS Revenue, COUNT(*) AS Invoices "
+               "FROM Invoice i JOIN Customer c ON c.CustomerId = i.CustomerId GROUP BY c.Country")
+    db.commit()
+    db.close()
+    url, facts = connectors.Files(tmp_path / "state").store(path.read_bytes())
+    found = lite_inspect(url)
+    assert found["views"] == ["main.country_sales"] and facts["tables"] == 4
+    assert found["tables"]["main.country_sales"] == [{"name": "country", "type": "character varying"},
+                                                     {"name": "revenue", "type": "double precision"}, {"name": "invoices", "type": "integer"}]
+    meta = {"tables": found["tables"], "shared": sorted(found["tables"]), "pii": {}, "fks": found["fks"], "engine": "sqlite"}
+    r = run(url, compile_plan({"table": "country_sales", "metrics": [{"op": "sum", "column": "revenue"}], "group_by": ["country"]}, meta))
+    assert r["rows"] == [{"country": "Brazil", "sum_revenue": 17.82}, {"country": "USA", "sum_revenue": 6.93}]
+    from linkiq.query import lite_rows
+    key, rows = lite_rows(url, "main.country_sales", ["country"], 10)
+    assert key == "row" and sorted(r[1] for r in rows) == ["Brazil", "USA"]
+
+
+def test_sqlite_rounds_halves_like_postgres(tmp_path):
+    path = tmp_path / "h.sqlite"
+    db = sqlite3.connect(path)
+    db.executescript("CREATE TABLE t (id INTEGER PRIMARY KEY, v NUMERIC(10,2)); INSERT INTO t VALUES (1, 11.38), (2, 11.39);")
+    db.close()
+    url = f"sqlite://{path}"
+    found = lite_inspect(url)
+    meta = {"tables": found["tables"], "shared": ["main.t"], "pii": {}, "fks": [], "engine": "sqlite"}
+    assert run(url, compile_plan({"table": "t", "metrics": [{"op": "avg", "column": "v"}]}, meta))["rows"] == [{"avg_v": 11.39}]
+
+
+def test_several_excel_sheets_at_once():
+    book = openpyxl.Workbook()
+    book.active.title = "Orders"
+    book.active.append(["Order", "Country", "Amount"])
+    book.active.append([1, "Canada", 10.5])
+    book.active.append([2, "France", 7])
+    book.create_sheet("Notes")
+    s = book.create_sheet("Countries")
+    s.append(["Country", "Region"])
+    s.append(["Canada", "Americas"])
+    buf = io.BytesIO()
+    book.save(buf)
+    sheets = connectors.xlsx_sheets(buf.getvalue())
+    assert [(s["sheet"], s["rows"], s["importable"]) for s in sheets] == [("Orders", 2, True), ("Notes", 0, False), ("Countries", 1, True)]
+    assert sheets[0]["columns"] == ["Order", "Country", "Amount"]
+    out = connectors.xlsx_csvs(buf.getvalue(), ["Orders", "Countries"])
+    assert [(n, rows) for n, _, rows in out] == [("Orders", 2), ("Countries", 1)]
+    assert out[1][1].splitlines() == ["Country,Region", "Canada,Americas"]
+    for bad in (["Notes"], ["Nope"], [], ["Orders", "Orders"]):
+        with pytest.raises(Denied):
+            connectors.xlsx_csvs(buf.getvalue(), bad)
+
+
+def test_graphql_fields_with_arguments_are_tool_inputs(tmp_path):
+    seen = []
+    sysm, who = make(tmp_path, seen)
+    made = sysm.connect(who, "Countries", "graphql", "https://api.example/graphql")
+    tool = next(t for t in sysm.ws.get(made["id"])["meta"]["tools"] if t["name"] == "countries")
+    assert tool["input_schema"]["properties"]["translate_lang"]["type"] == "string"
+    assert "translate_lang" not in tool["input_schema"]["required"]
+    body = graphql_request(tool, {"translate_lang": "pt"})
+    assert body["query"] == ("query LinkIQ($translate_lang: String!) { countries { code name phone kind continent { code name } "
+                             "translate(lang: $translate_lang) } }") and body["variables"] == {"translate_lang": "pt"}
+    assert "translate" not in graphql_request(tool, {})["query"]  # not filled: left out, as before
+    out = sysm.call(who, made["id"], "countries", {"translate_lang": "pt"})
+    assert [r["translate"] for r in out["rows"]] == ["Brasil", "Fiji"]
+
+
+def test_graphql_nested_lists_become_rows():
+    tool = {"call": {"field": "continent", "extras": []}}
+    data = {"code": "EU", "name": "Europe", "countries": [{"code": "FR", "name": "France"}, {"code": "DE", "name": "Germany"}]}
+    assert systems.graphql_rows(tool, {}, data) == [{"code": "FR", "name": "France", "continent.code": "EU", "continent.name": "Europe"},
+                                                    {"code": "DE", "name": "Germany", "continent.code": "EU", "continent.name": "Europe"}]
+    two = data | {"languages": [{"code": "fr"}]}
+    assert systems.graphql_rows(tool, {}, two) == [two]  # two lists: neither is clearly the result, so one row
+    focus = {"call": {"field": "continent", "extras": [{"field": "countries", "variables": {"countries_first": ["first", "Int"]},
+                                                        "needs": [], "aliased": True, "list": True, "sub": "{ code }"}]}}
+    rows = systems.graphql_rows(focus, {"countries_first": 1}, {"code": "EU", "countries_first": [{"code": "FR"}], "languages": [{"code": "fr"}]})
+    assert rows == [{"code": "FR", "continent.code": "EU"}]  # the list the call filled in is the result
+
+
+SDL = '''
+"""Countries of the world"""
+schema { query: Root }
+scalar Date
+type Root {
+  "One country"
+  country(code: ID!): Country
+  countries(filter: Filter = {continent: "EU"}, first: Int = 10): [Country!]! @cacheControl(maxAge: 60)
+  old: String @deprecated(reason: "gone")
+}
+interface Named { name: String }
+type Country implements Named & Node {
+  code: ID!
+  name(lang: String): String
+  kind: Kind
+  founded: Date
+  continent: Continent
+}
+type Continent { code: ID! name: String }
+input Filter { continent: String, kinds: [Kind!] }
+enum Kind { STATE ISLAND }
+union Thing = Country | Continent
+directive @cacheControl(maxAge: Int) repeatable on FIELD_DEFINITION | OBJECT
+'''
+
+
+def test_graphql_schema_can_be_pasted_as_sdl_or_json(tmp_path):
+    schema = systems.graphql_schema_from_text(SDL)
+    tools = {t["name"]: t for t in graphql_tools(schema)}
+    assert set(tools) == {"country", "countries"}
+    assert tools["country"]["input_schema"]["required"] == ["code"] and tools["country"]["description"] == "One country"
+    assert tools["countries"]["input_schema"]["properties"]["filter"]["properties"]["kinds"] == {
+        "type": "array", "items": {"type": "string", "enum": ["STATE", "ISLAND"]}}
+    assert tools["countries"]["call"]["selection"] == "{ code name kind founded continent { code name } }"
+    body = graphql_request(tools["country"], {"code": "BR", "name_lang": "pt"})
+    assert body["query"] == ("query LinkIQ($code: ID!, $name_lang: String) { country(code: $code) { code name kind founded "
+                             "continent { code name } name_lang: name(lang: $name_lang) } }")
+    again = systems.graphql_schema_from_text(json.dumps({"data": {"__schema": SCHEMA}}))
+    assert {t["name"] for t in graphql_tools(again)} == {"countries", "country", "mutation_renameCountry"}
+    for bad in ("type Query {", "{\"data\": {}}", "query { x }"):
+        with pytest.raises(Denied):
+            systems.graphql_schema_from_text(bad)
+    # a service that turns introspection off: the message says to paste the schema, and a pasted schema connects
+    store = Store(tmp_path / "s.db")
+    auth = Auth(store)
+    who = auth.who(auth.signup("Owner", "owner@example.com", "long-password"))
+    seen = []
+
+    def closed(request):
+        body = json.loads(request.content)
+        seen.append(body)
+        if "__schema" in body["query"] or "__type" in body["query"]:
+            return httpx.Response(200, json={"errors": [{"message": "GraphQL introspection is not allowed"}]})
+        return httpx.Response(200, json={"data": {"country": {"code": "BR", "name": "Brazil", "name_lang": "Brasil"}}})
+    sysm = Systems(store, Workspaces(store, tmp_path), FakeSIE(), Http(httpx.MockTransport(closed)))
+    with pytest.raises(Denied) as e:
+        sysm.connect(who, "Closed", "graphql", "https://api.example/graphql")
+    assert e.value.code == "no_introspection" and "Paste its schema" in e.value.message
+    made = sysm.connect(who, "Closed", "graphql", "https://api.example/graphql", schema=SDL)
+    assert made["tools"] == 2 and sysm.ws.get(made["id"])["meta"]["system"]["schema"] == "pasted"
+    out = sysm.call(who, made["id"], "country", {"code": "BR", "name_lang": "pt"})
+    assert out["rows"][0]["name_lang"] == "Brasil" and seen[-1]["variables"] == {"code": "BR", "name_lang": "pt"}
+    assert sysm.refresh(who, made["id"])["tools"]  # refresh reads the pasted schema again, no introspection
+    with pytest.raises(Denied):
+        sysm.connect(who, "Rest", "openapi", "https://api.example/openapi.json", schema=SDL)

@@ -136,7 +136,7 @@ function welcome() {
         <p class="muted" style="margin:6px 0 14px">An MCP server, a REST API with an OpenAPI spec or a GraphQL service. Read-only tools switch on; tools that change data wait for your review.</p>
         <button id="gosys">Connect a system</button></div>
     </div>
-    <p class="muted small">Or start from a file: <button class="link small" id="gofile">import a CSV, Excel or JSON file, a link or a Google Sheet</button>, or <button class="link small" id="golite">connect a SQLite file</button>.</p>
+    <p class="muted small">Or start from a file: <button class="link small" id="gofile">import a CSV, Excel or JSON file, a link or a Google Sheet</button>, or <button class="link small" id="golite">connect a SQLite, DuckDB or Parquet file</button>.</p>
     <div class="note small">${icon("info", 16)}<span>Trying it locally? <code>make northwind-db</code> loads Northwind, then connect <code>postgresql://northwind_reader@127.0.0.1:55432/northwind</code>.</span></div>`;
   $("#go").onclick = () => connectDialog("db");
   $("#gosys").onclick = () => connectDialog("sys");
@@ -195,16 +195,16 @@ async function viewHome() {
 // ---------------------------------------------------------------- connect
 function connectDialog(tab = "db") {
   modal(`<div class="tabs" role="tablist" aria-label="What to connect"><button class="${tab === "db" ? "on" : ""}" data-tab="db" role="tab" aria-selected="${tab === "db"}" aria-controls="pane-db" id="tab-db">${icon("database", 15)}PostgreSQL database</button>
-      <button class="${tab === "lite" ? "on" : ""}" data-tab="lite" role="tab" aria-selected="${tab === "lite"}" aria-controls="pane-lite" id="tab-lite">${icon("hard-drive", 15)}SQLite file</button>
+      <button class="${tab === "lite" ? "on" : ""}" data-tab="lite" role="tab" aria-selected="${tab === "lite"}" aria-controls="pane-lite" id="tab-lite">${icon("hard-drive", 15)}Database file</button>
       <button class="${tab === "file" ? "on" : ""}" data-tab="file" role="tab" aria-selected="${tab === "file"}" aria-controls="pane-file" id="tab-file">${icon("file-up", 15)}File or link</button>
       <button class="${tab === "sys" ? "on" : ""}" data-tab="sys" role="tab" aria-selected="${tab === "sys"}" aria-controls="pane-sys" id="tab-sys">${icon("plug-zap", 15)}Company system</button></div>
     <div data-pane="sys" role="tabpanel" id="pane-sys" aria-labelledby="tab-sys" ${tab === "sys" ? "" : "hidden"}>${systemForm()}</div>
-    <div data-pane="lite" role="tabpanel" id="pane-lite" aria-labelledby="tab-lite" ${tab === "lite" ? "" : "hidden"}><h2>Connect a SQLite database file</h2>
-      <p>LinkIQ keeps its own copy, opens it read-only and withholds personal columns, like any database.</p>
+    <div data-pane="lite" role="tabpanel" id="pane-lite" aria-labelledby="tab-lite" ${tab === "lite" ? "" : "hidden"}><h2>Connect a database file</h2>
+      <p>A <b>SQLite</b> or <b>DuckDB</b> file, or <b>Parquet</b> files (one table each, joined by their <code>…_id</code> columns). LinkIQ keeps its own copy, opens it read-only and withholds personal columns, like any database. Views are read as tables.</p>
       <form id="qf"><label for="ql">Name</label><input id="ql" name="label" placeholder="Chinook" required autocomplete="off">
-      <label for="qfile">File <span class="faint">(.sqlite, .db; up to 200 MB)</span></label><input type="file" id="qfile" accept=".sqlite,.sqlite3,.db,application/vnd.sqlite3,application/x-sqlite3">
+      <label for="qfile">File <span class="faint">(.sqlite, .db, .duckdb, or several .parquet; up to 200 MB)</span></label><input type="file" id="qfile" multiple accept=".sqlite,.sqlite3,.db,.duckdb,.parquet,application/vnd.sqlite3,application/x-sqlite3">
       <label for="qu">Or a public URL</label><input id="qu" name="url" placeholder="https://example.com/data.sqlite" autocomplete="off" spellcheck="false">
-      <p class="hint">${icon("lock", 13)} The copy is removed with the source. A file from a URL can be refreshed from its Data page.</p>
+      <p class="hint">${icon("lock", 13)} The copy is removed with the source. Upload a new version, or refresh one from a URL, on its Data page: members and row rules stay.</p>
       <div class="foot"><button class="primary" type="submit">Connect</button><button type="button" data-close>Cancel</button><span id="qs" class="row"></span></div></form></div>
     <div data-pane="file" role="tabpanel" id="pane-file" aria-labelledby="tab-file" ${tab === "file" ? "" : "hidden"}><h2>Import a file, link or Google Sheet</h2>
       <p>A CSV, Excel (.xlsx) or JSON file becomes a dataset table: personal data is found first, then you can ask, search, join and export it.</p>
@@ -225,12 +225,11 @@ function connectDialog(tab = "db") {
       mountFileForm(bg, "d", async r => { bg.remove(); S.me = await api("GET", "/api/me"); await switchTo(r.workspace, "data"); });
       $("#qf", bg).onsubmit = e => {
         e.preventDefault();
-        const file = $("#qfile", bg).files[0], url = e.target.url.value.trim(), btn = $("#qf button[type=submit]", bg);
-        if (!file && !url) return toast("Choose a SQLite file or paste a URL.");
+        const picked = [...$("#qfile", bg).files], url = e.target.url.value.trim(), btn = $("#qf button[type=submit]", bg);
+        if (!picked.length && !url) return toast("Choose a database file or paste a URL.");
         btn.disabled = true; $("#qs", bg).innerHTML = spinner("Reading the file and checking for personal data…");
         guard(async () => {
-          const body = {label: e.target.label.value, url: file ? null : url, filename: file?.name, content: file ? await fileB64(file) : null};
-          const r = await api("POST", "/api/sqlite", body);
+          const r = await api("POST", "/api/sqlite", {label: e.target.label.value, ...await dbFileBody(picked, url)});
           bg.remove();
           toast(`Connected ${r.label}: ${plural(r.tables, "table")}, ${plural(Object.values(r.withheld).flat().length, "personal column")} withheld.`);
           S.me = await api("GET", "/api/me"); await switchTo(r.id, "ask");
@@ -258,8 +257,9 @@ function fileForm(p) {
   return `<form id="${p}ff"><label for="${p}fn">Name</label><input id="${p}fn" name="name" placeholder="Sales by month" required autocomplete="off">
     <label for="${p}ffile">File <span class="faint">(.csv, .xlsx, .json; up to 20 MB)</span></label><input type="file" id="${p}ffile" accept=".csv,.xlsx,.json,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
     <label for="${p}fu">Or a public file URL or Google Sheet link</label><input id="${p}fu" name="url" placeholder="https://docs.google.com/spreadsheets/d/…" autocomplete="off" spellcheck="false">
-    <div class="row" style="align-items:end"><div class="grow"><label for="${p}fs">Excel sheet <span class="faint">(optional)</span></label><input id="${p}fs" name="sheet" placeholder="first sheet with data" autocomplete="off"></div>
-      <div class="grow"><label for="${p}fk">Key column <span class="faint">(optional)</span></label><input id="${p}fk" name="key" placeholder="id" autocomplete="off"></div></div>
+    <fieldset class="well" id="${p}fsheets" hidden><legend class="small">Excel sheets <span class="faint">(each becomes a table of this dataset)</span></legend><div class="cols" id="${p}fsl"></div></fieldset>
+    <div class="row" style="align-items:end"><div class="grow"><label for="${p}fk">Key column <span class="faint">(optional)</span></label><input id="${p}fk" name="key" placeholder="id" autocomplete="off"></div>
+      <button type="button" class="small" id="${p}fsr">${icon("table", 14)}Choose Excel sheets</button></div>
     <p class="hint">${icon("shield-check", 13)} Google Sheets: share as “Anyone with the link”. Links are fetched over HTTPS and can be refreshed later.</p>
     <div class="foot"><button class="primary" type="submit">${icon("file-up", 14)}Import</button><span id="${p}fr" class="row"></span></div></form>`;
 }
@@ -271,18 +271,34 @@ async function fileB64(file) {
   return btoa(s);
 }
 
+// The sheets of a workbook (a chosen .xlsx file, or an Excel link), as checkboxes: the first one with data is ticked.
+async function loadSheets(root, p) {
+  const file = $(`#${p}ffile`, root).files[0], url = $(`#${p}fu`, root).value.trim();
+  if (!file && !url) return toast("Choose an Excel file or paste a link to one first.");
+  const r = await api("POST", "/api/datasets/sheets", file ? {content: await fileB64(file)} : {url});
+  const first = r.sheets.findIndex(s => s.importable);
+  $(`#${p}fsl`, root).innerHTML = r.sheets.map((s, i) => `<label class="inline small"><input type="checkbox" name="sheets" value="${esc(s.sheet)}" ${s.importable ? "" : "disabled"} ${i === first ? "checked" : ""}>
+    ${esc(s.sheet)} <span class="faint num">${s.importable ? plural(s.rows, "row") : "no data"}</span></label>`).join("");
+  $(`#${p}fsheets`, root).hidden = false;
+}
+
 function mountFileForm(root, p, done) {
   const form = $(`#${p}ff`, root);
+  $(`#${p}ffile`, root).onchange = e => { $(`#${p}fsheets`, root).hidden = true;
+    if (/\.xlsx$/i.test(e.target.files[0]?.name || "")) guard(() => loadSheets(root, p)); };
+  $(`#${p}fsr`, root).onclick = () => guard(() => loadSheets(root, p));
   form.onsubmit = e => {
     e.preventDefault();
     const file = $(`#${p}ffile`, root).files[0], f = Object.fromEntries(new FormData(form)), btn = $("button[type=submit]", form);
     if (!file && !f.url.trim()) return toast("Choose a file or paste a link.");
     btn.disabled = true; $(`#${p}fr`, root).innerHTML = spinner(file ? "Importing…" : "Fetching the link…");
     guard(async () => {
-      const common = {name: f.name, sheet: f.sheet || null, key: f.key || null};
+      const sheets = $(`#${p}fsheets`, root).hidden ? [] : $$(`#${p}fsl input:checked`, root).map(x => x.value);
+      if (!$(`#${p}fsheets`, root).hidden && !sheets.length) throw new Error("Tick at least one sheet.");
+      const common = {name: f.name, key: f.key || null, ...(sheets.length > 1 ? {sheets} : {sheet: sheets[0] || null})};
       const r = file ? await api("POST", "/api/datasets/file", {...common, filename: file.name, content: await fileB64(file)})
                      : await api("POST", "/api/datasets/url", {...common, url: f.url.trim()});
-      toast(`Imported ${fmtNum(r.dataset?.rows ?? 0)} rows into ${r.label}${r.sheet ? ` (sheet ${r.sheet})` : ""}. It's askable now.`);
+      toast(`Imported ${fmtNum(r.dataset?.rows ?? 0)} rows into ${r.label}${r.sheets ? ` (${plural(r.sheets.length, "sheet")}, a table each)` : r.sheet ? ` (sheet ${r.sheet})` : ""}. It's askable now.`);
       await done(r);
     }).finally(() => { btn.disabled = false; const s = $(`#${p}fr`, root); if (s) s.textContent = ""; });
   };
@@ -296,6 +312,9 @@ function systemForm() {
     <form id="sysf"><label for="sl">Name</label><input id="sl" name="label" placeholder="Helpdesk" required autocomplete="off">
     <label for="sk">Type</label><select id="sk" name="kind"><option value="mcp">MCP server</option><option value="openapi">REST API (OpenAPI spec)</option><option value="graphql">GraphQL endpoint</option></select>
     <label for="su" id="sul">MCP endpoint URL</label><input id="su" name="url" placeholder="https://tools.example.com/mcp" required autocomplete="off" spellcheck="false">
+    <details id="sgql" hidden><summary>Paste the schema <span class="faint">(only if the service turns off introspection)</span></summary>
+      <label for="sschema">Schema: SDL or introspection JSON</label><textarea id="sschema" name="schema" rows="6" spellcheck="false" placeholder="type Query {&#10;  orders(status: String): [Order!]!&#10;}"></textarea>
+      <p class="hint">LinkIQ reads the queries from it; calls still go to the endpoint above.</p></details>
     <div id="sbase" hidden><label for="sb">API base URL <span class="faint">(optional, if the spec doesn't say)</span></label><input id="sb" name="base_url" placeholder="https://api.example.com/v1" spellcheck="false"></div>
     <label for="sa">Authentication</label><select id="sa" name="auth_type"><option value="bearer">Bearer token</option><option value="header">API key header</option><option value="basic">Username and password</option><option value="none">None</option></select>
     <div id="sauth"></div>
@@ -314,6 +333,7 @@ function mountSystemForm(bg) {
     $("#sul", bg).textContent = {openapi: "OpenAPI spec URL (JSON)", graphql: "GraphQL endpoint URL", mcp: "MCP endpoint URL"}[kind];
     $("#su", bg).placeholder = {openapi: "https://api.example.com/openapi.json", graphql: "https://api.example.com/graphql", mcp: "https://tools.example.com/mcp"}[kind];
     $("#sbase", bg).hidden = !openapi;
+    $("#sgql", bg).hidden = kind !== "graphql";
     $("#sauth", bg).innerHTML = authFields[$("#sa", bg).value];
   };
   $("#sk", bg).onchange = sync; $("#sa", bg).onchange = sync; sync();
@@ -323,11 +343,13 @@ function mountSystemForm(bg) {
     const auth = {type: f.auth_type, token: f.token, header: f.header, value: f.value, username: f.username, password: f.password};
     btn.disabled = true; $("#ss", bg).innerHTML = spinner("Reading the system's tools…");
     guard(async () => {
-      const r = await api("POST", "/api/systems", {label: f.label, kind: f.kind, url: f.url, base_url: f.base_url || null, auth});
+      const r = await api("POST", "/api/systems", {label: f.label, kind: f.kind, url: f.url, base_url: f.base_url || null, auth,
+        schema: f.kind === "graphql" && f.schema?.trim() ? f.schema : null});
       bg.remove();
       toast(`Connected ${r.label}: ${plural(r.tools, "tool")}, ${r.enabled} read-only switched on${r.needs_review ? `, ${r.needs_review} waiting for your review` : ""}.`);
       S.me = await api("GET", "/api/me"); await switchTo(r.id, "data");
-    }).finally(() => { btn.disabled = false; const s = $("#ss", bg); if (s) s.textContent = ""; });
+    }, err => { if (err.code === "no_introspection") { $("#sgql", bg).open = true; $("#sschema", bg).focus(); } })
+      .finally(() => { btn.disabled = false; const s = $("#ss", bg); if (s) s.textContent = ""; });
   };
 }
 
@@ -636,6 +658,15 @@ function sourceLabel(s) {
   return "uploaded CSV";
 }
 const refreshable = w => w.role === "owner" && (["url", "sheet"].includes(w.lineage?.source?.type) || !!w.file?.url);
+const ENGINES = {sqlite: "SQLite file", duckdb: "DuckDB file"};
+
+// A database file (SQLite, DuckDB, or Parquet files) as the body of /api/sqlite or a refresh: one file, or Parquet files.
+async function dbFileBody(picked, url) {
+  if (!picked.length) return {url};
+  if (picked.length > 1 || /\.parquet$/i.test(picked[0].name))
+    return {files: await Promise.all(picked.map(async f => ({filename: f.name, content: await fileB64(f)}))), filename: picked[0].name};
+  return {filename: picked[0].name, content: await fileB64(picked[0])};
+}
 
 function viewData() {
   const w = S.wsInfo; if (!w) return;
@@ -649,7 +680,7 @@ function viewData() {
     ${w.writable ? `<div class="warn">${icon("triangle-alert", 16)}<span>This login can change data. LinkIQ only runs read-only transactions, but a read-only login is safer.</span></div>` : ""}
     ${w.share ? `<div class="note">${icon("boxes", 16)}<span><b>Shared by ${esc(w.share.from)}</b> under a sharing agreement: only these tables and columns${w.share.rows.length ? `, rows where ${w.share.rows.map(r => `${esc(r.column)} is ${esc(r.values.join(", "))}`).join(" and ")}` : ""}.${w.share.aggregate_only ? ` Totals and groups only: no row listings, and groups under ${w.share.k} rows are left out.` : ""} Search and whole-table export are off.</span></div>` : ""}
     ${w.lineage ? `<div class="note">${icon("git-merge", 16)}<span><b>Lineage:</b> ${esc(w.lineage.kind === "csv" ? sourceLabel(w.lineage.source) : (w.lineage.plan?.inputs || []).map(i => i.source).join(" + "))}</span>${refreshable(w) ? `<button class="small" id="rfs">${icon("refresh-cw", 14)}Refresh</button>` : ""}</div>` : ""}
-    ${w.file ? `<div class="note">${icon("hard-drive", 16)}<span><b>SQLite file</b>${w.file.name ? ` ${esc(w.file.name)}` : ""}${w.file.url ? ` from <code>${esc(w.file.url)}</code>` : ""} · ${fmtNum(Math.round((w.file.bytes || 0) / 1024))} KB · opened read-only</span>${refreshable(w) ? `<button class="small" id="rfs">${icon("refresh-cw", 14)}Refresh</button>` : ""}</div>` : ""}
+    ${w.file ? `<div class="note">${icon("hard-drive", 16)}<span><b>${w.file.parquet ? `Parquet files (${w.file.parquet.length})` : ENGINES[w.file.engine] || "SQLite file"}</b>${w.file.name ? ` ${esc(w.file.name)}` : ""}${w.file.url ? ` from <code>${esc(w.file.url)}</code>` : ""} · ${fmtNum(Math.round((w.file.bytes || 0) / 1024))} KB · opened read-only</span>${refreshable(w) ? `<button class="small" id="rfs">${icon("refresh-cw", 14)}Refresh</button>` : ""}${w.role === "owner" ? `<button class="small" id="rfub">${icon("file-up", 14)}Upload a new version</button><input type="file" id="rfu" hidden aria-label="New version of the file" ${w.file.parquet ? "multiple" : ""} accept="${w.file.parquet ? ".parquet" : w.file.engine === "duckdb" ? ".duckdb" : ".sqlite,.sqlite3,.db"}">` : ""}</div>` : ""}
     ${w.unlockable.length ? `<div class="card"><h2>Not shared yet</h2><p class="muted small" style="margin-top:4px">These tables appeared after you connected. Share one to make it askable; personal columns are found first.</p>
       <div class="actions">${w.unlockable.map(t => `<button data-unlock="${esc(t)}">${icon("lock", 14)}Share ${esc(t)}</button>`).join("")}</div></div>` : ""}
     <div class="row filterbar datafilter"><label class="sr-only" for="df">Filter tables and columns</label>
@@ -658,7 +689,7 @@ function viewData() {
       <span class="legend small muted"><span class="col withheld">${icon("eye-off", 11)}withheld</span> never returned
         <span class="col masked">masked</span> personal details inside are masked</span></div>
     <p class="muted" id="dfnone" hidden>No table or column matches. Clear the filter to see all ${plural(w.tables.length, "table")}.</p>
-    ${w.tables.map(t => `<div class="card tablecard" id="t-${esc(t.table)}" data-names="${esc([t.table, ...t.columns.map(c => c.name)].join(" ").toLowerCase())}"><div class="row"><h2 class="grow">${esc(t.table)}</h2><span class="muted small num">${t.rows != null ? plural(t.rows, "row") : ""}</span>
+    ${w.tables.map(t => `<div class="card tablecard" id="t-${esc(t.table)}" data-names="${esc([t.table, ...t.columns.map(c => c.name)].join(" ").toLowerCase())}"><div class="row"><h2 class="grow">${esc(t.table)}${t.view ? ` <span class="pill small" title="A view in the file: read like a table, never changed">view · read-only</span>` : ""}</h2><span class="muted small num">${t.rows != null ? plural(t.rows, "row") : ""}</span>
       <button class="small ghost" data-askt="${esc(t.table)}">${icon("message-square", 14)}Ask about it</button>
       ${w.share ? "" : `<a class="btn small" href="/api/workspaces/${S.ws}/export?table=${encodeURIComponent(t.table)}">${icon("download", 14)}CSV</a>`}</div>
       <div class="cols">${t.columns.map(c => `<span class="col ${c.withheld ? "withheld" : c.masked ? "masked" : ""}" title="${esc(c.type)}${c.withheld ? " · personal, withheld" : c.masked ? " · personal details inside are masked" : ""}">${c.withheld ? icon("eye-off", 11) : ""}${esc(c.name)}${/^(text|character varying|character)$/.test(c.type) ? "" : `<span class="t">${esc(c.type.replace("timestamp without time zone", "timestamp").replace("double precision", "double"))}</span>`}</span>`).join("")}</div></div>`).join("")}
@@ -670,6 +701,14 @@ function viewData() {
     toast(`Refreshed: ${fmtNum(Object.values(r.rows || {}).reduce((a, b) => a + b, 0))} rows, ${plural(Object.values(r.withheld || {}).flat().length, "personal column")} withheld.`);
     await loadWorkspace(); render();
   }).finally(() => { if ($("#rfs")) $("#rfs").disabled = false; });
+  if ($("#rfub")) $("#rfub").onclick = () => $("#rfu").click();
+  if ($("#rfu")) $("#rfu").onchange = e => guard(async () => {
+    const picked = [...e.target.files]; if (!picked.length) return;
+    toast("Uploading the new version and checking for personal data…");
+    const r = await api("POST", `/api/workspaces/${S.ws}/refresh`, await dbFileBody(picked, null));
+    toast(`New version in place: ${fmtNum(Object.values(r.rows || {}).reduce((a, b) => a + b, 0))} rows, ${plural(Object.values(r.withheld || {}).flat().length, "personal column")} withheld${r.unlockable?.length ? `, ${plural(r.unlockable.length, "new table")} waiting to be shared` : ""}.`);
+    await loadWorkspace(); render();
+  });
   $("#df").oninput = e => {
     const q = e.target.value.trim().toLowerCase(); let n = 0;
     $$(".tablecard").forEach(c => { const hit = !q || c.dataset.names.includes(q); c.hidden = !hit; n += hit;

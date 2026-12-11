@@ -416,6 +416,8 @@ GQL_SCALARS = {"Int": {"type": "integer"}, "Float": {"type": "number"}, "Boolean
                "String": {"type": "string"}, "ID": {"type": ["string", "integer"]}}
 GQL_NAME = re.compile(r"^[_A-Za-z][_0-9A-Za-z]{0,127}$")
 MAX_SELECTED = 30
+MAX_EXTRAS = 6  # fields of a result that take arguments, offered as optional tool inputs
+MAX_SCHEMA_BYTES = 1024 * 1024  # a pasted schema
 
 
 def _gql_named(ref: dict) -> dict:
@@ -465,7 +467,7 @@ def _gql_selection(ref: dict, types: dict, depth: int = 0) -> str:
     for f in t.get("fields") or []:
         if f.get("isDeprecated") or not GQL_NAME.fullmatch(str(f.get("name") or "")) or any(
                 (a.get("type") or {}).get("kind") == "NON_NULL" and a.get("defaultValue") is None for a in f.get("args") or []):
-            continue  # fields that need inputs of their own are left out
+            continue  # fields that need inputs of their own are left out (they become tool inputs: _gql_extras)
         inner = types.get(_gql_named(f.get("type") or {}).get("name")) or {}
         if inner.get("kind") in ("SCALAR", "ENUM"):
             plain.append(f["name"])
@@ -481,12 +483,77 @@ def _gql_selection(ref: dict, types: dict, depth: int = 0) -> str:
     return "{ " + " ".join(picked or ["__typename"]) + " }"
 
 
+def _gql_extras(ref: dict, types: dict, taken: set[str]) -> tuple[list[dict], dict]:
+    """Fields of the result that take arguments (`translate(lang:)`, `posts(first:)`), as optional tool inputs named
+    `<field>_<argument>`. A field is added to the query only when its required arguments are filled; one that is already
+    selected without arguments gets an alias (`name_lang: name(lang: $name_lang)`), so both come back."""
+    t = types.get(_gql_named(ref).get("name")) or {}
+    extras, props = [], {}
+    for f in t.get("fields") or []:
+        name = str(f.get("name") or "")
+        args = [a for a in f.get("args") or [] if GQL_NAME.fullmatch(str(a.get("name") or ""))]
+        if not args or f.get("isDeprecated") or not GQL_NAME.fullmatch(name) or len(extras) >= MAX_EXTRAS or len(args) > 4:
+            continue
+        try:
+            variables = {f"{name}_{a['name']}": [a["name"], _gql_type_text(a["type"])] for a in args}
+        except Denied:
+            continue  # argument types that weren't introspected in full
+        if taken & set(variables) or not all(GQL_NAME.fullmatch(v) for v in variables):
+            continue
+        inner = types.get(_gql_named(f.get("type") or {}).get("name")) or {}
+        if inner.get("kind") not in ("SCALAR", "ENUM", "OBJECT", "INTERFACE"):
+            continue
+        sub = "" if inner.get("kind") in ("SCALAR", "ENUM") else _gql_selection(f["type"], types, 1)
+        needs = [f"{name}_{a['name']}" for a in args if (a.get("type") or {}).get("kind") == "NON_NULL" and a.get("defaultValue") is None]
+        extras.append({"field": name, "sub": sub, "variables": variables, "needs": needs, "aliased": not needs,
+                       "list": _gql_is_list(f.get("type") or {})})
+        for a in args:
+            note = f"Only for the {name} field of each result" + (f": {str(a['description'])[:160]}" if a.get("description") else ".")
+            props[f"{name}_{a['name']}"] = _gql_schema(a["type"], types) | {"description": note}
+        taken |= set(variables)
+    return extras, props
+
+
+def _gql_is_list(ref: dict) -> bool:
+    while ref.get("kind") == "NON_NULL":
+        ref = ref.get("ofType") or {}
+    return ref.get("kind") == "LIST"
+
+
+def _gql_enrich(post, schema: dict, types: dict) -> None:
+    """Full argument types for the fields of root fields' result types (the first introspection query only reads
+    argument kinds, to stay under services' depth limits): one small query per type that has fields with arguments."""
+    roots = [(schema.get(r) or {}).get("name") for r in ("queryType", "mutationType")]
+    wanted = []
+    for root in roots:
+        for f in (types.get(root) or {}).get("fields") or []:
+            name = _gql_named(f.get("type") or {}).get("name")
+            t = types.get(name) or {}
+            if name not in roots and name not in wanted and t.get("kind") in ("OBJECT", "INTERFACE") and any(
+                    x.get("args") for x in t.get("fields") or []):
+                wanted.append(name)
+    for name in wanted[:20]:
+        try:
+            found = post({"query": INTROSPECT_ROOT, "variables": {"name": name}, "operationName": "LinkIQRoot"})
+        except Denied:
+            continue
+        fields = ((found.get("data") or {}).get("__type") or {}).get("fields") or [] if isinstance(found, dict) else []
+        args = {f.get("name"): f.get("args") or [] for f in fields if isinstance(f, dict)}
+        for f in types[name].get("fields") or []:
+            if f.get("name") in args:
+                f["args"] = args[f["name"]]
+
+
+NO_INTROSPECTION = ("That GraphQL service turns off schema introspection (common in production), so LinkIQ can't read "
+                    "its queries by itself. Paste its schema instead: the SDL (type Query { ... }) or an introspection "
+                    "result (JSON).")
+
+
 def graphql_schema(post) -> dict:
     """The schema by introspection; `post(body)` sends one GraphQL request and returns its JSON."""
     reply = post({"query": INTROSPECTION, "operationName": "LinkIQIntrospection"})
     schema = reply["data"].get("__schema") if isinstance(reply, dict) and isinstance(reply.get("data"), dict) else None
-    require(isinstance(schema, dict), 422, "no_introspection",
-            "That GraphQL service doesn't allow schema introspection, so LinkIQ can't discover its queries.")
+    require(isinstance(schema, dict), 422, "no_introspection", NO_INTROSPECTION)
     types = {t.get("name"): t for t in schema.get("types") or [] if isinstance(t, dict)}
     for root in ("queryType", "mutationType"):
         name = (schema.get(root) or {}).get("name")
@@ -497,14 +564,250 @@ def graphql_schema(post) -> dict:
         args = {f.get("name"): f.get("args") or [] for f in fields if isinstance(f, dict)}
         for f in types[name].get("fields") or []:
             f["args"] = args.get(f.get("name"), [])
+    _gql_enrich(post, schema, types)
     return schema
+
+
+# --- a pasted schema: introspection JSON or SDL --------------------------------------------------------------------
+SDL_TOKEN = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*|[A-Za-z_][A-Za-z0-9_]*|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?'
+                       r'|\.\.\.|[{}()\[\]:!=@|&$,]|\s+', re.S)
+BUILTIN_SCALARS = ("String", "Int", "Float", "Boolean", "ID")
+SDL_WORDS = ("type", "interface", "input", "enum", "scalar", "union", "schema", "extend", "directive")
+
+
+def _sdl_tokens(text: str) -> list[str]:
+    out, pos = [], 0
+    while pos < len(text):
+        m = SDL_TOKEN.match(text, pos)
+        require(m, 422, "invalid_schema", f"The schema can't be read near {text[pos:pos + 30]!r}.")
+        tok = m.group()
+        pos = m.end()
+        if not tok.isspace() and tok != "," and not tok.startswith("#"):
+            out.append(tok)
+    return out
+
+
+class _SDL:
+    """A small reader for GraphQL SDL: type, interface, input, enum, scalar, union, schema and extend. Directives and
+    default values are skipped over; `@deprecated` marks a field deprecated. The result has the introspection shape."""
+
+    def __init__(self, text: str):
+        self.t, self.i = _sdl_tokens(text), 0
+        self.types: dict[str, dict] = {}
+        self.roots = {"query": None, "mutation": None}
+
+    def peek(self, k: int = 0) -> str | None:
+        return self.t[self.i + k] if self.i + k < len(self.t) else None
+
+    def take(self, want: str | None = None) -> str:
+        tok = self.peek()
+        require(tok is not None and (want is None or tok == want), 422, "invalid_schema",
+                f"The schema can't be read: expected {want or 'more'} near {' '.join(self.t[max(0, self.i - 3):self.i + 3])!r}.")
+        self.i += 1
+        return tok
+
+    def desc(self) -> str | None:
+        tok = self.peek()
+        if tok and tok.startswith('"'):
+            self.i += 1
+            return tok.strip('"').strip()
+        return None
+
+    def skip_value(self):
+        tok = self.take()
+        if tok in ("[", "{", "("):
+            close, depth = {"[": "]", "{": "}", "(": ")"}[tok], 1
+            while depth:
+                nxt = self.take()
+                depth += nxt == tok
+                depth -= nxt == close
+
+    def directives(self) -> list[str]:
+        names = []
+        while self.peek() == "@":
+            self.take("@")
+            names.append(self.take())
+            if self.peek() == "(":
+                self.skip_value()
+        return names
+
+    def typeref(self) -> dict:
+        if self.peek() == "[":
+            self.take("[")
+            ref = {"kind": "LIST", "name": None, "ofType": self.typeref()}
+            self.take("]")
+        else:
+            ref = {"kind": None, "name": self.take(), "ofType": None}
+        if self.peek() == "!":
+            self.take("!")
+            ref = {"kind": "NON_NULL", "name": None, "ofType": ref}
+        return ref
+
+    def args(self) -> list[dict]:
+        out = []
+        if self.peek() != "(":
+            return out
+        self.take("(")
+        while self.peek() != ")":
+            d = self.desc()
+            name = self.take()
+            self.take(":")
+            ref = self.typeref()
+            default = None
+            if self.peek() == "=":
+                self.take("=")
+                start = self.i
+                self.skip_value()
+                default = " ".join(self.t[start:self.i])
+            self.directives()
+            out.append({"name": name, "description": d, "type": ref, "defaultValue": default})
+        self.take(")")
+        return out
+
+    def fields(self, inputs: bool = False) -> list[dict]:
+        out = []
+        if self.peek() != "{":
+            return out
+        self.take("{")
+        while self.peek() != "}":
+            d = self.desc()
+            name = self.take()
+            args = [] if inputs else self.args()
+            self.take(":")
+            ref = self.typeref()
+            default = None
+            if inputs and self.peek() == "=":
+                self.take("=")
+                start = self.i
+                self.skip_value()
+                default = " ".join(self.t[start:self.i])
+            deprecated = "deprecated" in self.directives()
+            out.append({"name": name, "description": d, "type": ref, "defaultValue": default} if inputs else
+                       {"name": name, "description": d, "args": args, "type": ref, "isDeprecated": deprecated})
+        self.take("}")
+        return out
+
+    def add(self, kind: str, name: str, **parts):
+        t = self.types.setdefault(name, {"kind": kind, "name": name, "fields": None, "inputFields": None, "enumValues": None})
+        for key, value in parts.items():
+            if value is not None:
+                t[key] = (t.get(key) or []) + value
+
+    def parse(self) -> dict:
+        while self.peek() is not None:
+            self.desc()
+            word = self.take()
+            if word == "extend":
+                word = self.take()
+            if word == "schema":
+                self.directives()
+                self.take("{")
+                while self.peek() != "}":
+                    op = self.take()
+                    self.take(":")
+                    if op in self.roots:
+                        self.roots[op] = self.take()
+                    else:
+                        self.take()
+                self.take("}")
+            elif word in ("type", "interface"):
+                name = self.take()
+                if self.peek() == "implements":
+                    self.take()
+                    while self.peek() not in ("{", "@", None, *SDL_WORDS):
+                        self.take()  # the interfaces' names, joined by &
+                self.directives()
+                self.add("OBJECT" if word == "type" else "INTERFACE", name, fields=self.fields())
+            elif word == "input":
+                name = self.take()
+                self.directives()
+                self.add("INPUT_OBJECT", name, inputFields=self.fields(inputs=True))
+            elif word == "enum":
+                name = self.take()
+                self.directives()
+                values = []
+                if self.peek() == "{":
+                    self.take("{")
+                    while self.peek() != "}":
+                        self.desc()
+                        values.append({"name": self.take()})
+                        self.directives()
+                    self.take("}")
+                self.add("ENUM", name, enumValues=values)
+            elif word == "scalar":
+                name = self.take()
+                self.directives()
+                self.add("SCALAR", name)
+            elif word == "union":
+                name = self.take()
+                self.directives()
+                if self.peek() == "=":
+                    self.take("=")
+                    if self.peek() == "|":
+                        self.take("|")
+                    self.take()
+                    while self.peek() == "|":
+                        self.take("|")
+                        self.take()
+                self.add("UNION", name)
+            elif word == "directive":
+                self.take("@")
+                self.take()
+                self.args()
+                if self.peek() == "repeatable":
+                    self.take()
+                self.take("on")
+                if self.peek() == "|":
+                    self.take("|")
+                self.take()
+                while self.peek() == "|":
+                    self.take("|")
+                    self.take()
+            else:
+                require(False, 422, "invalid_schema", f"The schema can't be read: unexpected {word!r}.")
+        for s in BUILTIN_SCALARS:
+            self.types.setdefault(s, {"kind": "SCALAR", "name": s})
+
+        def kinds(ref):
+            if ref.get("ofType"):
+                kinds(ref["ofType"])
+            elif ref.get("name"):
+                ref["kind"] = (self.types.get(ref["name"]) or {}).get("kind") or "SCALAR"
+        for t in self.types.values():
+            for f in (t.get("fields") or []) + (t.get("inputFields") or []):
+                kinds(f["type"])
+                for a in f.get("args") or []:
+                    kinds(a["type"])
+        query = self.roots["query"] or ("Query" if "Query" in self.types else None)
+        mutation = self.roots["mutation"] or ("Mutation" if "Mutation" in self.types else None)
+        require(query in self.types, 422, "invalid_schema", "The schema has no Query type.")
+        return {"queryType": {"name": query}, "mutationType": {"name": mutation} if mutation else None,
+                "types": list(self.types.values())}
+
+
+def graphql_schema_from_text(text: str) -> dict:
+    """A schema a person pasted, for services that turn off introspection: an introspection result (JSON, with or
+    without `data`) or SDL."""
+    require(isinstance(text, str) and text.strip(), 422, "invalid_schema", "Paste the schema (SDL or introspection JSON).")
+    require(len(text.encode()) <= MAX_SCHEMA_BYTES, 413, "too_large", f"Schemas up to {MAX_SCHEMA_BYTES // 1024} KB.")
+    if text.lstrip()[:1] == "{" and '"' in text[:200]:
+        try:
+            doc = json.loads(text)
+        except ValueError:
+            doc = None
+        if isinstance(doc, dict):
+            schema = (doc.get("data") or doc).get("__schema") if isinstance(doc.get("data") or doc, dict) else None
+            require(isinstance(schema, dict) and isinstance(schema.get("types"), list) and (schema.get("queryType") or {}).get("name"),
+                    422, "invalid_schema", "That JSON isn't an introspection result: it needs __schema with queryType and types.")
+            return schema
+    return _SDL(text).parse()
 
 
 def graphql_tools(schema: dict) -> list[dict]:
     """One tool per Query field (read-only) and per Mutation field (changes data)."""
     types = {t["name"]: t for t in schema.get("types") or [] if isinstance(t, dict) and t.get("name")}
     tools = []
-    for op, root in (("query", (schema.get("queryType") or {}).get("name")), ("mutation", (schema.get("mutationType") or {}).get("name"))):
+    for op, root in (("query", (schema.get("queryType") or {}).get("name")), ("mutation", ((schema.get("mutationType") or {}).get("name")))):
         for f in (types.get(root) or {}).get("fields") or []:
             if not GQL_NAME.fullmatch(str(f.get("name") or "")) or f.get("isDeprecated") or len(tools) >= MAX_TOOLS:
                 continue
@@ -516,6 +819,8 @@ def graphql_tools(schema: dict) -> list[dict]:
                 continue
             props = {a["name"]: _gql_schema(a["type"], types) | ({"description": str(a["description"])[:200]} if a.get("description") else {})
                      for a in args}
+            extras, more = _gql_extras(f["type"], types, set(variables)) if op == "query" else ([], {})
+            props |= more
             required = [a["name"] for a in args if (a.get("type") or {}).get("kind") == "NON_NULL" and a.get("defaultValue") is None]
             name = f["name"] if op == "query" else f"mutation_{f['name']}"
             title = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", f["name"]).replace("_", " ").strip().capitalize()
@@ -523,8 +828,23 @@ def graphql_tools(schema: dict) -> list[dict]:
                           "description": str(f.get("description") or f"GraphQL {op} {f['name']}")[:600],
                           "input_schema": {"type": "object", "properties": props, "required": required, "additionalProperties": False},
                           "read_only": op == "query",
-                          "call": {"op": op, "field": f["name"], "variables": variables, "selection": selection}})
+                          "call": {"op": op, "field": f["name"], "variables": variables, "selection": selection, "extras": extras}})
     return tools
+
+
+def _gql_used(c: dict, args: dict) -> list[tuple[dict, list[str]]]:
+    """The extra fields this call fills: [(extra, its variables given)], only when every required one is given."""
+    out = []
+    for e in c.get("extras") or []:
+        given = [v for v in e["variables"] if args.get(v) is not None]
+        if given and all(v in given for v in e["needs"]):
+            out.append((e, given))
+    return out
+
+
+def _gql_key(e: dict, given: list[str]) -> str:
+    """The response key of an extra field: the field, or an alias naming its arguments when it is also selected plainly."""
+    return "_".join([e["field"]] + [e["variables"][v][0] for v in given]) if e["aliased"] else e["field"]
 
 
 def graphql_request(tool: dict, args: dict) -> dict:
@@ -532,12 +852,34 @@ def graphql_request(tool: dict, args: dict) -> dict:
     c = tool["call"]
     require(c.get("op") in ("query", "mutation") and GQL_NAME.fullmatch(c.get("field") or ""), 422, "invalid_spec", "That tool can't be called.")
     used = {k: v for k, v in c["variables"].items() if k in args and args[k] is not None}
+    selection, extra = c["selection"], []
+    for e, given in _gql_used(c, args):
+        require(GQL_NAME.fullmatch(e["field"]) and all(GQL_NAME.fullmatch(v) for v in given), 422, "invalid_spec", "That tool can't be called.")
+        used |= {v: e["variables"][v][1] for v in given}
+        call = ", ".join(f"{e['variables'][v][0]}: ${v}" for v in given)
+        alias = f"{_gql_key(e, given)}: " if e["aliased"] else ""
+        extra.append(f"{alias}{e['field']}({call}){' ' + e['sub'] if e['sub'] else ''}")
+    if extra:
+        selection = selection[:-1].rstrip() + " " + " ".join(extra) + " }"
     sig = ", ".join(f"${k}: {v}" for k, v in used.items())
-    call = ", ".join(f"{k}: ${k}" for k in used)
-    text = f"{c['op']} LinkIQ{'(' + sig + ')' if sig else ''} {{ {c['field']}{'(' + call + ')' if call else ''} {c['selection']} }}"
+    call = ", ".join(f"{k}: ${k}" for k in c["variables"] if k in used)
+    text = f"{c['op']} LinkIQ{'(' + sig + ')' if sig else ''} {{ {c['field']}{'(' + call + ')' if call else ''} {selection} }}"
     return {"query": text.replace("  ", " "), "variables": {k: args[k] for k in used}, "operationName": "LinkIQ"}
 
 
+def graphql_rows(tool: dict, args: dict, data):
+    """What the rows are. One object is one row; but when it holds the list the call is about (a field the call filled,
+    or its only list of records), that list's items are the rows, each with the object's plain fields as
+    `<field>.<name>` columns (continent(code: EU) -> one row per country, with continent.name)."""
+    if not isinstance(data, dict):
+        return data
+    lists = {k: v for k, v in data.items() if isinstance(v, list) and v and all(isinstance(x, dict) for x in v)}
+    focus = [_gql_key(e, given) for e, given in _gql_used(tool["call"], args) if e.get("list")]
+    key = next((k for k in focus if k in lists), None) or (next(iter(lists)) if len(lists) == 1 else None)
+    if not key:
+        return [data]
+    parent = {f"{tool['call']['field']}.{k}": v for k, v in data.items() if not isinstance(v, (dict, list))}
+    return [x | {k: v for k, v in parent.items() if k not in x} for x in lists[key]]
 def graphql_data(reply, field: str):
     """The field's data, or Denied with the service's own error message."""
     require(isinstance(reply, dict), 502, "bad_reply", "The GraphQL service didn't answer with JSON.")
@@ -699,7 +1041,7 @@ class Systems:
         self.http = http or Http()
 
     # --- connecting ----------------------------------------------------------------------------------------------
-    def _discover(self, kind: str, url: str, auth: dict, base_url: str | None) -> dict:
+    def _discover(self, kind: str, url: str, auth: dict, base_url: str | None, schema: str | None = None) -> dict:
         headers = auth_headers(auth)
         if kind == "mcp":
             client = MCPClient(self.http, url, headers)
@@ -718,9 +1060,12 @@ class Systems:
             return {"tools": tools, "base": None, "server": f"{server.get('name', 'MCP server')} {server.get('version', '')}".strip(),
                     "protocol": info.get("protocolVersion")}
         if kind == "graphql":
-            schema = graphql_schema(lambda body: self.http.request("POST", url, json=body,
-                                                                    headers={**headers, "Accept": "application/json"}).json())
-            return {"tools": graphql_tools(schema), "base": None, "server": f"GraphQL at {urlsplit(url).hostname}"}
+            if schema:  # pasted, for services that turn off introspection (F28): calls still go to the checked URL
+                return {"tools": graphql_tools(graphql_schema_from_text(schema)), "base": None,
+                        "server": f"GraphQL at {urlsplit(url).hostname} (pasted schema)"}
+            found = graphql_schema(lambda body: self.http.request("POST", url, json=body,
+                                                                   headers={**headers, "Accept": "application/json"}).json())
+            return {"tools": graphql_tools(found), "base": None, "server": f"GraphQL at {urlsplit(url).hostname}"}
         spec = self.http.request("GET", url, headers={**headers, "Accept": "application/json"}).json()
         base, tools = openapi_tools(spec, url, base_url)
         check_url(base)
@@ -729,7 +1074,9 @@ class Systems:
         info = spec.get("info") or {}
         return {"tools": tools, "base": base, "server": f"{info.get('title', 'API')} {info.get('version', '')}".strip()}
 
-    def connect(self, who: Who, label: str, kind: str, url: str, auth: dict | None = None, base_url: str | None = None) -> dict:
+    def connect(self, who: Who, label: str, kind: str, url: str, auth: dict | None = None, base_url: str | None = None,
+                schema: str | None = None) -> dict:
+        """`schema`: a GraphQL schema the owner pasted (SDL or introspection JSON), used instead of introspection."""
         require(who.via == "session", 403, "session_only", "Connect systems from the web app.")
         self.ws.check_label(label or "")
         require(kind in KINDS, 422, "invalid_kind", "Connect an MCP server, an OpenAPI service or a GraphQL service.")
@@ -737,15 +1084,17 @@ class Systems:
         url = check_url(url)
         base_url = check_url(base_url) if base_url else None
         auth = clean_auth(auth)
-        found = self._discover(kind, url, auth, base_url)
+        require(not schema or kind == "graphql", 422, "invalid_schema", "A pasted schema works for GraphQL services.")
+        found = self._discover(kind, url, auth, base_url, schema or None)
         require(found["tools"], 422, "no_tools", "The system offers no tools LinkIQ can use.")
         for t in found["tools"]:
             t["enabled"] = t["read_only"]  # tools that may change data start switched off
         meta = {"system": {"kind": kind, "url": display_url(url), "server": found["server"], "protocol": found.get("protocol"),
                            "base": display_url(found["base"]) if found["base"] else None, "auth": auth["type"],
+                           "schema": "pasted" if schema else None,
                            "refreshed": time.time()},
                 "tools": found["tools"], "tables": {}, "shared": [], "pii": {}, "fks": [], "rows": {}, "values": {}}
-        secret = json.dumps({"url": url, "auth": auth, "base": found["base"]})
+        secret = json.dumps({"url": url, "auth": auth, "base": found["base"], **({"schema": schema} if schema else {})})
         ws = self.ws.create(who, label, "system", secret, meta)
         self.store.audit(ws, who.id, "system.connect", kind=kind, tools=len(found["tools"]),
                          read_only=sum(t["read_only"] for t in found["tools"]))
@@ -762,7 +1111,7 @@ class Systems:
         """Re-read the tool list. Choices made for tools that still exist are kept; new tools follow the connect rule."""
         require(who.owns(ws), 403, "owner_only", "Only the owner can refresh a system's tools.")
         w, secret = self._system(ws)
-        found = self._discover(w["meta"]["system"]["kind"], secret["url"], secret["auth"], secret.get("base"))
+        found = self._discover(w["meta"]["system"]["kind"], secret["url"], secret["auth"], secret.get("base"), secret.get("schema"))
         before = {t["name"]: t for t in w["meta"]["tools"]}
         for t in found["tools"]:
             old = before.get(t["name"])
@@ -824,8 +1173,7 @@ class Systems:
                 body = graphql_request(tool, args)
                 data = graphql_data(self.http.request("POST", secret["url"], json=body,
                                                       headers={**headers, "Accept": "application/json"}).json(), tool["call"]["field"])
-                if isinstance(data, dict):  # one object (country(code: BR)) is one row, not its first nested list
-                    data = [data]
+                data = graphql_rows(tool, args, data)  # one object is one row, unless it holds the list asked for
                 ran = f"GraphQL {body['query']} at {w['meta']['system']['url']}"
             else:
                 method, url, query, body = openapi_request(secret["base"], tool, args)

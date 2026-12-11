@@ -32,6 +32,7 @@ from .auth import Auth, Denied, Who, require
 from .datasets import Datasets, python_recipe
 from .glue import Ledger, Sources
 from .mcp_tools import McpTools
+from .query import FILE_ENGINES
 from .service import Service
 from .sie import FEATURE, SIE, SPENT
 from .store import Store
@@ -75,9 +76,9 @@ async def crashed(_req: Request, exc: Exception):
 
 def body_limit(path: str) -> int:
     """Largest request body a route takes: uploads carry base64 files (4/3 of the file), everything else is small JSON."""
-    if path == "/api/sqlite":
+    if path == "/api/sqlite" or re.fullmatch(r"/api/workspaces/[^/]+/refresh", path):  # database files, new versions
         return connectors.MAX_SQLITE_BYTES * 4 // 3 + 64 * 1024
-    if re.fullmatch(r"/api/datasets/(file|csv)", path):
+    if re.fullmatch(r"/api/datasets/(file|csv|sheets)", path):
         return connectors.MAX_FILE_BYTES * 4 // 3 + 64 * 1024
     return int(os.environ.get("LINKIQ_MAX_BODY_BYTES", str(2 * 1024 * 1024)))
 
@@ -115,7 +116,7 @@ app.add_middleware(BodyLimit)
 FEATURES = [  # route -> the feature its SIE calls are billed to (first match wins)
     (r"^/api/workspaces/[^/]+/ask$", "ask (questions and follow-ups)"), (r"^/api/ask$", "ask everything"),
     (r"^/api/workspaces/[^/]+/search", "search"), (r"^/api/workspaces$", "connect a database (profiling, PII, types)"),
-    (r"^/api/systems$", "connect a system"), (r"^/api/(sqlite$|datasets/(file|url)$|workspaces/[^/]+/refresh$)", "files, URLs and SQLite (F28)"), (r"^/api/workspaces/[^/]+/system/", "company systems"),
+    (r"^/api/systems$", "connect a system"), (r"^/api/(sqlite$|datasets/(file|url|sheets)$|workspaces/[^/]+/refresh$)", "files, URLs and SQLite (F28)"), (r"^/api/workspaces/[^/]+/system/", "company systems"),
     (r"^/api/workspaces/[^/]+/(columns|values)$", "column and value lookups"),
     (r"^/api/workspaces/[^/]+/suggestions$", "suggested questions"), (r"^/api/workspaces/[^/]+/insights?$", "insights"),
     (r"^/api/workspaces/[^/]+/unlock$", "unlock tables"), (r"^/api/datasets", "datasets and ML"),
@@ -277,7 +278,7 @@ def workspace(ws: str, w: Who = Depends(who)):
                 "unlockable": [], "members": workspaces.members(ws) if w.owns(ws) else None,
                 "share": {"from": (p := w.scopes[ws]).org_name, "tools": p.tools, "fixed": p.fixed, "rows": [],
                           "aggregate_only": False, "k": p.k} if w.role(ws) == "partner" else None}
-    tables = [{"table": t, "rows": meta["rows"].get(t), "columns": [
+    tables = [{"table": t, "rows": meta["rows"].get(t), "view": t in meta.get("views", []), "columns": [
         {"name": c["name"], "type": c["type"], "withheld": c["name"] in meta["pii"].get(t, []),
          "masked": c["name"] in meta.get("mask", {}).get(t, [])} for c in meta["tables"][t]]}
         for t in meta["shared"]]
@@ -286,7 +287,7 @@ def workspace(ws: str, w: Who = Depends(who)):
     if lineage and isinstance(lineage.get("source"), dict):  # the encrypted source URL stays on the server
         lineage = lineage | {"source": {k: v for k, v in lineage["source"].items() if k != "secret"}}
     return {"id": ws, "label": info["label"], "kind": info["kind"], "role": w.role(ws), "tables": tables,
-            "file": {k: v for k, v in meta["file"].items() if k != "secret"} if meta.get("file") and not partner else None,
+            "file": {k: v for k, v in meta["file"].items() if k != "secret"} | {"engine": meta.get("engine")} if meta.get("file") and not partner else None,
             "fks": meta.get("fks", []), "writable": bool(meta.get("writable")) and not partner, "lineage": lineage,
             "share": {"from": (p := w.scopes[ws]).org_name, "aggregate_only": p.aggregate_only, "k": p.k,
                       "rows": list(p)} if partner else None,
@@ -296,8 +297,9 @@ def workspace(ws: str, w: Who = Depends(who)):
 
 @app.post("/api/systems")
 def connect_system(data: dict = JSON, w: Who = Depends(who)):
-    label, kind, url, base_url, auth_ = body_of(data, "label", "kind", "url", "base_url", "auth")
-    return service.systems.connect(w, label or "", kind or "", url or "", auth_, base_url or None)
+    label, kind, url, base_url, auth_, schema = body_of(data, "label", "kind", "url", "base_url", "auth", "schema")
+    require(schema is None or isinstance(schema, str), 422, "invalid_schema", "Paste the schema as text.")
+    return service.systems.connect(w, label or "", kind or "", url or "", auth_, base_url or None, schema or None)
 
 
 @app.post("/api/workspaces/{ws}/system/refresh")
@@ -324,7 +326,7 @@ def remove_workspace(ws: str, w: Who = Depends(who)):
         require(w.owns(ws), 403, "owner_only", "Only the owner can remove it.")
         datasets.remove(ws, w.id, uuid.uuid4().hex)
     else:
-        sqlite_file = workspaces.url(ws) if workspaces.get(ws)["meta"].get("engine") == "sqlite" else None
+        sqlite_file = workspaces.url(ws) if workspaces.get(ws)["meta"].get("engine") in FILE_ENGINES else None
         workspaces.remove(w, ws)
         if sqlite_file:
             files.remove(sqlite_file)  # the stored copy goes with the workspace
@@ -604,28 +606,57 @@ def upload_csv(data: dict = JSON, w: Who = Depends(who)):
     return out
 
 
-# --- more source kinds (F28): files, file URLs, Google Sheets, SQLite files -----------------------------------------
-def _file_dataset(w: Who, name: str, data: bytes, fmt: str | None, hint: str, sheet, key, source: dict | None):
+# --- more source kinds (F28): files, file URLs, Google Sheets, SQLite/DuckDB/Parquet files ---------------------------
+def _file_dataset(w: Who, name: str, data: bytes, fmt: str | None, hint: str, sheet, key, source: dict | None, sheets=None):
     fmt = fmt or connectors.detect(data, hint)
-    require(fmt != "sqlite", 422, "is_sqlite", "That's a SQLite database file: connect it as a database instead.")
-    text, info = connectors.to_csv(data, fmt, str(sheet) if sheet else None)
-    made = datasets.import_csv(name, text, key, w.id, w.email, uuid.uuid4().hex,
-                               source=source or {"type": "upload", "format": fmt, "file": str(hint)[:120], **info})
+    require(fmt not in ("sqlite", "duckdb", "parquet"), 422, "is_sqlite",
+            f"That's a {dict(sqlite='SQLite', duckdb='DuckDB', parquet='Parquet').get(fmt)} file: connect it as a database file instead.")
+    if sheets is not None:  # several sheets of one workbook: a table each, in one dataset
+        require(fmt == "xlsx", 422, "invalid_format", "Choosing sheets works for Excel (.xlsx) files.")
+        parts = connectors.xlsx_csvs(data, sheets)
+        info = {"sheets": [s for s, _, _ in parts]}
+        made = datasets.import_tables(name, [(s, text) for s, text, _ in parts], key, w.id, w.email, uuid.uuid4().hex,
+                                      source=source or {"type": "upload", "format": fmt, "file": str(hint)[:120], **info})
+    else:
+        text, info = connectors.to_csv(data, fmt, str(sheet) if sheet else None)
+        made = datasets.import_csv(name, text, key, w.id, w.email, uuid.uuid4().hex,
+                                   source=source or {"type": "upload", "format": fmt, "file": str(hint)[:120], **info})
     store.audit(made["workspace"], w.id, "file.import", format=fmt, rows=made["dataset"]["rows"], via="url" if source else "upload")
     service.index.build_async(made["workspace"])
     return made | {"format": fmt, **info}
 
 
-@app.post("/api/datasets/file")
-def upload_file(data: dict = JSON, w: Who = Depends(who)):
-    """A CSV, Excel (.xlsx) or JSON file (base64 in `content`, or CSV/JSON as `text`) as a dataset table."""
+def _sheets_arg(sheets):
+    require(sheets is None or (isinstance(sheets, list) and all(isinstance(s, str) for s in sheets)), 422, "no_sheet",
+            "Sheets must be a list of sheet names.")
+    return sheets or None
+
+
+@app.post("/api/datasets/sheets")
+def list_sheets(data: dict = JSON, w: Who = Depends(who)):
+    """The worksheets of an Excel workbook (base64 `content`, or a public `url`), to choose which ones to import."""
     _datasets_on()
     require(w.via == "session", 403, "session_only", "Upload from the web app.")
-    name, fmt, filename, text, content, sheet, key = body_of(data, "name", "format", "filename", "text", "content", "sheet", "key")
+    content, url = body_of(data, "content", "url")
+    if url:
+        _, _, raw = connectors.fetch(http, str(url).strip(), connectors.MAX_FILE_BYTES)
+    else:
+        raw = connectors.decode(content, connectors.MAX_FILE_BYTES)
+    require(connectors.detect(raw) == "xlsx", 422, "invalid_format", "That isn't an Excel (.xlsx) workbook.")
+    return {"sheets": connectors.xlsx_sheets(raw)}
+
+
+@app.post("/api/datasets/file")
+def upload_file(data: dict = JSON, w: Who = Depends(who)):
+    """A CSV, Excel (.xlsx) or JSON file (base64 in `content`, or CSV/JSON as `text`) as a dataset table. `sheets`: several
+    sheets of a workbook, a table each."""
+    _datasets_on()
+    require(w.via == "session", 403, "session_only", "Upload from the web app.")
+    name, fmt, filename, text, content, sheet, key, sheets = body_of(data, "name", "format", "filename", "text", "content", "sheet", "key", "sheets")
     require(fmt in (None, "", *connectors.FORMATS), 422, "invalid_format", "Import a CSV, Excel (.xlsx) or JSON file.")
     raw = str(text).encode() if text else connectors.decode(content, connectors.MAX_FILE_BYTES)
     require(len(raw) <= connectors.MAX_FILE_BYTES, 413, "too_large", "Files up to 20 MB.")
-    return _file_dataset(w, name or "", raw, fmt or None, filename or "", sheet, key, None)
+    return _file_dataset(w, name or "", raw, fmt or None, filename or "", sheet, key, None, _sheets_arg(sheets))
 
 
 @app.post("/api/datasets/url")
@@ -633,69 +664,105 @@ def import_url(data: dict = JSON, w: Who = Depends(who)):
     """A public CSV, Excel or JSON URL, or a Google Sheet shared by link, as a dataset table that can be refreshed."""
     _datasets_on()
     require(w.via == "session", 403, "session_only", "Import from the web app.")
-    name, url, fmt, sheet, key = body_of(data, "name", "url", "format", "sheet", "key")
+    name, url, fmt, sheet, key, sheets = body_of(data, "name", "url", "format", "sheet", "key", "sheets")
     require(fmt in (None, "", *connectors.FORMATS), 422, "invalid_format", "Import a CSV, Excel (.xlsx) or JSON file.")
+    sheets = _sheets_arg(sheets)
     url = str(url or "").strip()
     target = connectors.sheets_url(url) or url
     final, ctype, raw = connectors.fetch(http, target, connectors.MAX_FILE_BYTES)
     fmt = fmt or ("csv" if target != url else connectors.detect(raw, f"{final} {ctype}"))
     require(not (target != url and raw.lstrip()[:15].lower().startswith((b"<!doctype", b"<html"))), 422, "sheet_private",
             "Google answered with a web page, not the sheet: share it as \"Anyone with the link\" (Viewer) and try again.")
-    source = connectors.source_of(url, final, fmt, {"sheet": sheet} if sheet else {}, workspaces.encrypt)
-    return _file_dataset(w, name or "", raw, fmt, final, sheet, key, source)
+    source = connectors.source_of(url, final, fmt, {"sheets": sheets} if sheets else {"sheet": sheet} if sheet else {}, workspaces.encrypt)
+    return _file_dataset(w, name or "", raw, fmt, final, sheet, key, source, sheets)
+
+
+def _db_parts(content, files_, url, filename=None) -> tuple[list[tuple[str, bytes]], dict]:
+    """The bytes of a database file from a URL, one upload (`content`) or several Parquet uploads (`files`)."""
+    if url:
+        url = str(url).strip()
+        final, _, raw = connectors.fetch(http, url, connectors.MAX_SQLITE_BYTES)
+        return [(final.rsplit("/", 1)[-1].split("?")[0] or "table", raw)], {"url": connectors.display_url(url), "secret": workspaces.encrypt(url)}
+    if files_:
+        require(isinstance(files_, list) and len(files_) <= connectors.MAX_PARQUET_FILES and all(isinstance(f, dict) for f in files_),
+                422, "no_file", f"Choose 1 to {connectors.MAX_PARQUET_FILES} files.")
+        parts = [(str(f.get("filename") or f"table_{i + 1}")[:120], connectors.decode(f.get("content"), connectors.MAX_SQLITE_BYTES))
+                 for i, f in enumerate(files_)]
+        require(sum(len(b) for _, b in parts) <= connectors.MAX_SQLITE_BYTES, 413, "too_large", "Files up to 200 MB together.")
+        return parts, {}
+    return [(str(filename or "table")[:120], connectors.decode(content, connectors.MAX_SQLITE_BYTES))], {}
+
+
+def _store_db(parts: list[tuple[str, bytes]], replace: str | None = None) -> tuple[str, dict]:
+    """A SQLite or DuckDB file as it is, or Parquet files as one DuckDB file (a table each)."""
+    kinds = {connectors.db_kind(raw) for _, raw in parts}
+    if kinds == {"parquet"}:
+        return files.store_parquet(parts, replace)
+    require(len(parts) == 1, 422, "invalid_file", "Several files work for Parquet; a database is one SQLite or DuckDB file.")
+    return files.store(parts[0][1], replace)
 
 
 @app.post("/api/workspaces/{ws}/refresh")
-def refresh_source(ws: str, w: Who = Depends(who)):
-    """Fetch a URL import or Google Sheet again (or a SQLite file from its URL) and replace its rows in place."""
+def refresh_source(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    """Fetch a URL import or Google Sheet again (or a database file from its URL) and replace its rows in place. For a
+    database file, a new version can be uploaded instead (`content`, or Parquet `files`): same workspace, members and
+    row rules, profiled again."""
     require(w.owns(ws), 403, "owner_only", "Only the owner can refresh a source.")
     require(w.via == "session", 403, "session_only", "Refresh from the web app.")
+    content, files_, filename = body_of(data, "content", "files", "filename")
     info = workspaces.get(ws)
     if info["kind"] == "dataset":
+        require(not content and not files_, 422, "not_refreshable", "Upload a new version of database files only; import a new file as a new dataset.")
         found = datasets.lineage(ws) or {}
         source = found.get("source") or {}
         require(source.get("secret"), 422, "not_refreshable", "Only datasets imported from a URL or Google Sheet can be refreshed.")
         url = workspaces.fernet.decrypt(source["secret"].encode()).decode()
         final, ctype, raw = connectors.fetch(http, connectors.sheets_url(url) or url, connectors.MAX_FILE_BYTES)
-        text, extra = connectors.to_csv(raw, source.get("format") or "csv", source.get("sheet"))
-        out = datasets.replace_csv(ws, text, source | {"fetched": time.time()}, w.id, uuid.uuid4().hex)
+        fresh = source | {"fetched": time.time()}
+        if source.get("sheets"):  # several sheets of one workbook: each table again
+            by_sheet = {t["sheet"]: t["table"] for t in found.get("tables") or []}
+            for sheet, text, _ in connectors.xlsx_csvs(raw, source["sheets"]):
+                out = datasets.replace_csv(ws, text, fresh, w.id, uuid.uuid4().hex, table=by_sheet.get(sheet))
+        else:
+            text, extra = connectors.to_csv(raw, source.get("format") or "csv", source.get("sheet"))
+            out = datasets.replace_csv(ws, text, fresh, w.id, uuid.uuid4().hex)
     else:
         file = info["meta"].get("file") or {}
-        require(info["meta"].get("engine") == "sqlite" and file.get("secret"), 422, "not_refreshable",
-                "Only sources imported from a URL can be refreshed.")
-        url = workspaces.fernet.decrypt(file["secret"].encode()).decode()
-        _, _, raw = connectors.fetch(http, url, connectors.MAX_SQLITE_BYTES)
-        _, facts = files.store(raw, replace=workspaces.url(ws)[len("sqlite://"):])
-        info["meta"]["file"] = file | facts
+        require(info["meta"].get("engine") in FILE_ENGINES, 422, "not_refreshable", "Only files and URL imports can be refreshed.")
+        if content or files_:  # a new version, uploaded
+            parts, _ = _db_parts(content, files_, None, filename)
+            file = {k: v for k, v in file.items() if k not in ("url", "secret")} | ({"name": str(filename)[:120]} if filename else {})
+        else:
+            require(file.get("secret"), 422, "not_refreshable", "Upload a new version of the file: it wasn't imported from a URL.")
+            parts, _ = _db_parts(None, None, workspaces.fernet.decrypt(file["secret"].encode()).decode())
+        _, facts = _store_db(parts, replace=re.sub(r"^(sqlite|duckdb)://", "", workspaces.url(ws)))
+        info["meta"]["file"] = {k: v for k, v in file.items() if k != "parquet"} | facts
         workspaces.save_meta(ws, info["meta"])
-        out = {"workspace": ws, **facts}
+        out = {"workspace": ws, **{k: v for k, v in facts.items() if k != "sha256"}}
     reloaded = workspaces.reload(ws)
-    store.audit(ws, w.id, "source.refresh", rows=sum(reloaded["rows"].values()))
+    store.audit(ws, w.id, "source.refresh", rows=sum(reloaded["rows"].values()), via="upload" if content or files_ else "url")
     service.index.build_async(ws)
-    return out | {"withheld": reloaded["withheld"], "masked": reloaded["masked"], "rows": reloaded["rows"]}
+    return out | {"withheld": reloaded["withheld"], "masked": reloaded["masked"], "rows": reloaded["rows"],
+                  "unlockable": workspaces.unlockable(ws) if info["kind"] != "dataset" else []}
 
 
 @app.post("/api/sqlite")
 def connect_sqlite(data: dict = JSON, w: Who = Depends(who)):
-    """A SQLite database file (base64 in `content`, or a public `url`) as a read-only database workspace."""
+    """A database file as a read-only database workspace: a SQLite or DuckDB file (base64 in `content`, or a public
+    `url`), or Parquet files (`files`: [{filename, content}], or one by `url`), stored as one DuckDB file."""
     require(w.via == "session", 403, "session_only", "Connect databases from the web app.")
-    label, content, url, filename = body_of(data, "label", "content", "url", "filename")
+    label, content, url, filename, files_ = body_of(data, "label", "content", "url", "filename", "files")
     workspaces.check_label(label or "")
-    file: dict = {"name": str(filename or "")[:120]}
-    if url:
-        url = str(url).strip()
-        final, _, raw = connectors.fetch(http, url, connectors.MAX_SQLITE_BYTES)
-        file |= {"url": connectors.display_url(url), "secret": workspaces.encrypt(url)}
-    else:
-        raw = connectors.decode(content, connectors.MAX_SQLITE_BYTES)
-    path, facts = files.store(raw)
+    parts, file = _db_parts(content, files_, url, filename)
+    file = {"name": str(filename or (parts[0][0] if url else ""))[:120]} | file
+    path, facts = _store_db(parts)
     try:
         out = workspaces.connect(w, label or "", path, file=file | facts)
     except Exception:
         files.remove(path)
         raise
     service.index.build_async(out["id"])
-    return out | {"engine": "sqlite"}
+    return out | {"engine": facts["engine"], "parquet": facts.get("parquet")}
 
 
 @app.post("/api/workspaces/{ws}/system/snapshot")

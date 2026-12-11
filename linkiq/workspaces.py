@@ -180,7 +180,7 @@ class Workspaces:
                 "rows": prof["rows"], "values": prof["values"], "lineage": lineage, "schemas": schemas,
                 "types": understood["types"], "mask": understood["mask"], "kinds": understood["kinds"]}
         if file:
-            meta |= {"engine": "sqlite", "file": file}
+            meta |= {"engine": found.get("engine", "sqlite"), "file": file, "views": found.get("views", [])}
         ws = self.create(who, label, kind, url, meta, ws_id)
         self.store.audit(ws, who.id, f"{kind}.connect", tables=len(meta["shared"]), withheld=sum(map(len, pii.values())),
                          writable=len(found["writable"]))
@@ -339,6 +339,8 @@ class Workspaces:
         meta = w["meta"] | {"tables": found["tables"], "shared": sorted(found["tables"]), "pii": pii, "fks": found["fks"],
                             "rows": prof["rows"], "values": prof["values"], "types": understood["types"],
                             "mask": understood["mask"], "kinds": understood["kinds"]}
+        if "views" in found:  # a database file (F28): its views are read-only tables
+            meta["views"] = found["views"]  # all of them: one that waits to be shared is marked once unlocked
         self.save_meta(ws, meta)
         return {"id": ws, "tables": len(meta["shared"]), "withheld": pii, "masked": meta["mask"], "rows": prof["rows"]}
 

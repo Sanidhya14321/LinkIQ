@@ -4,8 +4,10 @@
     import as a CSV upload (`datasets.import_csv`), so personal-data detection, column types, search, ask, export and
     the generated MCP tools work unchanged. A URL import can be refreshed in place.
   * A Google Sheet shared as "anyone with the link" is read through its CSV export URL.
-  * A SQLite database file (uploaded, or from a URL) is a read-only database workspace: plans compile in query.py with
-    a SQLite dialect. LinkIQ stores the file itself and never opens a path a person typed.
+  * An Excel workbook can be imported several sheets at once: one dataset table per chosen sheet, in one dataset.
+  * A SQLite or DuckDB database file (uploaded, or from a URL), or Parquet files (stored as one DuckDB file, a table
+    each), is a read-only database workspace: plans compile in query.py with a SQLite or DuckDB dialect. LinkIQ stores
+    the file itself and never opens a path a person typed. A new version can be uploaded in place (refresh).
 
 Every URL is fetched through `systems.Http`: `check_url` before each request and again before each redirect hop
 (at most 5), never a credential in the URL, size-capped.
@@ -39,6 +41,10 @@ MAX_XLSX_UNPACKED = int(os.environ.get("LINKIQ_XLSX_MAX_UNPACKED", str(5 * MAX_F
 FORMATS = ("csv", "xlsx", "json")
 SHEET = re.compile(r"^https://docs\.google\.com/spreadsheets/d/([A-Za-z0-9_-]{20,})")
 SQLITE_MAGIC = b"SQLite format 3\x00"
+DUCKDB_MAGIC = b"DUCK"  # bytes 8-12 of a DuckDB file
+PARQUET_MAGIC = b"PAR1"  # first and last 4 bytes of a Parquet file
+MAX_PARQUET_FILES = 20
+MAX_SHEETS = 20
 
 
 # --- reading files ------------------------------------------------------------------------------------------------
@@ -54,9 +60,10 @@ def sheets_url(url: str) -> str | None:
 
 
 def detect(data: bytes, hint: str = "") -> str:
-    """csv | xlsx | json | sqlite, from the bytes first and the file name or content type second."""
-    if data.startswith(SQLITE_MAGIC):
-        return "sqlite"
+    """csv | xlsx | json | sqlite | duckdb | parquet, from the bytes first and the file name or content type second."""
+    found = db_kind(data)
+    if found:
+        return found
     if data[:4] == b"PK\x03\x04":
         return "xlsx"
     head = data[:64].lstrip(b"\xef\xbb\xbf \t\r\n")
@@ -98,8 +105,8 @@ def _csv(header: list[str], rows) -> str:
     return buf.getvalue()
 
 
-def xlsx_csv(data: bytes, sheet: str | None = None) -> tuple[str, dict]:
-    """One worksheet as CSV: the named sheet, else the first one with data. Formulas are read as their saved values."""
+def _book(data: bytes):
+    """An openpyxl workbook (read-only, saved values), after checking how much the zip unpacks to (security #2)."""
     import zipfile
 
     import openpyxl
@@ -110,25 +117,73 @@ def xlsx_csv(data: bytes, sheet: str | None = None) -> tuple[str, dict]:
     require(unpacked <= MAX_XLSX_UNPACKED, 413, "too_large",
             f"That workbook unpacks to more than {MAX_XLSX_UNPACKED // (1024 * 1024)} MB. Save the sheet as CSV and import that.")
     try:
-        book = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        return openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except Exception as exc:  # zip, XML or format errors: all mean "not a workbook we can read"
         raise Denied(422, "invalid_file", f"That isn't an Excel workbook LinkIQ can read ({type(exc).__name__}).") from None
+
+
+def _sheet(book, name: str, budget: int = MAX_RECORDS) -> tuple[list[str], list[list]] | None:
+    """(header, rows) of one worksheet (blank rows skipped), or None without a header and a data row."""
+    rows = []
+    for r in book[name].iter_rows(values_only=True):
+        if any(v is not None and str(v).strip() for v in r):
+            rows.append(list(r))
+            require(len(rows) <= budget + 1, 413, "too_large", f"Sheets up to {MAX_RECORDS:,} rows in all.")
+    if len(rows) < 2:
+        return None
+    width = max(i + 1 for r in rows for i, v in enumerate(r) if v is not None and str(v).strip())
+    header = [_cell(v).strip() or f"column_{i + 1}" for i, v in enumerate((rows[0] + [None] * width)[:width])]
+    return header, [(r + [None] * width)[:width] for r in rows[1:]]
+
+
+def xlsx_csv(data: bytes, sheet: str | None = None) -> tuple[str, dict]:
+    """One worksheet as CSV: the named sheet, else the first one with data. Formulas are read as their saved values."""
+    book = _book(data)
     try:
         names = book.sheetnames
         require(not sheet or sheet in names, 422, "no_sheet", f"The workbook has no sheet {sheet!r}. Sheets: {', '.join(names)}.")
         for name in ([sheet] if sheet else names):
-            rows = []
-            for r in book[name].iter_rows(values_only=True):
-                if any(v is not None and str(v).strip() for v in r):
-                    rows.append(list(r))
-                    require(len(rows) <= MAX_RECORDS + 1, 413, "too_large", f"Sheets up to {MAX_RECORDS:,} rows.")
-            if len(rows) >= 2:
-                width = max(i + 1 for r in rows for i, v in enumerate(r) if v is not None and str(v).strip())
-                header = [_cell(v).strip() or f"column_{i + 1}" for i, v in enumerate((rows[0] + [None] * width)[:width])]
-                return _csv(header, [(r + [None] * width)[:width] for r in rows[1:]]), {"sheet": name, "sheets": names}
+            found = _sheet(book, name)
+            if found:
+                return _csv(*found), {"sheet": name, "sheets": names}
     finally:
         book.close()
     raise Denied(422, "empty_file", "No sheet has a header row and at least one data row.")
+
+
+def xlsx_sheets(data: bytes) -> list[dict]:
+    """Every worksheet with its row count and first columns, so a person can choose which ones to import."""
+    book = _book(data)
+    try:
+        out = []
+        for name in book.sheetnames[:100]:
+            found = _sheet(book, name)
+            out.append({"sheet": name, "rows": len(found[1]) if found else 0, "columns": found[0][:12] if found else [],
+                        "importable": bool(found)})
+        return out
+    finally:
+        book.close()
+
+
+def xlsx_csvs(data: bytes, sheets: list[str]) -> list[tuple[str, str, int]]:
+    """[(sheet, CSV, rows)] for the chosen worksheets, read in one pass over the workbook."""
+    require(isinstance(sheets, list) and 0 < len(sheets) <= MAX_SHEETS and all(isinstance(s, str) and s for s in sheets), 422,
+            "no_sheet", f"Choose 1 to {MAX_SHEETS} sheets.")
+    require(len(set(sheets)) == len(sheets), 422, "no_sheet", "Each sheet once.")
+    book = _book(data)
+    try:
+        names = book.sheetnames
+        missing = [s for s in sheets if s not in names]
+        require(not missing, 422, "no_sheet", f"The workbook has no sheet {missing[0]!r}. Sheets: {', '.join(names)}." if missing else "")
+        out, budget = [], MAX_RECORDS
+        for name in sheets:
+            found = _sheet(book, name, budget)
+            require(found, 422, "empty_file", f"Sheet {name!r} has no header row and data row.")
+            budget -= len(found[1])
+            out.append((name, _csv(*found), len(found[1])))
+        return out
+    finally:
+        book.close()
 
 
 def _flat(rec: dict, prefix: str = "", depth: int = 0) -> dict:
@@ -194,25 +249,46 @@ def fetch(http: Http, url: str, limit: int) -> tuple[str, str, bytes]:
     raise Denied(502, "redirect", "The file URL redirects too many times.")
 
 
-# --- SQLite files ---------------------------------------------------------------------------------------------------
+# --- database files: SQLite, DuckDB, Parquet --------------------------------------------------------------------------
+def db_kind(data: bytes) -> str | None:
+    """sqlite | duckdb | parquet from a file's first bytes, else None."""
+    if data.startswith(SQLITE_MAGIC):
+        return "sqlite"
+    if data[8:12] == DUCKDB_MAGIC:
+        return "duckdb"
+    if data[:4] == PARQUET_MAGIC and data[-4:] == PARQUET_MAGIC:
+        return "parquet"
+    return None
+
+
 class Files:
-    """SQLite files LinkIQ keeps in its state folder (`files/`). A workspace's URL is `sqlite:///<that path>`."""
+    """Database files LinkIQ keeps in its state folder (`files/`): SQLite files (`sqlite:///<path>`) and DuckDB files
+    (`duckdb:///<path>`; Parquet files are stored as one DuckDB file, a table each). A person never names a path."""
 
     def __init__(self, state_dir: Path):
         self.dir = Path(state_dir).resolve() / "files"
 
+    def _target(self, replace: str | None, suffix: str) -> Path:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.dir, 0o700)
+        path = Path(replace) if replace else self.dir / f"{uuid.uuid4().hex}{suffix}"
+        require(path.resolve().parent == self.dir, 403, "invalid_file", "That isn't a file LinkIQ stored.")
+        require(path.suffix == suffix, 422, "wrong_engine", "Upload a new version of the same kind of file "
+                f"({'a DuckDB or Parquet' if path.suffix == '.duckdb' else 'a SQLite'} file).")
+        return path
+
     def store(self, data: bytes, replace: str | None = None) -> tuple[str, dict]:
-        """(sqlite URL, facts) for a validated copy of the file. `replace`: an existing stored path to overwrite
-        atomically (refresh)."""
-        require(len(data) <= MAX_SQLITE_BYTES, 413, "too_large", f"SQLite files up to {MAX_SQLITE_BYTES // (1024 * 1024)} MB.")
-        require(data.startswith(SQLITE_MAGIC) and len(data) >= 512, 422, "invalid_file", "That isn't a SQLite database file.")
+        """(database URL, facts) for a validated copy of a SQLite or DuckDB file. `replace`: an existing stored path to
+        overwrite atomically (refresh, by URL or a new upload); it must be the same kind of file."""
+        require(len(data) <= MAX_SQLITE_BYTES, 413, "too_large", f"Database files up to {MAX_SQLITE_BYTES // (1024 * 1024)} MB.")
+        kind = db_kind(data)
+        if kind == "duckdb":
+            return self._store_duck(data, replace)
+        require(kind == "sqlite" and len(data) >= 512, 422, "invalid_file", "That isn't a SQLite or DuckDB database file.")
         data = bytearray(data)
         if data[18] == 2 or data[19] == 2:  # WAL mode: read it as a plain rollback-journal file (no -wal/-shm needed)
             data[18] = data[19] = 1
-        self.dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(self.dir, 0o700)
-        path = Path(replace) if replace else self.dir / f"{uuid.uuid4().hex}.sqlite"
-        require(path.resolve().parent == self.dir, 403, "invalid_file", "That isn't a file LinkIQ stored.")
+        path = self._target(replace, ".sqlite")
         tmp = self.dir / f".{uuid.uuid4().hex}.tmp"
         tmp.write_bytes(bytes(data))
         os.chmod(tmp, 0o600)
@@ -221,7 +297,7 @@ class Files:
             try:
                 conn.execute("PRAGMA trusted_schema = OFF")
                 ok = conn.execute("PRAGMA quick_check").fetchone()[0]
-                tables = conn.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchone()[0]
+                tables = conn.execute("SELECT count(*) FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'").fetchone()[0]
             finally:
                 conn.close()
         except sqlite3.Error as exc:
@@ -232,10 +308,83 @@ class Files:
             require(False, 422, "invalid_file", "That SQLite file is damaged." if ok != "ok" else "That SQLite file has no tables.")
         os.replace(tmp, path)
         return f"sqlite://{path}", {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()[:16], "tables": tables,
-                                     "stored": time.time()}
+                                     "stored": time.time(), "engine": "sqlite"}
+
+    def _check_duck(self, tmp: Path) -> int:
+        """Tables and views in a DuckDB file, opened the way queries open it (read-only, no external access)."""
+        from .query import DUCK, _lite_open
+        try:
+            conn = _lite_open(f"{DUCK[:-1]}{tmp}", 10000)
+            try:
+                return conn.execute("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'main' "
+                                    "AND table_catalog = current_database()").fetchone()[0]
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:  # DuckDB errors arrive as sqlite3 errors (query._Duck)
+            tmp.unlink(missing_ok=True)
+            raise Denied(422, "invalid_file", f"DuckDB can't read that file ({str(exc)[:160]}).") from None
+
+    def _store_duck(self, data: bytes, replace: str | None) -> tuple[str, dict]:
+        path = self._target(replace, ".duckdb")
+        tmp = self.dir / f".{uuid.uuid4().hex}.duckdb"
+        tmp.write_bytes(data)
+        os.chmod(tmp, 0o600)
+        tables = self._check_duck(tmp)
+        if not tables:
+            tmp.unlink(missing_ok=True)
+            require(False, 422, "invalid_file", "That DuckDB file has no tables in its main schema.")
+        os.replace(tmp, path)
+        return f"duckdb://{path}", {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()[:16], "tables": tables,
+                                     "stored": time.time(), "engine": "duckdb"}
+
+    def store_parquet(self, parts: list[tuple[str, bytes]], replace: str | None = None) -> tuple[str, dict]:
+        """One DuckDB file with a table per Parquet file (named after the file). DuckDB reads only the copies written
+        here (`allowed_paths`, external access otherwise off and locked)."""
+        import duckdb
+        require(0 < len(parts) <= MAX_PARQUET_FILES, 422, "no_file", f"Choose 1 to {MAX_PARQUET_FILES} Parquet files.")
+        require(sum(len(b) for _, b in parts) <= MAX_SQLITE_BYTES, 413, "too_large",
+                f"Parquet files up to {MAX_SQLITE_BYTES // (1024 * 1024)} MB together.")
+        self._target(replace, ".duckdb")  # refuse a wrong replacement before any work
+        work = self.dir / f".{uuid.uuid4().hex}"
+        work.mkdir(mode=0o700)
+        db = work / "out.duckdb"
+        names: list[str] = []
+        try:
+            files = []
+            for i, (name, raw) in enumerate(parts):
+                require(db_kind(raw) == "parquet", 422, "invalid_file", f"{str(name)[:80]!r} isn't a Parquet file.")
+                table = re.sub(r"[^A-Za-z0-9_]+", "_", Path(str(name or f"table_{i + 1}")).stem).strip("_")[:60] or f"table_{i + 1}"
+                table = table if re.match(r"[A-Za-z_]", table) else f"t_{table}"
+                while table.lower() in {n.lower() for n in names}:
+                    table += "_2"
+                names.append(table)
+                f = work / f"{i}.parquet"
+                f.write_bytes(raw)
+                files.append(str(f))
+            try:
+                conn = duckdb.connect(str(db), config={"autoload_known_extensions": False, "autoinstall_known_extensions": False,
+                                                       "threads": 2, "memory_limit": "1GB"})
+                try:
+                    conn.execute("SET allowed_paths = ?", [files])
+                    conn.execute("SET enable_external_access = false")
+                    conn.execute("SET lock_configuration = true")
+                    for table, f in zip(names, files):
+                        conn.execute(f'CREATE TABLE "{table}" AS SELECT * FROM read_parquet(?)', [f])
+                    conn.execute("CHECKPOINT")
+                finally:
+                    conn.close()
+            except duckdb.Error as exc:
+                raise Denied(422, "invalid_file", f"DuckDB can't read those Parquet files ({str(exc).splitlines()[0][:160]}).") from None
+            data = db.read_bytes()
+            url, facts = self._store_duck(data, replace)
+        finally:
+            for f in work.iterdir():
+                f.unlink(missing_ok=True)
+            work.rmdir()
+        return url, facts | {"parquet": names}
 
     def remove(self, url: str) -> None:
-        path = Path(str(url)[len("sqlite://"):])
+        path = Path(re.sub(r"^(sqlite|duckdb)://", "", str(url)))
         if path.resolve().parent == self.dir:
             path.unlink(missing_ok=True)
 
@@ -246,4 +395,4 @@ def source_of(url: str, final: str, fmt: str, info: dict, encrypt) -> dict:
     shown = f"https://docs.google.com/spreadsheets/d/{sheet.group(1)[:6]}…" if sheet else display_url(url)  # the id is the key
     host = urlsplit(final)
     return {"type": "sheet" if sheet else "url", "url": shown, "fetched_from": f"{host.scheme}://{host.hostname}",
-            "format": fmt, "secret": encrypt(url), "fetched": time.time(), **{k: v for k, v in info.items() if k in ("sheet", "records")}}
+            "format": fmt, "secret": encrypt(url), "fetched": time.time(), **{k: v for k, v in info.items() if k in ("sheet", "sheets", "records")}}

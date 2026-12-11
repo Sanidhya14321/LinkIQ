@@ -230,6 +230,7 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         meta = policy.view(meta)
     sch = Schema(meta)
     lite = meta.get("engine") == "sqlite"  # a SQLite file (F28): same plan, SQLite spellings of the date and number parts
+    duck = meta.get("engine") == "duckdb"  # a DuckDB file or Parquet files (F28): Postgres spellings except where noted
     base = sch.table(str(plan.get("table") or ""))
     joined: dict[str, str] = {base: "t0"}  # table -> alias
     joins: list[S.Composable] = []
@@ -293,7 +294,7 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         dimension("grouping by")
         require(kind in DATES, 422, "not_a_date", f"{grain['column']} isn't a date.")
         g = grain["grain"]
-        e = _lite_grain(g, expr) if lite else (S.SQL("EXTRACT(YEAR FROM {})::int").format(expr) if g == "year" else
+        e = _lite_grain(g, expr) if lite else _duck_grain(g, expr) if duck else (S.SQL("EXTRACT(YEAR FROM {})::int").format(expr) if g == "year" else
              S.SQL("to_char(date_trunc('quarter', {0}), 'YYYY-\"Q\"Q')").format(expr) if g == "quarter" else
              S.SQL("to_char(date_trunc('month', {}), 'YYYY-MM')").format(expr) if g == "month" else
              S.SQL("to_char(date_trunc('week', {}), 'YYYY-MM-DD')").format(expr) if g == "week" else
@@ -337,10 +338,21 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
                 require(all(k in NUMERIC for _, k, _ in parts), 422, "not_numeric", f"{column} isn't a number.")
             # real (float4) sums in float4 and casts to numeric with 6 significant digits (13771.28 -> 13771.3): use
             # each value as stored in decimal (its shortest text form), so totals are exact
-            inner = S.SQL(" * ").join(S.SQL("{}::text::numeric").format(p[0]) if p[1] == "real" and not lite else p[0] for p in parts)
+            inner = S.SQL(" * ").join(S.SQL("{}::text::numeric").format(p[0]) if p[1] == "real" and not lite and not duck else p[0]
+                                      for p in parts)
             expr = (S.SQL("count(DISTINCT {})").format(inner) if op == "count_distinct" else
-                    S.SQL("round({0}({1}), CASE WHEN abs({0}({1})) < 10 THEN 4 ELSE 2 END)").format(S.SQL(op), inner)
+                    # SQLite rounds doubles: an average of 11.385 is 11.38499999..., which Postgres rounds to 11.39. A
+                    # nudge of 1e-9 away from zero puts exact halves back on the right side, as numeric would (it is far
+                    # below the 4 or 2 decimals kept, and lost in the double's spacing for large totals)
+                    S.SQL("round({0}({1}) + (CASE WHEN {0}({1}) < 0 THEN -1e-9 ELSE 1e-9 END), "
+                          "CASE WHEN abs({0}({1})) < 10 THEN 4 ELSE 2 END)").format(S.SQL(op), inner)
                     if lite and op in ("sum", "avg") else
+                    # DuckDB: round's precision must be a constant for DECIMAL, ::numeric is DECIMAL(18,3), and avg is a
+                    # double (11.385 rounds to 11.38): round in DECIMAL(38,10), half away from zero like Postgres; each
+                    # branch becomes a double, since CASE would give both the smaller scale (5.8006 -> 5.80)
+                    S.SQL("CASE WHEN abs({0}({1})) < 10 THEN CAST(round(CAST({0}({1}) AS DECIMAL(38,10)), 4) AS DOUBLE) "
+                          "ELSE CAST(round(CAST({0}({1}) AS DECIMAL(38,10)), 2) AS DOUBLE) END").format(S.SQL(op), inner)
+                    if duck and op in ("sum", "avg") else
                     # 2 decimals, or 4 below 10 (exchange rates, ratios, scores): 1.0521 must not become 1.05
                     S.SQL("round(({0}({1}))::numeric, CASE WHEN abs({0}({1})) < 10 THEN 4 ELSE 2 END)").format(S.SQL(op), inner)
                     if op in ("sum", "avg") else
@@ -518,20 +530,36 @@ def run(url: str, compiled: Compiled) -> dict:
             "capped": capped, "tables": compiled.tables, "scope": compiled.scope}
 
 
-# --- SQLite database files (F28) ------------------------------------------------------------------------------------
-# A SQLite file is a read-only source like a Postgres database. Plans compile through the same compile_plan (one
-# dialect switch: date parts, ROUND, LIKE); the result is rendered here with bound values. Tables and columns are shown
-# to the planner in snake_case (`InvoiceLine.UnitPrice` -> `main.invoice_line.unit_price`) and mapped back when the SQL
-# is written. The file is opened read-only (`mode=ro`, `query_only`, `trusted_schema=OFF`), with a time limit.
+# --- database files: SQLite, DuckDB, Parquet (F28) --------------------------------------------------------------------
+# A SQLite or DuckDB file is a read-only source like a Postgres database (Parquet files become one DuckDB file, a table
+# each, when they are stored). Plans compile through the same compile_plan (one dialect switch per engine: date parts,
+# ROUND, LIKE); the result is rendered here with bound values. Tables and columns are shown to the planner in snake_case
+# (`InvoiceLine.UnitPrice` -> `main.invoice_line.unit_price`) and mapped back when the SQL is written. Views are read
+# like tables (they are read-only anyway). SQLite files are opened `mode=ro` with `query_only`, `trusted_schema=OFF` and
+# a time limit; DuckDB files `read_only` with external access (files, URLs, extensions) off and locked, a memory and
+# thread cap, and a time limit (interrupt). The `lite_*` helpers below serve both engines; `is_sqlite` is true for both.
 LITE = "sqlite:///"
+DUCK = "duckdb:///"
+FILE_ENGINES = ("sqlite", "duckdb")
 LITE_TYPES = [("INT", "integer"), ("CHAR", "character varying"), ("CLOB", "text"), ("TEXT", "text"), ("BLOB", "bytea"),
               ("REAL", "double precision"), ("FLOA", "double precision"), ("DOUB", "double precision"),
               ("DATETIME", "timestamp without time zone"), ("TIMESTAMP", "timestamp without time zone"), ("DATE", "date"),
               ("BOOL", "boolean")]
+DUCK_CONFIG = {"enable_external_access": False, "autoload_known_extensions": False, "autoinstall_known_extensions": False,
+               "threads": 2, "memory_limit": "1GB", "lock_configuration": True}
 
 
 def is_sqlite(url: str) -> bool:
-    return str(url or "").startswith(LITE)
+    """A database file LinkIQ stored itself: SQLite (`sqlite:///`) or DuckDB (`duckdb:///`)."""
+    return str(url or "").startswith((LITE, DUCK))
+
+
+def is_duck(url: str) -> bool:
+    return str(url or "").startswith(DUCK)
+
+
+def file_engine(url: str) -> str | None:
+    return "duckdb" if is_duck(url) else "sqlite" if is_sqlite(url) else None
 
 
 def _lite_grain(g: str, expr) -> S.Composable:
@@ -540,6 +568,15 @@ def _lite_grain(g: str, expr) -> S.Composable:
             S.SQL("strftime('%Y-%m', {})").format(expr) if g == "month" else
             S.SQL("date({}, '-6 days', 'weekday 1')").format(expr) if g == "week" else  # the Monday on or before
             S.SQL("date({})").format(expr))
+
+
+def _duck_grain(g: str, expr) -> S.Composable:
+    """DuckDB has EXTRACT and date_trunc but no to_char: the same labels as Postgres (2021, 2021-Q1, 2021-03, 2021-03-01)."""
+    return (S.SQL("EXTRACT(YEAR FROM {})::int").format(expr) if g == "year" else
+            S.SQL("strftime({0}, '%Y') || '-Q' || quarter({0})").format(expr) if g == "quarter" else
+            S.SQL("strftime({}, '%Y-%m')").format(expr) if g == "month" else
+            S.SQL("strftime(date_trunc('week', {}), '%Y-%m-%d')").format(expr) if g == "week" else
+            S.SQL("({})::date").format(expr))
 
 
 def snake(name: str) -> str:
@@ -553,11 +590,64 @@ def lite_type(declared: str) -> str:
     return next((kind for key, kind in LITE_TYPES if key in d), "numeric" if d else "text")
 
 
+def duck_type(declared: str) -> str:
+    d = (declared or "").upper()
+    if "[" in d or d.startswith(("STRUCT", "MAP", "UNION", "LIST", "JSON", "INTERVAL", "TIME ", "UUID", "BIT")) or d in ("TIME", "VARINT"):
+        return "text"  # nested and unusual types: read as text, never measured
+    if d.startswith("TIMESTAMP"):
+        return "timestamp without time zone"
+    return lite_type(d)
+
+
+class _Duck:
+    """A read-only DuckDB connection with the small interface the SQLite helpers use. DuckDB errors are raised as
+    sqlite3 errors, so every caller's `except sqlite3.Error` covers both engines."""
+
+    def __init__(self, path: str, timeout_ms: int):
+        import sqlite3
+        import threading
+
+        import duckdb
+        self._error, self._sqlite_error = duckdb.Error, sqlite3.OperationalError
+        try:
+            self.conn = duckdb.connect(path, read_only=True, config=dict(DUCK_CONFIG))
+        except duckdb.Error as exc:
+            raise sqlite3.OperationalError(str(exc).splitlines()[0][:300]) from None
+        self.timer = threading.Timer(timeout_ms / 1000, self.conn.interrupt)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def _guard(self, fn, *args):
+        try:
+            return fn(*args)
+        except self._error as exc:
+            raise self._sqlite_error(str(exc).splitlines()[0][:300]) from None
+
+    def execute(self, sql: str, params=()):
+        self._guard(self.conn.execute, sql, list(params))
+        return self
+
+    def fetchall(self):
+        return self._guard(self.conn.fetchall)
+
+    def fetchone(self):
+        return self._guard(self.conn.fetchone)
+
+    def fetchmany(self, n: int):
+        return self._guard(self.conn.fetchmany, n)
+
+    def close(self):
+        self.timer.cancel()
+        self.conn.close()
+
+
 def _lite_open(url: str, timeout_ms: int = TIMEOUT_MS):
     import sqlite3
     from urllib.parse import quote
-    path = str(url)[len(LITE) - 1:]
-    require(is_sqlite(url) and path.startswith("/"), 422, "invalid_url", "That isn't a SQLite file LinkIQ stored.")
+    path = str(url)[len(DUCK if is_duck(url) else LITE) - 1:]
+    require(is_sqlite(url) and path.startswith("/"), 422, "invalid_url", "That isn't a database file LinkIQ stored.")
+    if is_duck(url):
+        return _Duck(path, timeout_ms)
     conn = sqlite3.connect(f"file:{quote(path)}?mode=ro", uri=True, timeout=5, check_same_thread=False)
     conn.execute("PRAGMA query_only = ON")
     conn.execute("PRAGMA trusted_schema = OFF")
@@ -570,9 +660,34 @@ def _q(name: str) -> str:
     return '"' + str(name).replace('"', '""') + '"'
 
 
+def _catalog(conn) -> list[tuple[str, str, list[tuple[str, str, int]]]]:
+    """[(real table, "table" | "view", [(column, declared type, primary-key position)])] of the file's main schema."""
+    if isinstance(conn, _Duck):
+        rels = conn.execute("SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = 'main' "
+                            "AND table_catalog = current_database() ORDER BY table_name").fetchall()
+        pks: dict[str, list[str]] = {}
+        for table, cols in conn.execute("SELECT table_name, constraint_column_names FROM duckdb_constraints() "
+                                        "WHERE constraint_type = 'PRIMARY KEY' AND schema_name = 'main'").fetchall():
+            pks[table] = list(cols)
+        out = []
+        for real, kind in rels:
+            cols = conn.execute("SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'main' "
+                                "AND table_catalog = current_database() AND table_name = ? ORDER BY ordinal_position", [real]).fetchall()
+            key = pks.get(real, [])
+            out.append((real, "view" if kind == "VIEW" else "table", [(c, t, key.index(c) + 1 if c in key else 0) for c, t in cols]))
+        return out
+    out = []
+    for real, kind in conn.execute("SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' "
+                                   "ORDER BY name").fetchall():
+        info = conn.execute(f"PRAGMA table_info({_q(real)})").fetchall()  # cid, name, type, notnull, default, pk
+        out.append((real, kind, [(c[1], c[2] or "", c[5]) for c in info]))
+    return out
+
+
 def _lite_names(conn) -> dict:
-    """{"tables": {snake: real}, "columns": {real table: [(snake, real, declared type, pk position)]}, "all": {snake: real}}."""
-    tables, columns, every = {}, {}, {}
+    """{"tables": {snake: real}, "columns": {real table: [(snake, real, declared type, pk position)]}, "all": {snake: real},
+    "views": {real view names}}."""
+    tables, columns, every, views = {}, {}, {}, set()
 
     def claim(real: str) -> str:
         name = snake(real)
@@ -581,12 +696,12 @@ def _lite_names(conn) -> dict:
         every[name] = real
         return name
 
-    for (real,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").fetchall():
+    for real, kind, cols in _catalog(conn):
         tables[claim(real)] = real
-        info = conn.execute(f"PRAGMA table_info({_q(real)})").fetchall()  # cid, name, type, notnull, default, pk
-        columns[real] = [(claim(c[1]), c[1], c[2] or "", c[5]) for c in info]
-    return {"tables": tables, "columns": columns, "all": every}
-
+        columns[real] = [(claim(c), c, declared, pk) for c, declared, pk in cols]
+        if kind == "view":
+            views.add(real)
+    return {"tables": tables, "columns": columns, "all": every, "views": views}
 
 def _lite_value(v):
     if isinstance(v, bool):
@@ -630,7 +745,7 @@ def lite_sql(query: S.Composable, names: dict, inline: bool = False) -> tuple[st
                 out.append("?")
                 params.append(_lite_value(node._obj))
         else:
-            raise Denied(422, "invalid_plan", "That query can't run on a SQLite file.")
+            raise Denied(422, "invalid_plan", "That query can't run on a database file.")
     walk(query)
     return "".join(out), params
 
@@ -658,33 +773,61 @@ def _lite_run(url: str, compiled: Compiled) -> dict:
             "capped": capped, "tables": compiled.tables, "scope": compiled.scope}
 
 
+def _lite_untyped(conn, real: str, column: str) -> str:
+    """SQLite gives a view's computed columns (sum(...), a || b) no declared type: read it from a sample of the values."""
+    kinds = {r[0] for r in conn.execute(f"SELECT DISTINCT typeof({_q(column)}) FROM (SELECT {_q(column)} FROM {_q(real)} "
+                                        f"WHERE {_q(column)} IS NOT NULL LIMIT 200)").fetchall()}
+    return "integer" if kinds == {"integer"} else "double precision" if kinds and kinds <= {"integer", "real"} else "text"
+
+
 def lite_inspect(url: str) -> dict:
-    """Tables, columns (snake_case names, Postgres-style types) and foreign keys of a SQLite file, as `inspect` returns them."""
+    """Tables and views, columns (snake_case names, Postgres-style types) and foreign keys of a SQLite or DuckDB file,
+    as `inspect` returns them. Views are listed like tables (`views` names them). With no declared keys at all, keys are
+    inferred like for Postgres (`<name>_id` -> the table whose first column it is)."""
+    duck = is_duck(url)
     conn = _lite_open(url, 10000)
     try:
         n = _lite_names(conn)
         snake_of = {real: s for s, real in n["tables"].items()}
-        tables = {f"main.{s}": [{"name": c[0], "type": lite_type(c[2])} for c in n["columns"][real]] for s, real in n["tables"].items()}
-        fks = []
+        tables = {}
         for s, real in n["tables"].items():
-            cols = {c[1].lower(): c[0] for c in n["columns"][real]}
-            for fk in conn.execute(f"PRAGMA foreign_key_list({_q(real)})").fetchall():  # id, seq, table, from, to, ...
-                target = next((t for t in n["tables"].values() if t.lower() == str(fk[2]).lower()), None)
-                if not target:
+            tables[f"main.{s}"] = [{"name": c[0], "type": duck_type(c[2]) if duck else lite_type(c[2]) if c[2] or real not in n["views"]
+                                    else _lite_untyped(conn, real, c[1])} for c in n["columns"][real]]
+        if duck:
+            found = [(t, list(c), rt, list(rc or [])) for t, c, rt, rc in conn.execute(
+                "SELECT table_name, constraint_column_names, referenced_table, referenced_column_names FROM duckdb_constraints() "
+                "WHERE constraint_type = 'FOREIGN KEY' AND schema_name = 'main'").fetchall()]
+        else:
+            found = []
+            for real in n["tables"].values():
+                if real in n["views"]:
                     continue
-                tcols = {c[1].lower(): c[0] for c in n["columns"][target]}
-                to = fk[4] or next((c[1] for c in n["columns"][target] if c[3] == 1), None)
-                if fk[3] and to and fk[3].lower() in cols and str(to).lower() in tcols:
-                    fks.append([f"main.{s}", cols[fk[3].lower()], f"main.{snake_of[target]}", tcols[str(to).lower()]])
+                for fk in conn.execute(f"PRAGMA foreign_key_list({_q(real)})").fetchall():  # id, seq, table, from, to, ...
+                    found.append((real, [fk[3]], fk[2], [fk[4]] if fk[4] else []))
+        fks = []
+        for real, frm, ref, to in found:
+            target = next((t for t in n["tables"].values() if t.lower() == str(ref).lower()), None)
+            if not target or len(frm) != 1:
+                continue
+            cols = {c[1].lower(): c[0] for c in n["columns"][real]}
+            tcols = {c[1].lower(): c[0] for c in n["columns"][target]}
+            dest = (to[0] if to else None) or next((c[1] for c in n["columns"][target] if c[3] == 1), None)
+            if frm[0] and dest and str(frm[0]).lower() in cols and str(dest).lower() in tcols:
+                fks.append([f"main.{snake_of[real]}", cols[str(frm[0]).lower()], f"main.{snake_of[target]}", tcols[str(dest).lower()]])
+        if not fks:  # no declared keys (Parquet files, most CSV-born files): infer <name>_id -> <name>.<name>_id
+            bykey = {cols[0]["name"]: t for t, cols in tables.items() if cols and cols[0]["name"].endswith("_id")}
+            fks = [[t, c["name"], bykey[c["name"]], c["name"]] for t, cols in tables.items() for c in cols[1:]
+                   if c["name"] in bykey and bykey[c["name"]] != t]
     finally:
         conn.close()
-    return {"tables": tables, "writable": [], "fks": sorted(fks), "engine": "sqlite"}
+    return {"tables": tables, "writable": [], "fks": sorted(fks), "engine": "duckdb" if duck else "sqlite",
+            "views": sorted(f"main.{snake_of[v]}" for v in n["views"])}
 
 
 def _lite_rel(n: dict, table: str) -> tuple[str, dict]:
     """(quoted real table, {snake column: quoted real column}) for `main.<snake>`."""
     real = n["tables"].get(table.split(".", 1)[-1])
-    require(real, 404, "unknown_table", "No such table in that SQLite file.")
+    require(real, 404, "unknown_table", "No such table in that database file.")
     return _q(real), {c[0]: _q(c[1]) for c in n["columns"][real]}
 
 
@@ -753,13 +896,16 @@ def lite_distinct(url: str, table: str, column: str, n: int = 300) -> list[str]:
 
 
 def lite_rows(url: str, table: str, columns: list[str], limit: int) -> tuple[str, list]:
-    """(key column label, rows of (row key, *values)) for the search index: the primary key, else the rowid."""
+    """(key column label, rows of (row key, *values)) for the search index: the primary key, else the rowid (a view has
+    none: its row number)."""
     conn = _lite_open(url, 30000)
     try:
         n = _lite_names(conn)
         rel, real = _lite_rel(n, table)
-        pk = sorted((c for c in n["columns"][n["tables"][table.split(".", 1)[-1]]] if c[3]), key=lambda c: c[3])
-        key = " || '|' || ".join(f"CAST({_q(c[1])} AS TEXT)" for c in pk) if pk else "CAST(rowid AS TEXT)"
+        name = n["tables"][table.split(".", 1)[-1]]
+        pk = sorted((c for c in n["columns"][name] if c[3]), key=lambda c: c[3])
+        key = " || '|' || ".join(f"CAST({_q(c[1])} AS TEXT)" for c in pk) if pk else \
+            "CAST(row_number() OVER () AS TEXT)" if name in n["views"] else "CAST(rowid AS TEXT)"
         rows = conn.execute(f"SELECT {key}, {', '.join(real[c] for c in columns)} FROM {rel} LIMIT ?", (limit,)).fetchall()
     finally:
         conn.close()

@@ -389,28 +389,61 @@ agreements, base-row k and the differencing guard against SQL, held-back names r
   Organization page: join keys, email domains and join policy, approvals, alliance settings, managed settings read-only,
   join with a key, system sharing with fixed inputs.
 
-### F28. More source kinds: files, links, Google Sheets, GraphQL, SQLite
+### F28. More source kinds: files, links, Google Sheets, GraphQL, SQLite, DuckDB, Parquet
 **Status:** done (2026-12-11): `make check-connectors`, `eval/connectors.json` (Chinook SQLite file vs the Postgres
 Chinook ground truth, Microsoft's Financial Sample .xlsx, vega-datasets cars JSON, a public Google Sheet,
 countries.trevorblades.com GraphQL); `tests/test_connectors.py`. The 29 Chinook questions of `check_real`, asked of the
 SQLite file: 28 correct, 1 asked back, 0 wrong.
+Gaps closed (2026-12-11, same check): 59/59 checks. Chinook as a DuckDB file and as 11 Parquet files: 28/29 correct, 1 asked back, 0 wrong each (same as the SQLite file); 723 plans run in-process give identical rows on Postgres, the SQLite file and the DuckDB file; a new SQLite version with a view uploaded in place; 4 of the 7 sheets of Microsoft's customer feedback workbook as one linked dataset; Country.name(lang:), continent -> countries as rows, a pasted introspection result and a pasted SDL schema on countries.trevorblades.com.
 - **What:** connect more than Postgres and HTTPS tools.
   - **Files and links:** upload a CSV, Excel (.xlsx) or JSON array, or paste a public file URL or a Google Sheet share
     link (read as its CSV export). Each becomes a dataset table through the CSV import, so personal-data detection,
     column types, search, ask, export, joins and generated MCP tools work unchanged. URL imports refresh in place
     (`POST /api/workspaces/{ws}/refresh`): same workspace, members and row rules, profiled again.
+  - **Several Excel sheets at once:** `POST /api/datasets/sheets` lists a workbook's sheets (row counts, first columns);
+    `sheets: [...]` on `/api/datasets/file` or `/api/datasets/url` imports each chosen sheet as a table of one dataset
+    (its own key; sheets that share `<name>_id` columns are linked like any dataset). A URL import refreshes every sheet.
+    The import dialog shows the sheets as checkboxes when an .xlsx is chosen (or "Choose Excel sheets" for a link).
   - **GraphQL services** (workspace kind `system`): introspection (two shallow queries, for services that cap query
-    depth) gives one read-only tool per Query field; Mutation fields are tools that change data (off until an owner
-    enables them, confirmed on every call). Inputs are the field's arguments as JSON schema; LinkIQ writes the query
-    from the schema (scalar fields, nested objects to depth 2, capped) and sends values only as variables.
-  - **SQLite database files** (uploaded or by URL): a read-only database workspace. `query.py` compiles the same plans
-    with a SQLite dialect (identifiers mapped to the file's own names, `strftime` for date parts, `ROUND`, `LIKE`,
-    bound values); the Postgres SQL is byte-for-byte unchanged. The file is LinkIQ's own copy, opened `mode=ro` with
-    `query_only` and a time limit; a person can never point LinkIQ at a path.
+    depth, plus one per result type whose fields take arguments) gives one read-only tool per Query field; Mutation
+    fields are tools that change data (off until an owner enables them, confirmed on every call). Inputs are the
+    field's arguments as JSON schema; LinkIQ writes the query from the schema (scalar fields, nested objects to depth 2,
+    capped) and sends values only as variables. Fields of the result that take arguments (`name(lang:)`,
+    `posts(first:)`) are optional inputs `<field>_<argument>`; such a field is queried only when its required arguments
+    are filled (aliased when it is also selected plainly). When one object holds the list the call is about (a filled
+    list field, or its only list of records), that list's items are the rows, with the object's plain fields as
+    `<field>.<name>` columns. A service that turns introspection off gets a clear message, and its schema can be pasted
+    instead (SDL or introspection JSON; parsed by LinkIQ, kept encrypted with the connection, used again on refresh).
+  - **Database files** (uploaded or by URL): a read-only database workspace. `query.py` compiles the same plans with a
+    SQLite or DuckDB dialect (identifiers mapped to the file's own names, bound values); the Postgres SQL is
+    byte-for-byte unchanged (271,602 plans over Chinook, World Bank and Northwind compiled by the old and new
+    `query.py`: identical). SQLite: `strftime` date parts, `LIKE`, `ROUND` with a 1e-9 nudge so exact halves round like
+    Postgres numeric (11.385 -> 11.39; found by the dialect check below). DuckDB: Postgres spellings, with `strftime` for
+    month/quarter/week labels, `ILIKE`, and sums/averages rounded in `DECIMAL(38,10)` (DuckDB's `::numeric` is
+    `DECIMAL(18,3)` and its averages are doubles). **Parquet** files (one or several) are stored as one DuckDB file, a
+    table each; without declared keys, `<name>_id` links are inferred as for Postgres. **Views** in SQLite and DuckDB
+    files are read as tables (they are read-only; SQLite's untyped view columns are typed from their values; marked
+    "view · read-only" on the Data page). **A new version** can be uploaded in place (`POST /api/workspaces/{ws}/refresh`
+    with `content` or Parquet `files`): same workspace, members, row rules and agreements, profiled again; tables that
+    appear wait to be shared (security finding #8). It must be the same kind of file.
+  - The file is LinkIQ's own copy; a person can never point LinkIQ at a path. SQLite opens `mode=ro` with `query_only`,
+    `trusted_schema=OFF` and a time limit. DuckDB opens `read_only` with `enable_external_access=false` (no files, URLs
+    or extensions, so a hostile view like `read_csv('/etc/passwd')` fails) and `lock_configuration`, 2 threads, 1 GB
+    memory and a time limit (interrupt). Parquet is read with external access off except the upload's own copies
+    (`allowed_paths`).
+  - **Not built, and what they need:** *MySQL/MariaDB*: no server is installed here (`which mysqld mariadbd` finds
+    none) and installing one is out of scope, so it can't be tested. It needs a dialect like DuckDB's (`DATE_FORMAT`,
+    backtick identifiers, `ROUND` on DECIMAL), a driver (`PyMySQL`), a read-only login, and the Chinook/Northwind MySQL
+    scripts for the same ground truth. *Snowflake / BigQuery*: need an account, credentials (key pair / service
+    account) and a billing project to test against; then a dialect (Snowflake: `DATE_TRUNC`, `TO_CHAR`, `ILIKE`;
+    BigQuery: `FORMAT_DATE`, backtick `project.dataset.table`, `SAFE_CAST`), `information_schema` inspection, a
+    query-cost cap (BigQuery `maximum_bytes_billed`, Snowflake warehouse timeout), and the Chinook ground truth loaded.
 - **SIE:** every new source goes through the existing connect path: GLiNER PII and GLiClass column types at import, dense
   + sparse search index, SIE routing (F19), tool routing + LLM tool choice for GraphQL (F17).
-- **Safety:** every URL (and every redirect hop, at most 5) passes `check_url`; sizes are capped (20 MB files,
-  200 MB SQLite); the source URL is stored encrypted and shown without its query string (a Sheet's id is shortened).
+- **Safety:** every URL (and every redirect hop, at most 5) passes `check_url`; sizes are capped (20 MB files and
+  100 MB unpacked for .xlsx, 200 MB database files and Parquet together, 1 MB pasted schemas, 20 sheets, 20 Parquet
+  files); request bodies are refused over their route's limit before sign-in (finding #1; a refresh takes a database
+  file's limit); the source URL is stored encrypted and shown without its query string (a Sheet's id is shortened).
 
 ### F27. LinkIQ adapts to each source
 **Status:** done (2026-12-11): `make check-adapt` 29/29 on SIE Cloud and 25/25 with SIE off (`eval/adapt.json`): self-test Chinook 49/50, World Bank 31/31, Northwind 49/50, 0 wrong, every stored pair re-run, run concurrently (Chinook 565 s -> 54-155 s, Northwind 408 s -> 109-281 s); unplaced qualifiers asked back and answered through the glossary (owner saves, analyst suggests); held-out Northwind 43/44 before and after the self-test, 0 wrong; `check_real` 43/43 and `check_northwind` 53/54 with 9 + 10 new must-ask-back cases.
@@ -472,7 +505,7 @@ SQLite file: 28 correct, 1 asked back, 0 wrong.
 | F23 | Every source into every feature | M | extract + encode (re-profiling, index) |
 | F24 | Export everywhere | S | none |
 | F25 | Alliances: organizations, sharing agreements, per-org audit | L | none (SQL compiler); per-org cost |
-| F28 | Files, links, Google Sheets, GraphQL, SQLite | L | extract + encode (profiling, index), chat (tools) |
+| F28 | Files, links, Google Sheets, GraphQL, SQLite, DuckDB, Parquet | L | extract + encode (profiling, index), chat (tools) |
 
 | F27 | Adapts to each source (self-test, glossary, learning) | L | encode + score + extract + chat |
 
