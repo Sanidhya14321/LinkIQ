@@ -1,0 +1,76 @@
+{
+  "server": "https://api.superlinked.com",
+  "offered": 55,
+  "roles": {
+    "embed": {
+      "model": "BAAI/bge-m3",
+      "listed": true,
+      "ok": true,
+      "ms": 474,
+      "error": null
+    },
+    "sparse": {
+      "model": "prithivida/Splade_PP_en_v2",
+      "listed": true,
+      "ok": true,
+      "ms": 367,
+      "error": null
+    },
+    "multilingual": {
+      "model": "BAAI/bge-m3",
+      "listed": true,
+      "ok": true,
+      "ms": 350,
+      "error": null
+    },
+    "rerank": {
+      "model": "Qwen/Qwen3-Reranker-0.6B",
+      "listed": true,
+      "ok": true,
+      "ms": 370,
+      "error": null
+    },
+    "entities": {
+      "model": "urchade/gliner_multi-v2.1",
+      "listed": true,
+      "ok": true,
+      "ms": 383,
+      "error": null
+    },
+    "pii": {
+      "model": "urchade/gliner_multi_pii-v1",
+      "listed": true,
+      "ok": true,
+      "ms": 436,
+      "error": null
+    },
+    "slots": {
+      "model": "fastino/gliner2-base-v1",
+      "listed": true,
+      "ok": false,
+      "ms": 469,
+      "error": "HTTPStatusError: Server error '500 Internal Server Error' for url 'https://api.superlinked.com/v1/extract/fastino/gliner2-base-v1'\nFor more information check: https://developer."
+    },
+    "classify": {
+      "model": "knowledgator/gliclass-instruct-large-v1.0",
+      "listed": true,
+      "ok": true,
+      "ms": 387,
+      "error": null
+    },
+    "types": {
+      "model": "knowledgator/gliclass-instruct-large-v1.0",
+      "listed": true,
+      "ok": true,
+      "ms": 406,
+      "error": null
+    },
+    "llm": {
+      "model": "Qwen/Qwen3.5-4B",
+      "listed": true,
+      "ok": true,
+      "ms": 997,
+      "error": null
+    }
+  }
+}

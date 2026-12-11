@@ -1,0 +1,171 @@
+{
+  "mode": "cloud",
+  "credit_usd": 1e-05,
+  "calls": 953,
+  "credits": 3597.0,
+  "usd": 0.03597,
+  "by_feature": {
+    "search index (background)": {
+      "calls": 454,
+      "credits": 1769.0,
+      "usd": 0.01769,
+      "usd_per_call": 3.9e-05,
+      "ms_per_call": 871
+    },
+    "ask (questions and follow-ups)": {
+      "calls": 376,
+      "credits": 1507.0,
+      "usd": 0.01507,
+      "usd_per_call": 4.01e-05,
+      "ms_per_call": 1382
+    },
+    "connect a database (profiling, PII, types)": {
+      "calls": 51,
+      "credits": 86.0,
+      "usd": 0.00086,
+      "usd_per_call": 1.69e-05,
+      "ms_per_call": 453
+    },
+    "MCP tool descriptions (background)": {
+      "calls": 12,
+      "credits": 72.0,
+      "usd": 0.00072,
+      "usd_per_call": 6e-05,
+      "ms_per_call": 2470
+    },
+    "column and value lookups": {
+      "calls": 11,
+      "credits": 69.0,
+      "usd": 0.00069,
+      "usd_per_call": 6.27e-05,
+      "ms_per_call": 4755
+    },
+    "datasets and ML": {
+      "calls": 25,
+      "credits": 61.0,
+      "usd": 0.00061,
+      "usd_per_call": 2.44e-05,
+      "ms_per_call": 2469
+    },
+    "warm-up": {
+      "calls": 8,
+      "credits": 9.0,
+      "usd": 9e-05,
+      "usd_per_call": 1.13e-05,
+      "ms_per_call": 375
+    },
+    "insights": {
+      "calls": 2,
+      "credits": 9.0,
+      "usd": 9e-05,
+      "usd_per_call": 4.5e-05,
+      "ms_per_call": 806
+    },
+    "search": {
+      "calls": 6,
+      "credits": 6.0,
+      "usd": 6e-05,
+      "usd_per_call": 1e-05,
+      "ms_per_call": 397
+    },
+    "company systems": {
+      "calls": 4,
+      "credits": 4.0,
+      "usd": 4e-05,
+      "usd_per_call": 1e-05,
+      "ms_per_call": 453
+    },
+    "saved tools and queries": {
+      "calls": 2,
+      "credits": 3.0,
+      "usd": 3e-05,
+      "usd_per_call": 1.5e-05,
+      "ms_per_call": 1160
+    },
+    "other": {
+      "calls": 1,
+      "credits": 1.0,
+      "usd": 1e-05,
+      "usd_per_call": 1e-05,
+      "ms_per_call": 358
+    },
+    "MCP generated tools": {
+      "calls": 1,
+      "credits": 1.0,
+      "usd": 1e-05,
+      "usd_per_call": 1e-05,
+      "ms_per_call": 416
+    }
+  },
+  "by_model": {
+    "BAAI/bge-m3": {
+      "calls": 336,
+      "credits": 1999.0,
+      "usd": 0.01999,
+      "usd_per_call": 5.95e-05,
+      "ms_per_call": 2347
+    },
+    "prithivida/Splade_PP_en_v2": {
+      "calls": 364,
+      "credits": 794.0,
+      "usd": 0.00794,
+      "usd_per_call": 2.18e-05,
+      "ms_per_call": 447
+    },
+    "Qwen/Qwen3.5-4B": {
+      "calls": 36,
+      "credits": 508.0,
+      "usd": 0.00508,
+      "usd_per_call": 0.0001411,
+      "ms_per_call": 1376
+    },
+    "knowledgator/gliclass-instruct-large-v1.0": {
+      "calls": 45,
+      "credits": 87.0,
+      "usd": 0.00087,
+      "usd_per_call": 1.93e-05,
+      "ms_per_call": 385
+    },
+    "Qwen/Qwen3Guard-Gen-4B": {
+      "calls": 46,
+      "credits": 76.0,
+      "usd": 0.00076,
+      "usd_per_call": 1.65e-05,
+      "ms_per_call": 446
+    },
+    "urchade/gliner_multi_pii-v1": {
+      "calls": 61,
+      "credits": 68.0,
+      "usd": 0.00068,
+      "usd_per_call": 1.11e-05,
+      "ms_per_call": 473
+    },
+    "Qwen/Qwen3-Reranker-0.6B": {
+      "calls": 38,
+      "credits": 38.0,
+      "usd": 0.00038,
+      "usd_per_call": 1e-05,
+      "ms_per_call": 416
+    },
+    "urchade/gliner_multi-v2.1": {
+      "calls": 23,
+      "credits": 23.0,
+      "usd": 0.00023,
+      "usd_per_call": 1e-05,
+      "ms_per_call": 394
+    },
+    "fastino/gliner2-base-v1": {
+      "calls": 4,
+      "credits": 4.0,
+      "usd": 4e-05,
+      "usd_per_call": 1e-05,
+      "ms_per_call": 399
+    }
+  },
+  "balance": {
+    "available_credits": 1912879,
+    "available_usd": 19.13,
+    "key_spent_credits": 14347.8,
+    "key_spent_usd": 0.1435
+  }
+}

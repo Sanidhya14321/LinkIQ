@@ -19,9 +19,11 @@ Every call has a timeout and a fallback, and is timed (Models page).
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 import os
+import re
 import threading
 import time
 from collections import defaultdict, deque
@@ -31,21 +33,49 @@ import numpy as np
 
 log = logging.getLogger("linkiq.sie")
 
-MODELS = {
-    "embed": os.environ.get("LINKIQ_EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2"),
-    "sparse": os.environ.get("LINKIQ_SPARSE_MODEL", "ibm-granite/granite-embedding-30m-sparse"),
-    "multilingual": os.environ.get("LINKIQ_MULTILINGUAL_MODEL", "ibm-granite/granite-embedding-97m-multilingual-r2"),
-    "rerank": os.environ.get("LINKIQ_RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"),
-    "entities": os.environ.get("LINKIQ_NER_MODEL", "urchade/gliner_multi-v2.1"),
-    "pii": os.environ.get("LINKIQ_PII_MODEL", "knowledgator/gliner-pii-small-v1.0"),
-    "slots": os.environ.get("LINKIQ_SLOTS_MODEL", "fastino/gliner2-base-v1"),
-    "classify": os.environ.get("LINKIQ_CLASSIFY_MODEL", "knowledgator/gliclass-base-v1.0"),
-    "types": os.environ.get("LINKIQ_TYPES_MODEL", "knowledgator/gliclass-modern-large-v3.0"),
-    "llm": os.environ.get("LINKIQ_LLM", "Qwen/Qwen3.5-4B"),
+LOCAL_MODELS = {
+    "embed": "sentence-transformers/all-MiniLM-L6-v2",
+    "sparse": "ibm-granite/granite-embedding-30m-sparse",
+    "multilingual": "ibm-granite/granite-embedding-97m-multilingual-r2",
+    "rerank": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+    "entities": "urchade/gliner_multi-v2.1",
+    "pii": "knowledgator/gliner-pii-small-v1.0",
+    "slots": "fastino/gliner2-base-v1",
+    "classify": "knowledgator/gliclass-base-v1.0",
+    "types": "knowledgator/gliclass-modern-large-v3.0",
+    "llm": "Qwen/Qwen3.5-4B",
+    "guard": "",  # no guard model on the local generation server by default: rules only (LINKIQ_GUARD_MODEL to add one)
 }
+# SIE Cloud (api.superlinked.com) offers a different catalogue; each was probed with a 1-item call (make check-cloud).
+CLOUD_MODELS = {
+    "embed": "BAAI/bge-m3",                              # multilingual dense, 1024-d
+    "sparse": "prithivida/Splade_PP_en_v2",
+    "multilingual": "BAAI/bge-m3",
+    "rerank": "Qwen/Qwen3-Reranker-0.6B",
+    "entities": "urchade/gliner_multi-v2.1",
+    "pii": "urchade/gliner_multi_pii-v1",
+    "slots": "fastino/gliner2-base-v1",                  # output_schema returns 500 on the cloud today: falls to the LLM
+    "classify": "knowledgator/gliclass-instruct-large-v1.0",
+    "types": "knowledgator/gliclass-instruct-large-v1.0",
+    "llm": "Qwen/Qwen3.5-4B",
+    "guard": "Qwen/Qwen3Guard-Gen-4B",                   # question guardrail: jailbreaks, violence, illegal acts...
+}
+ENV = {"embed": "LINKIQ_EMBED_MODEL", "sparse": "LINKIQ_SPARSE_MODEL", "multilingual": "LINKIQ_MULTILINGUAL_MODEL",
+       "rerank": "LINKIQ_RERANK_MODEL", "entities": "LINKIQ_NER_MODEL", "pii": "LINKIQ_PII_MODEL",
+       "slots": "LINKIQ_SLOTS_MODEL", "classify": "LINKIQ_CLASSIFY_MODEL", "types": "LINKIQ_TYPES_MODEL", "llm": "LINKIQ_LLM",
+       "guard": "LINKIQ_GUARD_MODEL"}
+
+
+def default_models(cloud: bool) -> dict:
+    """Per role: the env override, else the default for where the models run."""
+    base = CLOUD_MODELS if cloud else LOCAL_MODELS
+    return {role: os.environ.get(ENV[role]) or model for role, model in base.items()}
+
+
+MODELS = default_models(bool((os.environ.get("LINKIQ_SIE_API_KEY") or os.environ.get("SIE_API_KEY") or "").strip()))
 # Kept for older imports.
 EMBED, RERANK, NER, CLASSIFY, LLM = (MODELS[k] for k in ("embed", "rerank", "entities", "classify", "llm"))
-ROLES = {"embed": "Routing, value/column matching, search (dense)", "sparse": "Search by exact words (sparse)",
+ROLES = {"guard": "Guardrail on questions (jailbreaks, harmful requests)", "embed": "Routing, value/column matching, search (dense)", "sparse": "Search by exact words (sparse)",
          "multilingual": "Questions in other languages", "rerank": "Reranking", "entities": "Entities in questions",
          "pii": "Personal data detection and masking", "slots": "Question slots (structured extraction)",
          "classify": "Intent guard (fast)", "types": "Column types and text labels (zero-shot)", "llm": "Plans and insights (generation)"}
@@ -54,6 +84,25 @@ PERSONAL_LABELS = ["email", "phone number", "person", "street address", "credit 
 
 
 CLOUD_URL = "https://api.superlinked.com"
+# What one SIE Cloud credit costs. A $20 account starts at 2,000,000 credits; override if your plan differs.
+CREDIT_USD = float(os.environ.get("LINKIQ_SIE_CREDIT_USD", "0.00001"))
+# Which LinkIQ feature a call belongs to (set per request from its route, or by background jobs), and a per-request
+# running total so each response can say what it cost.
+FEATURE: contextvars.ContextVar[str] = contextvars.ContextVar("sie_feature", default="other")
+SPENT: contextvars.ContextVar[list | None] = contextvars.ContextVar("sie_spent", default=None)
+
+
+def charged(r: httpx.Response, body: dict | None) -> float:
+    """Credits SIE Cloud charged for one call: the settled body value, else the debited header. 0 locally."""
+    usage = (body or {}).get("usage") if isinstance(body, dict) else None
+    for v in ((usage or {}).get("credits_charged_decimal"), (usage or {}).get("credits_charged"),
+              r.headers.get("x-sie-credits-debited-decimal"), r.headers.get("x-sie-credits-debited")):
+        try:
+            if v is not None:
+                return float(v)
+        except (TypeError, ValueError):
+            continue
+    return 0.0
 CLOUD_WAIT = 90.0  # seconds a hosted call may wait for a model to scale up from zero
 TERMINAL = {402: "out of credits or over the key's spend limit", 401: "the API key was refused",
             403: "the account or key cannot use this model"}
@@ -76,12 +125,14 @@ class SIE:
         self.http = httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0 if self.cloud else 2.0), headers=headers,
                                  follow_redirects=False)
         self.account_error: str | None = None  # set when the hosted account refuses (credits, key)
-        self.models = dict(MODELS)
+        self.models = default_models(self.cloud)
         self._ready: dict[str, tuple[float, bool]] = {}
         self._lock = threading.Lock()
         self.stats = defaultdict(int)
         self.timings: dict[str, deque] = defaultdict(lambda: deque(maxlen=500))
         self.broken: dict[str, str] = {}  # model -> last error (e.g. not offered by this server)
+        # Metering: credits and calls per feature and per model (SIE Cloud reports the charge on every response).
+        self.meter: dict[tuple[str, str], list] = defaultdict(lambda: [0, 0.0, 0.0])  # (feature, model) -> calls, credits, ms
 
     def _auth(self, base: str) -> dict:
         """The key goes only to the configured SIE origin, never to another server."""
@@ -171,11 +222,58 @@ class SIE:
         if r.status_code >= 400:
             self.stats["errors"] += 1
             if r.status_code in (400, 404, 422, 502):
-                self.broken[path.rsplit("/v1/", 1)[-1]] = r.text[:200]
+                self.broken[body.get("model") if isinstance(body.get("model"), str) else path.rsplit("/v1/", 1)[-1]] = r.text[:200]
         r.raise_for_status()
         self.stats[kind] += 1
-        self.timings[kind].append((time.perf_counter() - started) * 1000)
-        return r.json()
+        ms = (time.perf_counter() - started) * 1000
+        self.timings[kind].append(ms)
+        data = r.json()
+        credits = charged(r, data)
+        model = body.get("model") if isinstance(body.get("model"), str) else path.split("/v1/", 1)[-1].split("/", 1)[-1]
+        with self._lock:
+            m = self.meter[(FEATURE.get(), model)]
+            m[0], m[1], m[2] = m[0] + 1, m[1] + credits, m[2] + ms
+        spent = SPENT.get()
+        if spent is not None:
+            spent[0] += credits
+            spent[1] += 1
+        return data
+
+    def costs(self) -> dict:
+        """What the models cost so far in this process: per feature and per model, in credits and US dollars."""
+        with self._lock:
+            rows = [(f, m, *v) for (f, m), v in self.meter.items()]
+        def roll(key):
+            out: dict[str, dict] = {}
+            for row in rows:
+                k = row[key]
+                o = out.setdefault(k, {"calls": 0, "credits": 0.0, "ms": 0.0})
+                o["calls"] += row[2]
+                o["credits"] += row[3]
+                o["ms"] += row[4]
+            return {k: {"calls": o["calls"], "credits": round(o["credits"], 3), "usd": round(o["credits"] * CREDIT_USD, 6),
+                        "usd_per_call": round(o["credits"] * CREDIT_USD / max(o["calls"], 1), 7),
+                        "ms_per_call": round(o["ms"] / max(o["calls"], 1))}
+                    for k, o in sorted(out.items(), key=lambda kv: -kv[1]["credits"])}
+        total = sum(r[3] for r in rows)
+        return {"mode": "cloud" if self.cloud else "local", "credit_usd": CREDIT_USD, "calls": sum(r[2] for r in rows),
+                "credits": round(total, 3), "usd": round(total * CREDIT_USD, 6),
+                "by_feature": roll(0), "by_model": roll(1)}
+
+    def balance(self) -> dict | None:
+        """SIE Cloud account balance (GET /v1/usage), in credits and dollars; None locally or on error."""
+        if not self.cloud:
+            return None
+        try:
+            r = self.http.get(f"{self.url}/v1/usage", timeout=10, headers=self._auth(self.url))
+            r.raise_for_status()
+            j = r.json()
+        except (httpx.HTTPError, ValueError):
+            return None
+        avail = float(j.get("available_decimal") or j.get("available") or 0)
+        spent = float((j.get("key") or {}).get("spent_credits_decimal") or 0)
+        return {"available_credits": round(avail), "available_usd": round(avail * CREDIT_USD, 2),
+                "key_spent_credits": round(spent, 1), "key_spent_usd": round(spent * CREDIT_USD, 4)}
 
     def _continue(self, base: str, r: httpx.Response, started: float, timeout: float) -> httpx.Response:
         """The hosted gateway may answer a slow call with 303 + a result URL on the same origin: fetch it (GET)."""
@@ -197,7 +295,7 @@ class SIE:
         body: dict = {"items": [{"id": str(i), "text": t[:2000]} for i, t in enumerate(texts)]}
         if is_query is not None:
             body["params"] = {"options": {"is_query": is_query}}
-        out = self._post(self.url, f"/v1/encode/{model or self.models['embed']}", body, "encode")
+        out = self._post(self.url, f"/v1/encode/{model or self.models['embed']}", body, "encode", timeout=180)
         vecs = np.array([it["dense"]["values"] for it in out["items"]], dtype=np.float32)
         return vecs / np.maximum(np.linalg.norm(vecs, axis=1, keepdims=True), 1e-9)
 
@@ -263,6 +361,23 @@ class SIE:
             log.warning("sie chat failed: %s", exc)
             return None
         return out["choices"][0]["message"]
+
+    def guard(self, text: str) -> dict | None:
+        """F21: a guard model's verdict on a question: {"safety": "safe|unsafe|controversial", "categories": [...]}.
+        None when no guard model is configured or it isn't answering (the rules still run)."""
+        model = self.models.get("guard")
+        if not model or model in self.broken or not self.gen_ready():
+            return None
+        out = self._post(self.gen_url, "/v1/chat/completions", {"model": model, "max_tokens": 30, "temperature": 0,
+                                                                 "messages": [{"role": "user", "content": text[:2000]}]},
+                         "guard", timeout=60)
+        msg = (out["choices"][0]["message"].get("content") or "")
+        safety = re.search(r"Safety:\s*(\w+)", msg)
+        cats = re.search(r"Categories:\s*(.+)", msg)
+        if not safety:
+            return None
+        return {"safety": safety.group(1).lower(),
+                "categories": [c.strip() for c in (cats.group(1) if cats else "").split(",") if c.strip() and c.strip() != "None"]}
 
     def chat_json(self, system: str, user: str, schema: dict, max_tokens: int = 400) -> dict | None:
         """A JSON object from the small LLM. The local MLX backend has no response_format, so the plan comes back as

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -78,6 +79,7 @@ class Who:
     name: str
     via: str  # "session" | "token"
     roles: dict[str, str] = field(default_factory=dict)  # workspace -> owner|analyst
+    scopes: dict[str, list] = field(default_factory=dict)  # workspace -> row rules (F20); analysts only
 
     def role(self, workspace: str) -> str | None:
         return self.roles.get(workspace)
@@ -168,13 +170,13 @@ class Auth:
         row = self.store.one("SELECT s.kind, u.id, u.email, u.name FROM sessions s JOIN users u ON u.id=s.user_id "
                              "WHERE s.hash=? AND s.revoked=0 AND (s.expires IS NULL OR s.expires>?)", (_digest(secret), time.time()))
         require(row, 401, "signed_out", "Your session ended. Sign in again.")
-        roles = {r["workspace"]: r["role"] for r in self.store.all(
-            "SELECT m.workspace, m.role FROM members m JOIN workspaces w ON w.id=m.workspace "
-            "WHERE m.email=? AND m.status='active' AND w.removed=0",
-            (row["email"],))}
+        rows = self.store.all("SELECT m.workspace, m.role, m.scope FROM members m JOIN workspaces w ON w.id=m.workspace "
+                              "WHERE m.email=? AND m.status='active' AND w.removed=0", (row["email"],))
+        roles = {r["workspace"]: r["role"] for r in rows}
+        scopes = {r["workspace"]: json.loads(r["scope"]) for r in rows if r["scope"] and r["role"] != "owner"}
         if row["kind"] == "token":  # personal tokens are read-only everywhere
             roles = {ws: "analyst" for ws in roles}
-        return Who(row["id"], row["email"], row["name"], row["kind"], roles)
+        return Who(row["id"], row["email"], row["name"], row["kind"], roles, scopes)
 
     # --- invitations --------------------------------------------------------------------------------------------
     @staticmethod

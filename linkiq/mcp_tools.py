@@ -27,7 +27,7 @@ from .auth import Denied, Who, require
 
 log = logging.getLogger("linkiq.mcp_tools")
 
-FIXED = {"workspaces", "describe", "ask", "search", "find_columns", "match_values", "suggest_questions", "saved_tools",
+FIXED = {"workspaces", "describe", "ask", "ask_anything", "search", "find_columns", "match_values", "suggest_questions", "saved_tools",
          "run_saved_tool", "system_tools", "call_system_tool", "refresh_tools"}
 FILTER_OPS = ["=", "!=", ">", ">=", "<", "<=", "in", "contains", "year", "between"]
 MAX_ROWS = 200
@@ -148,6 +148,8 @@ class McpTools:
         threading.Thread(target=self._write_desc, args=(key, label, table, cols), daemon=True).start()
 
     def _write_desc(self, key: str, label: str, table: str, cols: list[dict]) -> None:
+        from .sie import FEATURE
+        FEATURE.set("MCP tool descriptions (background)")
         try:
             if not self.sie.gen_ready():
                 return

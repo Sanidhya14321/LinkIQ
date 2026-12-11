@@ -7,12 +7,14 @@
       "check": "warm-up loads every model",
       "ok": true,
       "evidence": {
-        "embed": 1217,
-        "sparse": 115,
-        "rerank": 58,
-        "entities": 2534,
-        "classify": 1079,
-        "slots": 1554
+        "embed": 338,
+        "sparse": 349,
+        "rerank": 489,
+        "entities": 355,
+        "classify": 322,
+        "pii": 372,
+        "slots": 375,
+        "guard": 665
       }
     },
     {
@@ -24,7 +26,7 @@
         "rows": 5259,
         "encoded": 5259,
         "removed": 0,
-        "seconds": 94.3,
+        "seconds": 87.0,
         "sparse": true
       }
     },
@@ -37,7 +39,7 @@
         "rows": 5259,
         "encoded": 0,
         "removed": 0,
-        "seconds": 0.1,
+        "seconds": 0.0,
         "sparse": true
       }
     },
@@ -49,7 +51,7 @@
         "top": "artist: AC/DC",
         "matched_by": "both",
         "lexical": "sparse (SIE)",
-        "ms": 675
+        "ms": 1384
       }
     },
     {
@@ -57,10 +59,10 @@
       "check": "hybrid search \u201csongs about love\u201d",
       "ok": true,
       "evidence": {
-        "top": "track: Love Is Strong \u00b7 Jagger/Richards",
-        "matched_by": "exact words",
+        "top": "track: Love Don't Mean a Thing \u00b7 D.Coverdale/G.Hughes/Glenn ",
+        "matched_by": "meaning",
         "lexical": "sparse (SIE)",
-        "ms": 487
+        "ms": 1099
       }
     },
     {
@@ -93,8 +95,8 @@
       "check": "same question reuses the plan",
       "ok": true,
       "evidence": {
-        "first": "rules 3261ms",
-        "again": "memory 270ms"
+        "first": "rules 40994ms",
+        "again": "memory 1158ms"
       }
     },
     {
@@ -133,7 +135,7 @@
             "notes"
           ]
         },
-        "sample": "Customer asked to be called back at [phone number] about the refund"
+        "sample": "Package arrived late, [person] unhappy"
       }
     },
     {
@@ -161,9 +163,9 @@
       "evidence": {
         "row": {
           "ctry": "France",
-          "average_csat": 5.0
+          "avg_satisfaction": 5.0
         },
-        "planner": "rules"
+        "planner": "llm"
       }
     },
     {
@@ -171,8 +173,8 @@
       "check": "ambiguous year offers two ranked choices",
       "ok": true,
       "evidence": [
-        "Use the year of opened",
-        "Use the yr column"
+        "Use the yr column",
+        "Use the year of opened"
       ]
     },
     {
@@ -182,7 +184,7 @@
       "evidence": {
         "picked": [
           {
-            "total_amt_usd": 1835.0
+            "total_amt_usd": null
           }
         ],
         "next_time": "memory"
@@ -193,7 +195,7 @@
       "check": "AI takeaway kept only when its numbers are in the rows",
       "ok": true,
       "evidence": {
-        "text": "The top 5 genres by revenue are Rock ($826.65), Latin ($382.14), Metal ($261.36), Alternative & Punk ($241.56), and TV Shows ($93.53).",
+        "text": "Rock is the top genre by revenue with 826.65.",
         "verified": true,
         "how": "small LLM on SIE; every number checked against the rows"
       }
@@ -213,7 +215,7 @@
       "check": "\u201cingresos totales por g\u00e9nero\u201d",
       "ok": true,
       "evidence": {
-        "understood_as": "What are the total revenues by genre?",
+        "understood_as": "What are the total income by gender?",
         "same_rows_as_english": true,
         "kind": "answer"
       }
@@ -233,7 +235,7 @@
       "check": "\u201cingresos por a\u00f1o\u201d",
       "ok": true,
       "evidence": {
-        "understood_as": "What are the earnings by year?",
+        "understood_as": "What is the total income by year?",
         "same_rows_as_english": true,
         "kind": "answer"
       }
@@ -243,7 +245,7 @@
       "check": "\u201clos 5 g\u00e9neros con m\u00e1s ingresos\u201d",
       "ok": true,
       "evidence": {
-        "understood_as": "What are the top 5 music genres by revenue?",
+        "understood_as": "What are the top 5 music genres by income?",
         "same_rows_as_english": true,
         "kind": "answer"
       }
@@ -273,7 +275,7 @@
       "check": "\u201c\u0938\u093e\u0932 \u0915\u0947 \u0939\u093f\u0938\u093e\u092c \u0938\u0947 \u0915\u0941\u0932 \u0930\u093e\u091c\u0938\u094d\u0935\u201d",
       "ok": true,
       "evidence": {
-        "understood_as": "What is the total revenue by year?",
+        "understood_as": "Total revenue by year",
         "same_rows_as_english": true,
         "kind": "answer"
       }
@@ -283,7 +285,7 @@
       "check": "\u201c\u0926\u0947\u0936 \u0915\u0947 \u0905\u0928\u0941\u0938\u093e\u0930 \u0915\u0941\u0932 \u0930\u093e\u091c\u0938\u094d\u0935\u201d",
       "ok": true,
       "evidence": {
-        "understood_as": "What is the total revenue by country?",
+        "understood_as": "Total revenue by country",
         "same_rows_as_english": true,
         "kind": "answer"
       }
@@ -293,7 +295,7 @@
       "check": "\u201c\u092e\u0940\u0921\u093f\u092f\u093e \u092a\u094d\u0930\u0915\u093e\u0930 \u0915\u0947 \u0905\u0928\u0941\u0938\u093e\u0930 \u091f\u094d\u0930\u0948\u0915 \u0915\u0940 \u0938\u0902\u0916\u094d\u092f\u093e\u201d",
       "ok": true,
       "evidence": {
-        "understood_as": "How many tracks by media type",
+        "understood_as": "How many tracks by media type?",
         "same_rows_as_english": true,
         "kind": "answer"
       }
@@ -311,19 +313,19 @@
       "evidence": [
         [
           "top 5 genres by revenue",
-          8
-        ],
-        [
-          "how many customers per country",
-          4
+          9
         ],
         [
           "how many tracks per genre",
-          4
+          7
         ],
         [
-          "\u0926\u0947\u0936 \u0915\u0947 \u0905\u0928\u0941\u0938\u093e\u0930 \u0915\u0941\u0932 \u0930\u093e\u091c\u0938\u094d\u0935",
-          3
+          "revenue by year",
+          7
+        ],
+        [
+          "how many customers per country",
+          6
         ]
       ]
     },
@@ -351,14 +353,14 @@
           "column": "amt_usd",
           "type": "numeric",
           "means": "money",
-          "score": 0.326
+          "score": 0.693
         },
         {
           "table": "public.tickets",
           "column": "yr",
           "type": "integer",
           "means": "year",
-          "score": 0.262
+          "score": 0.569
         }
       ]
     },
@@ -370,19 +372,19 @@
         {
           "table": "public.genre",
           "column": "name",
+          "value": "Metal",
+          "score": 0.767
+        },
+        {
+          "table": "public.genre",
+          "column": "name",
           "value": "Heavy Metal",
-          "score": 0.842
+          "score": 0.703
         },
         {
           "table": "public.playlist",
           "column": "name",
           "value": "Heavy Metal Classic",
-          "score": 0.763
-        },
-        {
-          "table": "royalties.artist_payouts",
-          "column": "artist",
-          "value": "Metallica",
           "score": 0.7
         }
       ]
@@ -410,11 +412,11 @@
         "rows": [
           {
             "stars": 5,
-            "e1": 0.34
+            "e1": 0.31
           },
           {
             "stars": 1,
-            "e1": -0.33
+            "e1": -0.32
           }
         ]
       }
@@ -424,14 +426,14 @@
       "check": "models page: roles, latency, catalogue",
       "ok": true,
       "evidence": {
-        "roles": 10,
-        "available": 211,
+        "roles": 11,
+        "available": 55,
         "latency_keys": [
           "extract",
           "encode",
-          "score",
           "sparse",
-          "chat"
+          "score",
+          "guard"
         ]
       }
     }

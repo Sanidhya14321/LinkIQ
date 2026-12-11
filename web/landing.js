@@ -1,6 +1,7 @@
 // The signed-out page (Impeccable "Persuade" mode): the offer, the action in its working form (sign up right in the
 // hero), and proof only this product can show: a real answer with its evidence, and measured results.
 import { $, api, esc, icon, toast } from "./ui.js";
+import { themeSwitch, mountThemeSwitch } from "./theme.js";
 
 const REPO = "https://github.com/Sanidhya14321/LinkIQ";
 const SQL = `SELECT "t1"."product_name", round((sum("t0"."unit_price"::text::numeric * "t0"."quantity"))::numeric, 2)
@@ -48,6 +49,7 @@ export function renderLanding(mode, onAuthed) {
         <nav aria-label="Page">
           <a href="#evidence">Evidence</a><a href="#how">How it works</a><a href="#systems">Systems</a><a href="#results">Results</a>
           <a href="${REPO}" rel="noopener">GitHub</a>
+          ${themeSwitch()}
           <a class="btn small" href="#${mode === "signup" ? "login" : "signup"}" id="swtop">${mode === "signup" ? "Sign in" : "Create account"}</a>
         </nav>
       </header>
@@ -67,7 +69,7 @@ export function renderLanding(mode, onAuthed) {
       </div>
     </div>
 
-    <section class="band" id="evidence"><div class="wrap two">
+    <section class="band" id="evidence"><div class="wrap two silver">
       <div>
         <h2 class="display">Every number arrives with its evidence.</h2>
         <p class="intro">Under each answer: the tables it read, which step planned it, how long it took and the exact
@@ -89,8 +91,8 @@ export function renderLanding(mode, onAuthed) {
           </div>
           <details open><summary>SQL that ran (read-only)</summary><pre>${esc(SQL)}</pre></details>
         </div>
-        <div class="a answer-card" style="margin-top:12px">
-          <div class="small muted" style="margin-bottom:6px">A note from a support ticket, as LinkIQ shows it:</div>
+        <div class="a answer-card">
+          <div class="small muted caption">A note from a support ticket, as LinkIQ shows it:</div>
           <div class="answer">Customer asked to be called back at <span class="redact">${icon("eye-off", 11)}phone number</span> about the refund.</div>
         </div>
       </div>
@@ -98,10 +100,10 @@ export function renderLanding(mode, onAuthed) {
 
     <section class="band ink" id="how"><div class="wrap">
       <h2 class="display">Cheapest step first. Most questions never reach the LLM.</h2>
-      <p class="intro">Every step runs on <a href="https://superlinked.com/" rel="noopener" style="color:oklch(80% 0.09 258)">Superlinked SIE</a>
+      <p class="intro">Every step runs on <a href="https://superlinked.com/" rel="noopener">Superlinked SIE</a>
         on your machine, and each has a fallback, so LinkIQ still answers with rules and keywords when the models are off.</p>
       <div class="pipeline">${STEPS.map(([n, d, m], i) => `<div class="${i === 7 ? "llm" : ""}"><b>${n}</b><span>${d}</span><span class="model">${m}</span></div>`).join("")}</div>
-      <p class="intro" style="margin-top:20px">Then the compiler checks the plan against your schema (shared tables only, personal columns
+      <p class="intro after">Then the compiler checks the plan against your schema (shared tables only, personal columns
         refused, joins along foreign keys, no double counting) and runs it in a READ ONLY transaction with a timeout and a row cap.</p>
     </div></section>
 
@@ -120,7 +122,7 @@ export function renderLanding(mode, onAuthed) {
         <div class="lrow"><h3>Claude and Cursor</h3><p>An MCP server with eleven tools and a personal read-only token: the AI
           sees exactly what you can see, and every question is in the activity log.</p></div>
       </div>
-      <div class="two" style="margin-top:36px">
+      <div class="two shots">
         <img class="shot" src="/static/img/08-petstore-tools.jpg" alt="The Swagger Petstore REST API connected: read-only operations on, operations that change data off" loading="lazy" width="960" height="600">
         <img class="shot" src="/static/img/11-deepwiki-confirm.jpg" alt="A DeepWiki MCP tool waiting for a person to confirm its inputs" loading="lazy" width="960" height="600">
       </div>
@@ -144,7 +146,7 @@ export function renderLanding(mode, onAuthed) {
     </div></section>
 
     <div class="wrap"><footer><div class="row">
-      <span><a class="brand" href="#" style="display:inline-flex;padding:0"><span class="mark" aria-hidden="true"></span>LinkIQ</a></span>
+      <span><a class="brand" href="#"><span class="mark" aria-hidden="true"></span>LinkIQ</a></span>
       <span>Apache-2.0 · runs locally, SIE telemetry off · <a href="${REPO}/blob/main/LICENSE" rel="noopener">Licence</a> ·
         <a href="${REPO}#licence" rel="noopener">Third-party credits</a> · <a href="${REPO}" rel="noopener">GitHub</a></span>
     </div></footer></div>
@@ -169,6 +171,7 @@ export function renderLanding(mode, onAuthed) {
     };
   };
   mount(mode);
+  mountThemeSwitch($("#root"));
   $("#swtop").onclick = e => { e.preventDefault(); const m = $("#n") ? "login" : "signup"; history.replaceState(null, "", `#${m}`); mount(m); window.scrollTo({top: 0}); };
   document.querySelectorAll("[data-start]").forEach(a => a.onclick = e => {
     e.preventDefault(); if (!$("#n")) mount("signup"); window.scrollTo({top: 0, behavior: "smooth"}); setTimeout(() => $("#n")?.focus(), 300); });

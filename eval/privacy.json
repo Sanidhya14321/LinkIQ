@@ -15,7 +15,7 @@
    "check": "CSV export masks emails and phones inside notes",
    "ok": true,
    "evidence": {
-    "bytes": 3823,
+    "bytes": 3817,
     "masked_spans": 3
    }
   },
@@ -24,9 +24,9 @@
    "ok": true,
    "evidence": [
     "cat=login",
-    "cat=billing",
     "cat=shipping",
-    "ctry=Germany"
+    "cat=billing",
+    "ctry=USA"
    ]
   },
   {
@@ -41,7 +41,7 @@
    "ok": true,
    "evidence": {
     "rows": 50,
-    "sample": "Customer asked to be called back at [phone number] about the refund"
+    "sample": "Package arrived late, [person] unhappy"
    }
   },
   {
@@ -69,7 +69,7 @@
     "rows": 50,
     "encoded": 50,
     "removed": 0,
-    "seconds": 1.8,
+    "seconds": 2.2,
     "sparse": true
    }
   },
@@ -94,7 +94,7 @@
    "check": "link + invited email joins the workspace",
    "ok": true,
    "evidence": {
-    "workspace": "tickets_7",
+    "workspace": "tickets_2",
     "label": "Tickets",
     "role": "analyst"
    }
@@ -103,7 +103,7 @@
    "check": "health answers while a slow connect is running",
    "ok": true,
    "evidence": {
-    "health_ms": 16,
+    "health_ms": 8,
     "slow_connect_s": 8.0,
     "slow_status": 422
    }

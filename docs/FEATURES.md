@@ -227,6 +227,40 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 - **Prove:** table tool rows equal SQL; a saved tool appears with a new version; refusals for personal columns,
   data-changing tools and other people's tools.
 
+### F19. Ask everything: one question box across every source
+**Status:** done (2026-12-11): `make check-real-world` routes questions to World Bank, Northwind, the ECB exchange-rate API and weather.gov correctly, keeps follow-ups with their source, and asks back on "total by country" (`eval/real_world.json`); 4 unit tests in `tests/test_router.py`.
+- **SIE:** `encode` (question as query, a card per source as document: tables, columns, sample values, tool titles)
+  and `score` (cross-encoder) on the shortlist.
+- **Why:** people don't know which database or system holds the answer. One box, with every source's guarantees.
+- **Build:** `linkiq/router.py`; `POST /api/ask`, MCP `ask_anything`. Routes only when dense and rerank agree with a
+  clear lead and no other source covers every word of the question; otherwise asks which source, listing candidates.
+  The routed question runs through the normal path (guard, access, row rules, masking, audit).
+
+### F20. Row rules per member (region, team, country)
+**Status:** done (2026-12-11): a France-only analyst on Northwind gets France-only counts, groupings and revenue from order lines, equal to SQL; search and export refused; the owner sees everything (`make check-real-world`); 7 unit tests in `tests/test_scope.py`.
+- **SIE:** none (enforced in the compiler, where no model can reach it).
+- **Why:** sales by region, support by team: the same database, different rows per person.
+- **Build:** `members.scope` (migration 3), `PUT /api/workspaces/{ws}/members/{email}/scope`. `query.compile_plan`
+  adds `column IN (values)` to every query that reads the rule's table or a table pointing to it (joining up the
+  foreign key when needed). Paths that can't apply rules (search, value lookups, export) refuse for scoped members;
+  datasets already need ownership of every input. The answer's trace shows the rules applied.
+
+### F21. Guardrails on questions
+**Status:** done (2026-12-11): prompt-injection and harmful questions refused before routing; 34/34 real-data questions pass the guard with 0 false blocks (`eval/real_data_cloud.json`); 3 unit tests in `tests/test_guard.py`.
+- **SIE:** `chat` with `Qwen/Qwen3Guard-Gen-4B` on SIE Cloud (about 0.4 s, 2 credits); rules locally.
+- **Why:** a chatbot over company data must not be talked out of its rules, or used for harmful requests.
+- **Build:** `linkiq/guard.py`: instruction-override rules first, then the guard model's verdict; blocks violence,
+  illegal acts, sexual content, self-harm, jailbreaks and unethical acts. Personal data stays with LinkIQ's own column
+  rules (precise); politically sensitive topics are allowed (World Bank data). Each verdict is a trace step; refusals
+  are audited.
+
+### F22. What every call and feature costs
+**Status:** done (2026-12-11): `GET /api/costs` and an `x-linkiq-sie-credits` header on every response; measured in `eval/real_world.json` and `eval/costs.json`.
+- **SIE:** SIE Cloud reports the credits charged on every response (`usage.credits_charged_decimal`,
+  `x-sie-credits-debited`) and the balance at `/v1/usage`.
+- **Build:** `sie.SIE.costs()` per feature (from the request's route, or the background job) and per model;
+  `LINKIQ_SIE_CREDIT_USD` (default $0.00001: a $20 account starts at 2,000,000 credits).
+
 ---
 
 ## Order and rough size

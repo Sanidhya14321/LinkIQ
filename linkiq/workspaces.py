@@ -146,7 +146,7 @@ class Workspaces:
         return self.get(ws)["meta"]["pii"]
 
     def members(self, ws: str) -> list[dict]:
-        return self.store.all("SELECT m.email, m.role, m.status, m.created, u.name, u.id AS user_id FROM members m "
+        return self.store.all("SELECT m.email, m.role, m.status, m.created, m.scope, u.name, u.id AS user_id FROM members m "
                               "LEFT JOIN users u ON u.email=m.email WHERE m.workspace=? ORDER BY m.role DESC, m.email", (ws,))
 
     # --- connecting ------------------------------------------------------------------------------------------

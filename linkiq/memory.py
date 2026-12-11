@@ -57,21 +57,38 @@ class Memory:
             row = db.execute("SELECT id, verified FROM plan_memory WHERE ws=? AND schema_key=? AND lower(question)=?",
                              (ws, key, question.lower())).fetchone()
             if row:
-                db.execute("UPDATE plan_memory SET plan=?, verified=max(verified, ?), uses=uses+1, updated=? WHERE id=?",
-                           (json.dumps(plan), int(verified), time.time(), row[0]))
+                db.execute("UPDATE plan_memory SET plan=?, verified=max(verified, ?), uses=uses+1, updated=?, vec=?, model=? "
+                           "WHERE id=?", (json.dumps(plan), int(verified), time.time(), vec.tobytes(), self._model(), row[0]))
             else:
-                db.execute("INSERT INTO plan_memory (ws, schema_key, question, signature, vec, plan, verified, source, uses, updated) "
-                           "VALUES (?,?,?,?,?,?,?,?,1,?)", (ws, key, question, sig, vec.tobytes(), json.dumps(plan),
-                                                            int(verified), source, time.time()))
+                db.execute("INSERT INTO plan_memory (ws, schema_key, question, signature, vec, plan, verified, source, uses, "
+                           "updated, model) VALUES (?,?,?,?,?,?,?,?,1,?,?)", (ws, key, question, sig, vec.tobytes(),
+                                                                             json.dumps(plan), int(verified), source,
+                                                                             time.time(), self._model()))
 
     def verify(self, ws: str, question: str) -> bool:
         with self.store.tx() as db:
             n = db.execute("UPDATE plan_memory SET verified=1 WHERE ws=? AND lower(question)=?", (ws, question.lower())).rowcount
         return n > 0
 
+    def _model(self) -> str:
+        return self.sie.models["embed"]
+
     def _rows(self, ws: str, meta: dict, verified_only: bool = False) -> list[dict]:
+        """Rows whose vectors come from the current embedding model. Rows from another model are re-encoded here
+        (one batched call); if that fails they are left out, never compared across models."""
         sql = "SELECT * FROM plan_memory WHERE ws=? AND schema_key=?" + (" AND verified=1" if verified_only else "")
-        return self.store.all(sql, (ws, schema_key(meta)))
+        rows = self.store.all(sql, (ws, schema_key(meta)))
+        model = self._model()
+        stale = [r for r in rows if r.get("model") != model]
+        if stale:
+            vecs = self.sie.safe(self.sie.encode, [r["question"] for r in stale], is_query=True)
+            if vecs is None:
+                return [r for r in rows if r.get("model") == model]
+            with self.store.tx() as db:
+                for r, v in zip(stale, vecs):
+                    r["vec"], r["model"] = v.astype(np.float32).tobytes(), model
+                    db.execute("UPDATE plan_memory SET vec=?, model=? WHERE id=?", (r["vec"], model, r["id"]))
+        return rows
 
     def recall(self, ws: str, meta: dict, question: str) -> dict | None:
         """A remembered plan for (almost) the same question with the same values, or None."""

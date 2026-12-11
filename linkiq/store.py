@@ -51,6 +51,11 @@ MIGRATIONS = [
     """ALTER TABLE members ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
        ALTER TABLE members ADD COLUMN code TEXT;
        UPDATE members SET status='pending' WHERE email NOT IN (SELECT email FROM users);""",
+    # 2: remembered question vectors say which embedding model made them, so switching models (local <-> SIE Cloud)
+    #    never compares vectors of two models. Older rows have no model and are re-encoded when next read.
+    """ALTER TABLE plan_memory ADD COLUMN model TEXT;""",
+    # 3: row rules per member (F20): JSON list of {table, column, values}; NULL means every row.
+    """ALTER TABLE members ADD COLUMN scope TEXT;""",
 ]
 
 

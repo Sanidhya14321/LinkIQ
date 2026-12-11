@@ -27,6 +27,8 @@ class Service:
         self._search_lock = threading.Lock()
         from .systems import Systems
         self.systems = Systems(store, workspaces, sie)
+        from .router import Router
+        self.router = Router(sie)
 
     # --- ask ------------------------------------------------------------------------------------------------------
     def _mask(self, ws: str, meta: dict, result: dict) -> dict:
@@ -40,8 +42,45 @@ class Service:
                 result.setdefault("masked", []).append(label)
         return result
 
+    def ask_all(self, who: Who, question: str, conversation: str | None = None, workspace: str | None = None) -> dict:
+        """F19: one question across every source the person can read. Follow-ups stay with their conversation's
+        source; otherwise SIE routes, and an unclear route asks back with the candidate sources."""
+        question = (question or "").strip()
+        require(0 < len(question) <= 500, 422, "invalid_question", "Ask a question of up to 500 characters.")
+        from . import guard
+        blocked, guard_step = guard.check(self.sie, question)  # F21: before routing reads the question
+        if blocked:
+            self.store.audit(None, who.id, "ask_all", "blocked", question=question[:200], via=who.via,
+                             guard=guard_step.get("result"))
+            return {"kind": "refusal", "question": question, "message": blocked["message"], "trace": [guard_step],
+                    "planner": "guard", "interpreted": None}
+        if conversation:
+            conv = self.store.one("SELECT workspace FROM conversations WHERE id=? AND user_id=?", (conversation, who.id))
+            require(conv, 404, "no_conversation", "That conversation isn't yours.")
+            out = self.ask(who, conv["workspace"], question, conversation, guarded=guard_step)
+            out["trace"].insert(0, {"step": "route", "how": "follow-up: same source as the conversation"})
+            return out
+        if workspace:
+            out = self.ask(who, workspace, question, guarded=guard_step)
+            out["trace"].insert(0, {"step": "route", "how": "your choice of source"})
+            return out
+        sources = {ws: info for ws in who.roles if (info := self.ws.get(ws))}
+        require(sources, 404, "no_sources", "Connect a database or a system first.")
+        from .router import describe_choices
+        r = self.router.route(question, sources)
+        if "workspace" in r:
+            out = self.ask(who, r["workspace"], question, guarded=guard_step)
+            out["trace"].insert(0, r["trace"])
+            out["routed"] = {"workspace": r["workspace"], "label": sources[r["workspace"]]["label"]}
+            return out
+        choices = describe_choices(r["choices"], sources)
+        self.store.audit(None, who.id, "ask_all", "clarify", question=question[:200], via=who.via)
+        return {"kind": "clarify", "question": question, "message": "Which source should answer this? It could be "
+                + " or ".join(c["label"] for c in choices) + ".", "sources": choices, "trace": [guard_step, r["trace"]],
+                "planner": "router", "interpreted": None}
+
     def ask(self, who: Who, ws: str, question: str, conversation: str | None = None,
-            choice: dict | None = None) -> dict:
+            choice: dict | None = None, guarded: dict | None = None) -> dict:
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
         question = (question or "").strip()
         require(0 < len(question) <= 500, 422, "invalid_question", "Ask a question of up to 500 characters.")
@@ -50,8 +89,20 @@ class Service:
             require(conv and conv["workspace"] == ws, 404, "no_conversation", "That conversation isn't yours or is in another workspace.")
         started = time.perf_counter()
         w = self.ws.get(ws)
+        from . import guard
+        blocked, guard_step = (None, guarded) if guarded else guard.check(self.sie, question)  # F21: first
+        if blocked:
+            out = {"question": question, "interpreted": None, "trace": [guard_step], "planner": "guard", "workspace": ws,
+                   "workspace_label": w["label"], "kind": "refusal", "message": blocked["message"],
+                   "ms": round((time.perf_counter() - started) * 1000)}
+            out["conversation"] = self._save_turn(who, ws, conversation, question, out)
+            self.store.audit(ws, who.id, "ask", "blocked", question=question[:200], planner="guard", via=who.via,
+                             guard=guard_step.get("result"))
+            return out
         if w["kind"] == "system":
-            return self._ask_system(who, ws, w, question, conversation, started)
+            out = self._ask_system(who, ws, w, question, conversation, started)
+            out["trace"].insert(0, guard_step)
+            return out
         turns = self.store.all("SELECT question, response FROM turns WHERE conversation=? ORDER BY created DESC LIMIT 4",
                                (conversation,)) if conversation else []
         history = []
@@ -89,6 +140,7 @@ class Service:
                 res.interpreted = res.interpreted or translated["english"]
                 res.trace.insert(0, {"step": "translate", "how": translated["how"], "understood_as": translated["english"],
                                      "tables": translated["names"]})
+        res.trace.insert(0, guard_step)
         out = {"question": question, "interpreted": res.interpreted, "trace": res.trace, "planner": res.planner,
                "workspace": ws, "workspace_label": w["label"]}
         if res.refusal:
@@ -99,7 +151,9 @@ class Service:
             out |= {"kind": "clarify", "message": res.clarify, "choices": res.choices}
         else:
             try:
-                result = self._mask(ws, w["meta"], run(self.ws.url(ws), compile_plan(res.plan, w["meta"])))
+                result = self._mask(ws, w["meta"], run(self.ws.url(ws), compile_plan(res.plan, w["meta"], who.scopes.get(ws))))
+                if result.get("scope"):
+                    res.trace.append({"step": "access", "how": "your row rules", "result": "; ".join(result["scope"])})
                 if res.planner not in ("memory", "choice") and not translated:
                     self.memory.remember(ws, w["meta"], res.interpreted or question, res.plan)
                 out |= {"kind": "answer", "plan": res.plan, **result,
@@ -186,7 +240,7 @@ class Service:
         """Run a plan directly (saved tools, MCP `query`): the same checks as any question."""
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
         meta = self.ws.get(ws)["meta"]
-        result = self._mask(ws, meta, run(self.ws.url(ws), compile_plan(plan, meta)))
+        result = self._mask(ws, meta, run(self.ws.url(ws), compile_plan(plan, meta, who.scopes.get(ws))))
         self.store.audit(ws, who.id, "query", rows=len(result["rows"]), via=who.via)
         return result
 
@@ -239,6 +293,8 @@ class Service:
 
     # --- search by meaning and exact words (search.py) ------------------------------------------------------------
     def search(self, who: Who, ws: str, query: str, limit: int = 10, mode: str = "hybrid") -> dict:
+        require(not who.scopes.get(ws), 403, "scoped", "Your access covers only some rows here, so this is limited to "
+                "questions, where your rules are applied. Ask a question instead.")
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
         query = (query or "").strip()
         require(0 < len(query) <= 200, 422, "invalid_query", "Search for up to 200 characters.")
@@ -350,6 +406,8 @@ class Service:
         return find_columns(self.sie, self.ws.get(ws)["meta"], text)
 
     def values(self, who: Who, ws: str, text: str) -> list[dict]:
+        require(not who.scopes.get(ws), 403, "scoped", "Your access covers only some rows here, so this is limited to "
+                "questions, where your rules are applied. Ask a question instead.")
         from .extras import match_values
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
         require(self.sie.ready(), 503, "sie_down", "Needs Superlinked SIE (set LINKIQ_SIE_API_KEY, or run make sie).")
@@ -391,7 +449,11 @@ class Service:
                            ("rerank", lambda: self.sie.rerank("warm", ["up"])),
                            ("entities", lambda: self.sie.entities("warm up in Brazil", ["country"])),
                            ("classify", lambda: self.sie.classify("warm up", ["a", "b"])),
-                           ("slots", lambda: self.sie.structured("total revenue by genre", self.planner.SLOTS))):
+                           ("pii", lambda: self.sie.entities("mail ana@example.com", ["email"], model=self.sie.models["pii"])),
+                           # labels, not output_schema: loads the same model, and works on SIE Cloud too
+                           ("slots", lambda: self.sie.entities("total revenue by genre", ["measure", "grouping"],
+                                                               model=self.sie.models["slots"])),
+                           *((("guard", lambda: self.sie.guard("total revenue by genre")),) if self.sie.models.get("guard") else ())):
             t = _t.perf_counter()
             try:
                 call()
@@ -417,6 +479,32 @@ class Service:
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
         return [r | {"plan": json.loads(r["plan"])} for r in self.store.all(
             "SELECT s.*, u.name AS author FROM saved_tools s LEFT JOIN users u ON u.id=s.created_by WHERE workspace=? ORDER BY s.created DESC", (ws,))]
+
+    def set_scope(self, who: Who, ws: str, email: str, rules: list | None) -> dict:
+        """F20: an owner limits an analyst to some rows: [{"table", "column", "values"}]; empty clears it."""
+        require(who.owns(ws), 403, "owner_only", "Only owners set access rules.")
+        member = self.store.one("SELECT role FROM members WHERE workspace=? AND email=?", (ws, (email or "").lower()))
+        require(member, 404, "no_member", "That person isn't a member here.")
+        require(member["role"] != "owner", 422, "owner_scope", "Owners see every row. Make them an analyst first.")
+        meta = self.ws.get(ws)["meta"]
+        require(isinstance(rules, list) and len(rules) <= 10, 422, "invalid_scope", "Send up to 10 rules.")
+        clean = []
+        for r in rules:
+            require(isinstance(r, dict), 422, "invalid_scope", "Each rule is {table, column, values}.")
+            from .query import Schema
+            sch = Schema(meta)
+            table = sch.table(str(r.get("table") or ""))
+            require(r.get("column") in sch.tables[table] and r.get("column") not in sch.pii.get(table, set()), 422,
+                    "invalid_scope", f"{table} has no shared column {r.get('column')!r}.")
+            vals = r.get("values")
+            require(isinstance(vals, list) and 0 < len(vals) <= 50 and all(isinstance(v, (str, int, float)) for v in vals),
+                    422, "invalid_scope", "values: a list of 1–50 plain values.")
+            clean.append({"table": table, "column": str(r["column"]), "values": vals})
+        with self.store.tx() as db:
+            db.execute("UPDATE members SET scope=? WHERE workspace=? AND email=?",
+                       (json.dumps(clean) if clean else None, ws, email.lower()))
+        self.store.audit(ws, who.id, "member.scope", email=email.lower(), rules=clean)
+        return {"email": email.lower(), "scope": clean}
 
     def run_tool(self, who: Who, ws: str, slug: str) -> dict:
         tool = next((t for t in self.saved_tools(who, ws) if t["slug"] == slug), None)

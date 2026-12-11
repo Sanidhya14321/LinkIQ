@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import uuid
 from pathlib import Path
 
@@ -25,7 +26,7 @@ from .datasets import Datasets, python_recipe
 from .glue import Ledger, Sources
 from .mcp_tools import McpTools
 from .service import Service
-from .sie import SIE
+from .sie import FEATURE, SIE, SPENT
 from .store import Store
 from .workspaces import Workspaces
 
@@ -58,6 +59,32 @@ async def crashed(_req: Request, exc: Exception):
     ref = uuid.uuid4().hex[:8]
     log.exception("unhandled error ref=%s", ref)
     return JSONResponse({"error": {"code": "internal", "message": f"Something went wrong on our side (ref {ref})."}}, status_code=500)
+
+
+FEATURES = [  # route -> the feature its SIE calls are billed to (first match wins)
+    (r"^/api/workspaces/[^/]+/ask$", "ask (questions and follow-ups)"), (r"^/api/ask$", "ask everything"),
+    (r"^/api/workspaces/[^/]+/search", "search"), (r"^/api/workspaces$", "connect a database (profiling, PII, types)"),
+    (r"^/api/systems$", "connect a system"), (r"^/api/workspaces/[^/]+/system/", "company systems"),
+    (r"^/api/workspaces/[^/]+/(columns|values)$", "column and value lookups"),
+    (r"^/api/workspaces/[^/]+/suggestions$", "suggested questions"), (r"^/api/workspaces/[^/]+/insights?$", "insights"),
+    (r"^/api/workspaces/[^/]+/unlock$", "unlock tables"), (r"^/api/datasets", "datasets and ML"),
+    (r"^/api/mcp/", "MCP generated tools"), (r"^/api/models/warm$", "warm-up"),
+    (r"^/api/conversations", "conversation summaries"), (r"^/api/workspaces/[^/]+/(query|tools)", "saved tools and queries"),
+]
+
+
+@app.middleware("http")
+async def meter(request: Request, call_next):
+    """Bill each request's SIE calls to its feature, and say what the request cost in a response header."""
+    path = request.url.path
+    FEATURE.set(next((name for pat, name in FEATURES if re.search(pat, path)), "other"))
+    spent = [0.0, 0]
+    SPENT.set(spent)
+    response = await call_next(request)
+    if spent[1]:
+        response.headers["x-linkiq-sie-calls"] = str(spent[1])
+        response.headers["x-linkiq-sie-credits"] = f"{spent[0]:.3f}"
+    return response
 
 
 def who(request: Request) -> Who:
@@ -229,6 +256,12 @@ def invite(ws: str, data: dict = JSON, w: Who = Depends(who)):
     return workspaces.invite(w, ws, email or "", role or "analyst")
 
 
+@app.put("/api/workspaces/{ws}/members/{email}/scope")
+def set_scope(ws: str, email: str, data: dict = JSON, w: Who = Depends(who)):
+    """F20: limit an analyst to some rows (region, team, country...): {"rules": [{"table", "column", "values"}]}."""
+    return service.set_scope(w, ws, email, data.get("rules") or [])
+
+
 @app.delete("/api/workspaces/{ws}/members/{email}")
 def uninvite(ws: str, email: str, w: Who = Depends(who)):
     workspaces.remove_member(w, ws, email)
@@ -249,6 +282,13 @@ def activity(ws: str, w: Who = Depends(who)):
 def ask(ws: str, data: dict = JSON, w: Who = Depends(who)):
     question, conversation, choice = body_of(data, "question", "conversation", "choice")
     return service.ask(w, ws, question or "", conversation, choice if isinstance(choice, dict) else None)
+
+
+@app.post("/api/ask")
+def ask_everything(data: dict = JSON, w: Who = Depends(who)):
+    """F19: one question across every source you can read; asks back when the source isn't clear."""
+    question, conversation, ws = body_of(data, "question", "conversation", "workspace")
+    return service.ask_all(w, question or "", conversation, ws)
 
 
 @app.post("/api/workspaces/{ws}/query")
@@ -310,6 +350,12 @@ def joins(data: dict = JSON, w: Who = Depends(who)):
 @app.get("/api/models")
 def models(w: Who = Depends(who)):
     return service.models()
+
+
+@app.get("/api/costs")
+def costs(w: Who = Depends(who)):
+    """What Superlinked SIE calls cost: per feature and per model since start, and the SIE Cloud balance."""
+    return sie.costs() | {"balance": sie.balance()}
 
 
 @app.post("/api/models/warm")
@@ -440,6 +486,7 @@ def recipe_py(ws: str, table: str, w: Who = Depends(who)):
 def export(ws: str, table: str, w: Who = Depends(who)):
     require(w.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
     require(table in workspaces.get(ws)["meta"]["shared"], 404, "unknown_table", "That table isn't shared.")
+    require(not w.scopes.get(ws), 403, "scoped", "Your access covers only some rows here, so whole-table export is off.")
     withheld = set(workspaces.withheld(ws).get(table, []))
     store.audit(ws, w.id, "export", table=table, via=w.via)
     name = table.replace(".", "_") + ".csv"

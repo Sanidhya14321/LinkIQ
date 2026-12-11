@@ -23,7 +23,7 @@
    "check": "MCP server connected: read-only tools on, others off",
    "ok": true,
    "evidence": {
-    "id": "helpdesk_mcp_3",
+    "id": "helpdesk_mcp",
     "label": "Helpdesk MCP",
     "kind": "system",
     "tools": 4,
@@ -35,7 +35,7 @@
    "check": "OpenAPI service connected: GET operations on, POST off",
    "ok": true,
    "evidence": {
-    "id": "helpdesk_api_3",
+    "id": "helpdesk_api",
     "label": "Helpdesk API",
     "kind": "system",
     "tools": 4,

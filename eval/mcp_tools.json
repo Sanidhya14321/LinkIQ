@@ -85,7 +85,7 @@
       "check": "refresh_tools picks it up with a new version",
       "ok": true,
       "detail": {
-        "version": "1fd9787d6f9d360e",
+        "version": "97dc0a22bd062ecf",
         "generated": 16,
         "by_source": {
           "table": 12,
@@ -162,6 +162,7 @@
       "ok": true,
       "detail": [
         "workspaces",
+        "ask_anything",
         "describe",
         "ask",
         "search",

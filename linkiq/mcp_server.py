@@ -105,6 +105,17 @@ def workspaces() -> list[dict]:
 
 
 @mcp.tool()
+def ask_anything(question: str, conversation: str | None = None, workspace: str | None = None) -> dict:
+    """Ask across every database, dataset and company system you can read: LinkIQ picks the source. If it isn't
+    clear, the answer lists `sources`; call again with `workspace` set to one of them. Pass `conversation` for
+    follow-ups."""
+    out = _call("POST", "/api/ask", json={"question": question, "conversation": conversation, "workspace": workspace})
+    keep = ("kind", "message", "interpreted", "columns", "rows", "sql", "sources", "capped", "conversation", "routed",
+            "workspace_label")
+    return {k: out[k] for k in keep if k in out}
+
+
+@mcp.tool()
 def describe(workspace: str) -> dict:
     """Tables, columns (withheld ones marked) and row counts in a workspace; for a system, its tools."""
     info = _call("GET", f"/api/workspaces/{workspace}")

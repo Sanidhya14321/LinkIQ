@@ -17,6 +17,7 @@ import threading
 import time
 from collections import Counter
 
+import httpx
 import numpy as np
 import psycopg
 from psycopg import sql as S
@@ -91,10 +92,16 @@ class SearchIndex:
         gone = [k for k in have if k not in seen]
         self.status[ws] = {"state": "encoding", "done": 0, "total": len(todo), "unchanged": len(rows) - len(todo)}
         sparse_ok = True
-        for i in range(0, len(todo), DENSE_BATCH):
-            chunk = todo[i:i + DENSE_BATCH]
+        # SIE Cloud: smaller batches, each retried once, so one slow call can't stall the build (rows already encoded
+        # are stored per batch, so a failed build resumes where it stopped)
+        batch = 64 if getattr(self.sie, "cloud", False) else DENSE_BATCH
+        for i in range(0, len(todo), batch):
+            chunk = todo[i:i + batch]
             texts = [c[2] for c in chunk]
-            dense = self.sie.encode(texts, is_query=False)
+            try:
+                dense = self.sie.encode(texts, is_query=False)
+            except httpx.TimeoutException:
+                dense = self.sie.encode(texts, is_query=False)
             sparse: list = [None] * len(chunk)
             if sparse_ok:
                 try:
@@ -108,7 +115,7 @@ class SearchIndex:
                     (ws, t, k, h, text, json.dumps(ref, default=str), d.astype(np.float16).tobytes(),
                      json.dumps(sp) if sp is not None else None, model)
                     for (t, k, text, ref, h), d, sp in zip(chunk, dense, sparse)])
-            self.status[ws]["done"] = min(i + DENSE_BATCH, len(todo))
+            self.status[ws]["done"] = min(i + batch, len(todo))
         if gone:
             with self.store.tx() as db:
                 db.executemany("DELETE FROM vectors WHERE ws=? AND tbl=? AND row_key=?", [(ws, t, k) for t, k in gone])
@@ -121,9 +128,12 @@ class SearchIndex:
     def build_async(self, ws: str) -> None:
         if self.status.get(ws, {}).get("state") in ("reading", "encoding"):
             return
-        threading.Thread(target=self._safe_build, args=(ws,), daemon=True).start()
+        threading.Thread(target=self._safe_build, args=(ws,), daemon=True,
+                         name="search-index").start()
 
     def _safe_build(self, ws):
+        from .sie import FEATURE
+        FEATURE.set("search index (background)")
         try:
             self.build(ws)
         except Exception as exc:  # shown on the Search page

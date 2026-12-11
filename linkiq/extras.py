@@ -127,7 +127,9 @@ ENGLISH = set("the a an of by in for to what which how many much is are show me 
 
 
 SWAPS = [["year", "quarter", "month", "week", "day"], ["country", "city", "state"], ["genre", "gender"],
-         ["yearly", "quarterly", "monthly", "weekly", "daily"]]
+         ["yearly", "quarterly", "monthly", "weekly", "daily"],
+         # money words: a translator may write "payout" for "ingresos"/"राजस्व", which names a different measure
+         ["revenue", "income", "sales", "payout", "payouts", "earnings"]]
 
 
 def looks_english(text: str, known: set[str] = frozenset()) -> bool:
@@ -169,10 +171,10 @@ def translate(sie, text: str, glossary: list[str], schema_words: list[str] = (),
     # small models swap near-synonyms ("year" -> "quarter"): try each alternative and keep the one the
     # multilingual embedder finds closest to the original question
     variants = [english]
-    for group in SWAPS:
+    for group in SWAPS:  # every combination: "payouts by gender" needs both words swapped at once
         hit = next((w for w in group if re.search(rf"\b{w}\b", english, re.I)), None)
         if hit:
-            variants += [re.sub(rf"\b{hit}\b", alt, english, flags=re.I) for alt in group if alt != hit]
+            variants = [re.sub(rf"\b{hit}\b", alt, v, flags=re.I) for v in variants for alt in group][:120]
     picked = english
     if len(variants) > 1:
         vecs = sie.safe(sie.encode, [text] + variants, model=sie.models["multilingual"])

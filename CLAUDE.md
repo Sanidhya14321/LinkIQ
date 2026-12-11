@@ -4,7 +4,7 @@ LinkIQ: ask PostgreSQL databases in plain English, merge datasets and prepare ML
 Superlinked SIE (local `sie-server`). Built for a hackathon sponsored by Superlinked. Licence: Apache-2.0. Public repo:
 https://github.com/Sanidhya14321/LinkIQ.
 
-**Features:** `docs/FEATURES.md` lists the 18 Superlinked features. All are done, and each has its evidence on its
+**Features:** `docs/FEATURES.md` lists the 22 Superlinked features. All are done, and each has its evidence on its
 status line. For new work, add a feature there first, then implement, prove it in `scripts/check_features.py`, and
 update its status line.
 
@@ -20,6 +20,7 @@ make test                       # unit tests, no DB or SIE
 make check-real                 # 34 questions vs SQL ground truth (Chinook + World Bank); now 33/34, must stay 0 wrong
 make demo-db                    # linkiq_demo.tickets (amt_usd/ctry/csat, notes with emails/phones)
 make check-features             # 35 end-to-end checks, one or more per feature (needs make dev + demo-db); writes eval/features.json
+make check-real-world          # F19-F22 on real data + public APIs (ECB rates, weather.gov, DeepWiki), two people, costs
 make check-mcp-tools           # F18: generated MCP tools over stdio (needs make dev + make demo-system), 15 checks
 make check-search / check-mcp   # search recall per mode; MCP over stdio with a fresh token
 make lint                       # ruff (also runs in CI with the unit tests: .github/workflows/ci.yml)
@@ -72,6 +73,13 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
   (`sie.chat_tool`), `grounded()` (every argument value must come from the question, else `kind: "confirm"` with the
   form), results tabulated then `protect()`ed (personal columns by name, spans masked). Never loosen grounding or let a
   non-read-only tool run without `confirmed` from a session.
+- `linkiq/router.py` (F19): ask everything. Cards per source, SIE encode + rerank; routes only when both agree with a
+  clear lead and no other source covers every word of the question, else asks which source. Never loosen this.
+- `linkiq/guard.py` (F21): rules, then the guard model (Qwen3Guard on SIE Cloud) before routing or planning.
+- Row rules (F20): `members.scope`, applied only in `query.compile_plan(..., scope)`. Any new path that returns rows
+  must go through `compile_plan` with `who.scopes`, or refuse for scoped members (as search, values and export do).
+- Costs (F22): `sie.costs()`; the middleware in `app.py` bills each request to a feature (`FEATURES`) and sets
+  `x-linkiq-sie-credits`. Background threads set `sie.FEATURE` themselves.
 - `linkiq/store.py`: schema changes go in `MIGRATIONS` (numbered, `PRAGMA user_version`); never edit an old one.
 - `linkiq/mcp_server.py`: MCP over stdio (mcp 2.x: `MCPServer`, not FastMCP), with a read-only personal token.
   It has 12 fixed tools (`system_tools`, `call_system_tool` for systems, `refresh_tools`) plus tools generated per person
@@ -87,6 +95,10 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
 - `gliclass-base-v1.0` is weak at column types (1/10); `gliclass-modern-large-v3.0` gets 7/10. Use types only as a
   fallback for unhelpfully named columns, never to override a plainly named one.
 - On this 24 GB laptop about ten models swap; warm calls take 9 to 40 ms. Use `/api/models/warm` before demos.
+- SIE Cloud has its own catalogue (55 models; none of the local MiniLM/granite/gliclass-base): `sie.CLOUD_MODELS` maps
+  each role to one probed with `make check-cloud`. GLiNER2 `output_schema` returns 500 there (labels work); the slots
+  tier falls to the LLM. Plan memory stores the embedding model per row (migration 2) and re-encodes rows from another
+  model: never compare vectors across models. Cloud answers take about 2.5 s median; first calls can take 30 s (cold).
 - `web/`: vanilla JS, no build step. `narrate.js` writes the text answers.
 
 ## Rules that must hold

@@ -2,7 +2,8 @@
 
 Ask your PostgreSQL databases and your company's existing systems (MCP servers and REST APIs, over HTTPS) questions in
 plain English, merge databases into datasets, and prepare data for machine learning. The intelligence is a set of
-**small models on [Superlinked SIE](https://superlinked.com/)**, running on your own machine. LinkIQ only reads your
+**small models on [Superlinked SIE](https://superlinked.com/)**: on SIE Cloud with an API key (nothing to download), or
+on your own machine. LinkIQ only reads your
 databases. On connected systems it switches on read-only tools only; a tool that changes data needs an owner to enable it
 and a person to confirm every call. Personal data is withheld from everyone, and every answer shows the SQL or the tool
 call that ran.
@@ -85,7 +86,62 @@ guidance and its deterministic detector. The product brief is [PRODUCT.md](PRODU
 | **Saved tools** | Turn any answer into a fixed, checked query the team can rerun. |
 | **Claude / Cursor** | An MCP server with eleven tools (`workspaces`, `describe`, `ask`, `search`, `find_columns`, `match_values`, `suggest_questions`, `saved_tools`, `run_saved_tool`, `system_tools`, `call_system_tool`). It uses a personal, read-only token, so the AI sees exactly what you see and can run only read-only system tools. **Plus tools generated for you**: one per shared table (`chinook_invoice`: columns, filters, limit), one per saved question and one per read-only system tool, rebuilt when you connect, unlock or save something. |
 
-## All 18 Superlinked SIE features
+## Why LinkIQ instead of what you use now
+
+| You use today | What it leaves you with | What LinkIQ does instead |
+|---|---|---|
+| A BI tool (Power BI, Tableau, Metabase) | Dashboards someone must build first; new questions wait for an analyst | Ask in plain English; every answer shows its SQL, sources and the rows behind it |
+| Text-to-SQL with a large LLM | The model writes SQL: plausible but wrong answers, personal data in prompts, per-token cost | Small models fill in a plan; LinkIQ checks and compiles it. **0 wrong** on 34 + 41 real questions; it asks back instead of guessing |
+| Warehouse assistants (Genie, Cortex Analyst) | One warehouse, one vendor, your data moved there first | Any PostgreSQL, plus MCP servers and REST APIs where they already are, in one question box |
+| A RAG chatbot over documents | Answers "about" the data, not from it; no row-level access | Answers computed from live rows, with row rules per person enforced in the SQL compiler |
+| Hand-built MCP servers | One per database, written and maintained by hand | MCP tools generated per person from what they can see, rebuilt when anything changes |
+
+The trade-offs are honest: LinkIQ answers questions a plan can express (measures, groupings, filters, time, top-N,
+joins along foreign keys), not arbitrary SQL; it asks back more often than an LLM that always answers; and on SIE Cloud
+an answer takes about 2.5 to 5 seconds.
+
+## One assistant over all your data
+
+Connect databases, datasets and company systems once; then ask **every source at once** (Ask → "Ask every source", or
+`POST /api/ask`, or the `ask_anything` MCP tool). Superlinked SIE picks the source: a card per source (tables,
+columns, sample values, tool descriptions), ranked by dense vectors and the reranker. LinkIQ answers only when both
+agree and no other source fits the question's words as well; otherwise it asks which source you mean. Follow-ups stay
+with their source.
+
+- **Roles:** owners connect, share, invite and set rules; analysts ask; personal tokens (Claude, Cursor) only read.
+- **Row rules per person (region, country, team):** an owner limits an analyst to some rows (e.g. `orders.ship_country
+  in France`). The rule is added inside the SQL compiler, so totals, groupings, child tables (order lines of French
+  orders) and AI-tool calls all see only those rows. Search and export are off for them, since they can't apply rules.
+- **Guardrails:** every question passes rules and then Qwen3Guard (Superlinked SIE Cloud) before anything reads it.
+  Prompt injection, jailbreaks and harmful requests are refused and audited; data questions pass (0 false blocks on 34
+  real questions).
+- **Personal data:** withheld or masked on every path, for every role (unchanged).
+- **Combined knowledge:** merge tables across databases into a dataset (join suggestions matched by meaning), and the
+  dataset becomes one more source to ask.
+
+Proven on real data and real public services by `make check-real-world` (21/21, `eval/real_world.json`): World Bank
+and Northwind in Postgres, the European Central Bank's exchange rates (Frankfurter, OpenAPI), the US National Weather
+Service (weather.gov, OpenAPI) and DeepWiki (remote MCP). Answers are checked against SQL and against the live APIs.
+
+## What it costs on Superlinked SIE Cloud
+
+Every SIE Cloud response reports the credits it charged; LinkIQ adds them up per feature and per model
+(`GET /api/costs`, the Models page, and an `x-linkiq-sie-credits` header on every response). A $20 account starts at
+2,000,000 credits, so **one credit is $0.00001**. Measured (`eval/costs.json`, `eval/real_world.json`):
+
+| What | Credits | Cost |
+|---|---|---|
+| One question, end to end (guard, routing, planning, masking) | about 23 | **$0.00023** (about 4,000 questions per $1) |
+| One small-LLM call (Qwen3.5-4B: plan fallback, translation, insight) | about 14 | $0.00014 |
+| One guard check (Qwen3Guard-Gen-4B) | about 1.7 | $0.000017 |
+| One embedding / rerank / GLiNER / GLiClass call | 1 to 6 | $0.00001 to $0.00006 |
+| Connecting a database (profiling, PII, column types) | about 40 | $0.0004 |
+| Search index, built once per database (World Bank + Northwind) | 679 | $0.0068 |
+| Every check in this README, run on SIE Cloud | about 14,000 | $0.14 |
+
+Locally (`make sie`) the same models cost nothing per call but need the RAM.
+
+## All 22 Superlinked SIE features
 
 Every feature runs on **Superlinked SIE** on your own machine, and each is proven end to end by `make check-features`.
 Status and evidence for each one: [docs/FEATURES.md](docs/FEATURES.md).
@@ -110,6 +166,10 @@ Status and evidence for each one: [docs/FEATURES.md](docs/FEATURES.md).
 | F16 | MCP semantic tools for Claude / Cursor (`find_columns`, `match_values`, `suggest_questions`; 11 tools) | `encode` + `score` | `make check-mcp` 5/5 over stdio |
 | F17 | Company systems over HTTPS: tool routing, argument filling with a grounding check, masking of results | `encode` + `score`, `chat` (tool calling), `extract` · GLiNER PII | `make check-systems` 26/26 (MCP and REST) |
 | F18 | MCP tools generated per person: one per table, saved question and read-only system tool; rebuilt on change | `chat` · Qwen3.5-4B (tool descriptions, checked against the columns) | `make check-mcp-tools` 15/15 over stdio |
+| F19 | Ask everything: one question routed across every database and system | `encode` + `score` | `make check-real-world`: right source for World Bank, Northwind, ECB, weather.gov; asks back when unclear |
+| F20 | Row rules per person (region, country, team), enforced in the SQL compiler | none (no model can reach it) | France-only analyst gets France-only counts, groupings and revenue, equal to SQL |
+| F21 | Guardrails on questions: rules, then a guard model | `chat` · Qwen3Guard-Gen-4B | injection and harmful questions refused; 0 false blocks on 34 real questions |
+| F22 | Cost per call and per feature, live balance | SIE Cloud usage | `GET /api/costs`, `eval/costs.json` |
 
 ## How a question is answered
 
@@ -255,6 +315,12 @@ make check-cloud       # which of LinkIQ's models SIE Cloud offers, one tiny cal
 make dev               # LinkIQ on http://127.0.0.1:8300
 ```
 
+Measured on SIE Cloud (`eval/*_cloud.json`): Chinook + World Bank **34/34, 0 wrong** (local: 33/34); held-out
+Northwind **39/41, 0 wrong**, as locally. Every role was probed first (`eval/cloud.json`): bge-m3 (dense and
+multilingual), SPLADE++ (sparse), Qwen3-Reranker-0.6B, GLiNER multi and GLiNER multi-PII, GLiClass instruct-large,
+Qwen3.5-4B. Answers take about 2.5 s (median) instead of about 0.3 s locally, since every model call crosses the
+internet. GLiNER2 structured output returns 500 on SIE Cloud today, so that tier hands over to the LLM.
+
 Cold models scale up from zero on the first call (LinkIQ waits up to 90 s, then falls back to rules). If the account
 runs out of credits, LinkIQ stops calling, shows `account_error` in `/api/models`, and keeps answering with rules.
 
@@ -300,7 +366,7 @@ filtered on. Plain-`http://` systems are refused except on localhost in developm
 ## Tests
 
 ```sh
-make test           # 79 unit tests: compiler, planner rules, follow-ups, memory, masking, invites, rate limits, migrations,
+make test           # 94 unit tests: compiler, planner rules, follow-ups, memory, masking, invites, rate limits, migrations,
                     #   systems (URL checks, MCP + OpenAPI with fake servers, grounding) (no DB, no SIE, no network)
 make lint           # ruff
 make check-real     # 34 questions vs SQL ground truth on real data
@@ -357,7 +423,7 @@ web/              vanilla JS modules, no build step: app.js (signed-in app), lan
 ## Docs
 
 - [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md): who the product is for, and its visual system
-- [docs/FEATURES.md](docs/FEATURES.md): the 18 Superlinked SIE features, each with its status and evidence
+- [docs/FEATURES.md](docs/FEATURES.md): the 22 Superlinked SIE features, each with its status and evidence
 - [docs/presenter-script.md](docs/presenter-script.md): the demo script with expected results
 - `scripts/demo_db.sql`: the demo tickets database; `scripts/eval_search.py`: the search recall eval
 - `eval/`: results of every check (`real_data.json`, `real_data_no_sie.json`, `features.json`, `search.json`)

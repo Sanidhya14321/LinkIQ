@@ -14,6 +14,8 @@ export async function api(method, path, body) {
   const isJson = (r.headers.get("content-type") || "").includes("json");
   const data = isJson ? await r.json() : await r.text();
   if (!r.ok) { const e = new Error(data?.error?.message || `Request failed (${r.status})`); e.code = data?.error?.code; e.status = r.status; throw e; }
+  const credits = r.headers.get("x-linkiq-sie-credits");  // what this request's Superlinked SIE calls cost
+  if (credits && data && typeof data === "object" && !Array.isArray(data)) data._sie = {credits: +credits, calls: +r.headers.get("x-linkiq-sie-calls")};
   return data;
 }
 

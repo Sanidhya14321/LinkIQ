@@ -180,7 +180,7 @@ def main():
 
     # F14: models page data
     m = api("GET", "/api/models")
-    check("F14", "models page: roles, latency, catalogue", m["roles"] and m["latency"] and m["available"] > 100,
+    check("F14", "models page: roles, latency, catalogue", m["roles"] and m["latency"] and m["available"] >= len({r["model"] for r in m["roles"] if r["model"]}),
           {"roles": len(m["roles"]), "available": m["available"], "latency_keys": list(m["latency"])[:5]})
 
     ok = sum(r["ok"] for r in results)

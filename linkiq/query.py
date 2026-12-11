@@ -96,9 +96,13 @@ class Compiled:
     def __init__(self, query: S.Composed, columns: list[str], tables: list[str], limit: int, origins: dict | None = None):
         self.query, self.columns, self.tables, self.limit = query, columns, tables, limit
         self.origins = origins or {}  # output column -> (table, column), for masking personal spans (F7)
+        self.scope: list[str] = []  # row rules applied (F20), shown with the answer
 
 
-def compile_plan(plan: dict, meta: dict) -> Compiled:
+def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Compiled:
+    """`scope`: the person's row rules (F20), e.g. [{"table": "public.invoice", "column": "billing_country",
+    "values": ["Brazil"]}]. A rule filters every query that reads its table or a table that points to it (many-to-one),
+    so totals, groupings and listings only ever see the allowed rows. It never comes from a model or a plan."""
     for f in plan.get("filters") or []:  # a model may hand back nested objects: refuse, don't crash
         v = f.get("value") if isinstance(f, dict) else None
         if not isinstance(f, dict) or isinstance(v, dict) or (isinstance(v, list) and any(isinstance(x, (dict, list)) for x in v)):
@@ -234,6 +238,23 @@ def compile_plan(plan: dict, meta: dict) -> Compiled:
         else:
             where.append(S.SQL("{} {} {}").format(expr, S.SQL("<>" if op == "!=" else op), S.Literal(v)))
 
+    applied = []
+    for rule in scope or []:
+        t = sch.table(str(rule.get("table") or ""))
+        c, vals = rule.get("column"), rule.get("values") or []
+        require(c in sch.tables[t] and vals, 403, "scope", "Your access rule no longer matches this database. Ask the owner.")
+        if t not in joined:
+            try:
+                hops = sch.path(base, t)
+            except Denied:
+                continue  # not linked to the scoped table: none of its rows are in this query
+            if any(fan for *_, fan in hops):
+                continue  # the scoped table hangs below the base table: the base rows aren't scoped by it
+            alias_for(t)
+        where.append(S.SQL("{}.{} IN ({})").format(S.Identifier(joined[t]), S.Identifier(c),
+                                                   S.SQL(", ").join(S.Literal(x) for x in vals)))
+        applied.append(f"{t.split('.', 1)[1]}.{c} in {', '.join(map(str, vals))}")
+
     if fanout[0] and metrics:
         base_measured = any(m.get("op") in ("sum", "avg", "count") and all("." not in f or sch.table(".".join(f.split(".")[:-1])) == base
                                                                            for f in (m.get("column") or "*").split("*") if f.strip())
@@ -256,7 +277,9 @@ def compile_plan(plan: dict, meta: dict) -> Compiled:
             S.Identifier(names[len(group)]), direction)
         query = S.SQL("{} ORDER BY {}").format(query, order)
     query = S.SQL("{} LIMIT {}").format(query, S.Literal(limit + 1))
-    return Compiled(query, names, sorted(joined), limit, origins)
+    out = Compiled(query, names, sorted(joined), limit, origins)
+    out.scope = applied
+    return out
 
 
 def run(url: str, compiled: Compiled) -> dict:
@@ -268,4 +291,4 @@ def run(url: str, compiled: Compiled) -> dict:
         rows = [dict(zip(compiled.columns, map(_plain, r))) for r in cur.fetchall()]
     capped = len(rows) > compiled.limit
     return {"rows": rows[:compiled.limit], "columns": compiled.columns, "origins": compiled.origins, "sql": sql_text.replace(f" LIMIT {compiled.limit + 1}", f" LIMIT {compiled.limit}"),
-            "capped": capped, "tables": compiled.tables}
+            "capped": capped, "tables": compiled.tables, "scope": compiled.scope}

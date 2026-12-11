@@ -1,6 +1,7 @@
 // LinkIQ web app (Impeccable "Operate" mode). Vanilla JS modules, no build step. Visual system: DESIGN.md.
 import { narrate } from "./narrate.js";
 import { renderLanding } from "./landing.js";
+import { themeSwitch, mountThemeSwitch, setTheme, THEME_MODES } from "./theme.js";
 import { $, $$, api, esc, human, plural, toast, modal, spinner, skeleton, redacted, tableHtml, copy, ago, icon, fmtNum } from "./ui.js";
 
 const S = { me: null, ws: localStorage.getItem("linkiq:ws"), view: localStorage.getItem("linkiq:view") || "home", conv: null, thread: [], convs: [],
@@ -75,6 +76,7 @@ function render() {
       <div class="foot">
         <div class="status"><span title="${esc(sie.server)}"><span class="dot ${sie.up ? "ok" : "off"}"></span>SIE ${sie.up ? "on" : "off"}</span>
           <span title="${esc(sie.generation)}"><span class="dot ${sie.generation_up ? "ok" : "off"}"></span>LLM ${sie.generation_up ? "on" : "off"}</span></div>
+        <div class="themerow"><span>Theme</span>${themeSwitch()}</div>
         <div class="who"><span>${esc(me.name)}</span><button class="link" id="out">${icon("log-out", 14)} Sign out</button></div>
       </div>
     </aside>
@@ -93,6 +95,7 @@ function render() {
   $("#brandlink").onclick = e => { e.preventDefault(); go("home"); };
   $("#newconn").onclick = () => connectDialog();
   $("#kbtn").onclick = palette;
+  mountThemeSwitch($(".side"));
   $("#ws")?.addEventListener("change", e => guard(() => switchTo(e.target.value)));
   $$("[data-view]").forEach(b => b.onclick = () => go(b.dataset.view));
   $$("[data-conv]").forEach(b => b.onclick = () => openConv(b.dataset.conv));
@@ -147,8 +150,8 @@ async function viewHome() {
       <div><b>${me.workspaces.filter(w => w.kind === "dataset").length}</b><span>datasets</span></div>
       <div><b>${convs.length}</b><span>conversations</span></div>
     </div>
-    <div class="grid2">
-      <div class="card flush"><div style="padding:18px 20px 6px"><h2>Sources</h2><p class="muted small">Pick one to ask, or open its data and tools.</p></div>
+    <div class="grid2 golden">
+      <div class="card flush"><div class="cardhead"><h2>Sources</h2><p class="muted small">Pick one to ask, or open its data and tools.</p></div>
         <table class="sources"><thead><tr><th>Name</th><th>Kind</th><th class="num">Size</th><th></th></tr></thead><tbody>
         ${me.workspaces.map(w => { const k = KIND[w.kind] || KIND.database; return `<tr><td>${esc(w.label)}<div class="xs faint">${w.role}</div></td>
           <td><span class="kind">${icon(k[0], 14)}${k[1]}</span></td><td class="num small">${w.kind === "system" ? plural(w.tools, "tool") : plural(w.tables, "table")}</td>
@@ -253,6 +256,7 @@ function palette() {
     ...S.convs.slice(0, 10).map(c => ({label: c.title, hint: "conversation", ic: "history", run: () => openConv(c.id)})),
     {label: "Connect a database", hint: "action", ic: "database", run: () => connectDialog("db")},
     {label: "Connect a company system", hint: "action", ic: "plug-zap", run: () => connectDialog("sys")},
+    ...THEME_MODES.map(([k, ic, l]) => ({label: k === "system" ? "Theme: match the system" : `Theme: ${l.toLowerCase()}`, hint: "theme", ic, run: () => setTheme(k)})),
   ];
   modal(`<label class="sr-only" for="pq">Jump to</label><input id="pq" placeholder="Jump to a page, source or conversation…" autocomplete="off"><ul id="pl" role="listbox"></ul>`, (bg, close) => {
     let sel = 0, shown = items;
@@ -302,13 +306,14 @@ function turnHtml(t, i) {
     const sentence = text != null ? `“${t.tool.title}” answered:` : t.tool && t.columns.length > 2
       ? `${plural(t.rows.length, "result")} from “${t.tool.title}”.` : narrate({result: {rows: t.rows}});
     const withheld = Object.entries(t.withheld || {}).flatMap(([tb, cs]) => cs.map(c => `${tb.split(".").pop()}.${c}`));
-    body = `${t.interpreted ? `<div class="understood">${icon("refresh-cw", 13)}Understood as <q>${esc(t.interpreted)}</q></div>` : ""}
+    body = `${t.routed ? `<div class="understood">${icon("layers", 13)}Answered from <b>${esc(t.routed.label)}</b></div>` : ""}${t.interpreted ? `<div class="understood">${icon("refresh-cw", 13)}Understood as <q>${esc(t.interpreted)}</q></div>` : ""}
       <div class="answer">${redacted(sentence)}${t.capped ? ` <span class="muted small">(first ${t.rows.length} rows)</span>` : ""}</div>
       ${text != null ? `<div class="tooltext">${redacted(text)}</div>` : ""}
       ${text == null && (asTable || t.rows.length > 1) ? `<details ${asTable ? "open" : ""}><summary>${plural(t.rows.length, "row")}</summary>${tableHtml(t.columns, t.rows)}</details>` : ""}
       <div class="evidence">
         ${t.sources.map(s => `<button class="src" data-goto="${esc(s.table)}" title="Open in Data">${icon(t.tool ? "plug-zap" : "table", 12)}${esc(s.table)}${s.rows != null ? ` · ${fmtNum(s.rows)} rows` : ""}</button>`).join("")}
         <span class="sep"></span><span>${PLANNED[t.planner] || "planned by rules"}</span><span class="sep"></span><span class="num">${fmtNum(t.ms)} ms</span>
+        ${t._sie?.credits ? `<span class="sep"></span><span class="num" title="${t._sie.calls} Superlinked SIE calls, ${t._sie.credits} credits">$${(t._sie.credits * 0.00001).toFixed(5)}</span>` : ""}
         ${t.masked?.length ? `<span class="sep"></span><span class="redact" title="Emails, phone numbers and similar spans inside these columns are masked">${icon("eye-off", 11)}${plural(t.masked.length, "column")} masked</span>` : ""}
         ${withheld.length ? `<span class="sep"></span><span class="redact" title="${esc(withheld.join(", "))}">${icon("eye-off", 11)}${plural(withheld.length, "personal column")} withheld</span>` : ""}
       </div>
@@ -324,7 +329,7 @@ function turnHtml(t, i) {
       ${t.insight ? `<div class="insight">${icon("circle-check", 16)}<span>${esc(t.insight)} <span class="small">· every number checked against the rows</span></span></div>` : ""}`;
   } else if (kind === "confirm") {
     body = `<div class="kindline">${icon(KINDLINE.confirm[0], 15)}${KINDLINE.confirm[1]}</div><div class="answer">${esc(t.message)}</div>
-      <form data-cf="${i}" style="margin-top:14px;padding:16px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--sunk)">
+      <form data-cf="${i}" class="well">
         <div class="row" style="margin-bottom:10px"><h4 class="grow">${esc(t.tool.title)}</h4><span class="pill ${t.tool.read_only ? "ok" : "warn"}">${t.tool.read_only ? "read-only" : "not marked read-only"}</span></div>
         ${fieldsHtml(t.tool.input_schema, t.arguments, `c${i}`)}
         <div class="actions"><button class="primary" type="submit">${icon("play", 14)}${t.tool.read_only ? "Run" : "Confirm and run"}</button></div></form>
@@ -335,6 +340,7 @@ function turnHtml(t, i) {
     body = `<div class="kindline">${icon(kl[0], 15)}${kl[1]}</div>
       ${t.interpreted ? `<div class="understood">${icon("refresh-cw", 13)}Understood as <q>${esc(t.interpreted)}</q></div>` : ""}<div class="answer">${esc(t.message)}</div>
       ${kind === "unlock" ? (t.can_unlock ? `<div class="actions"><button class="primary" data-unlock="${esc(t.table)}">${icon("lock", 14)}Share ${esc(t.table)} and ask again</button></div>` : `<p class="small muted" style="margin-top:8px">Ask an owner of this workspace to share it.</p>`) : ""}
+      ${t.sources?.length && !t.sources[0].table ? `<div class="chips" style="margin-top:12px">${t.sources.map(s => `<button data-src="${i}:${esc(s.workspace)}">${icon(s.kind === "system" ? "plug-zap" : "database", 13)}${esc(s.label)}</button>`).join("")}</div>` : ""}
       ${t.choices?.length ? `<div class="chips" style="margin-top:12px">${t.choices.map((c, k) => typeof c === "string"
         ? `<button data-ask="${esc(c)}">${esc(c)}</button>` : `<button data-choice="${i}:${k}">${esc(c.label)}</button>`).join("")}</div>` : ""}
       ${t.trace?.length ? `<details><summary>How LinkIQ decided</summary>${traceHtml(t.trace)}</details>` : ""}`;
@@ -358,11 +364,13 @@ function viewAsk() {
     <div class="composer"><form id="askf"><label class="sr-only" for="qi">Question</label>
       <input id="qi" placeholder="${S.thread.length && !system ? "Ask a follow-up: “only Brazil”, “by year instead”, “top 5”…" : `e.g. ${esc(example)}`}" autocomplete="off" maxlength="500" value="${esc(S.prefill)}">
       <button class="primary" type="submit" ${S.busy ? "disabled" : ""}>${S.busy ? spinner() : `${icon("send", 15)}Ask`}</button></form>
-      <p class="xs faint" style="margin-top:8px;padding-left:4px">${system ? "Tools that may change data always ask you to confirm." : "Read-only. The model never writes SQL."} Press <span class="kbd">/</span> to type.</p></div>
+      <p class="xs faint" style="margin-top:8px;padding-left:4px">${(S.me?.workspaces.length || 0) > 1 ? `<label class="inline"><input type="checkbox" id="every" ${everywhere() ? "checked" : ""}> Ask every source (${S.me.workspaces.length})</label> · ` : ""}${system ? "Tools that may change data always ask you to confirm." : "Read-only. The model never writes SQL."} Press <span class="kbd">/</span> to type.</p></div>
   </div>`;
   S.prefill = "";
   $("#askf").onsubmit = e => { e.preventDefault(); const q = $("#qi").value.trim(); if (q) ask(q); };
   $$("[data-ask]").forEach(b => b.onclick = () => ask(b.dataset.ask));
+  $("#every")?.addEventListener("change", e => { localStorage.setItem("linkiq:everywhere", e.target.checked ? "1" : "0"); S.conv = null; S.thread = []; viewAsk(); });
+  $$("[data-src]").forEach(b => b.onclick = () => { const [ti, ws] = [+b.dataset.src.split(":")[0], b.dataset.src.split(":").slice(1).join(":")]; ask(S.thread[ti].question, null, ws); });
   $$("[data-save]").forEach(b => b.onclick = () => saveTool(S.thread[+b.dataset.save]));
   $$("[data-csv]").forEach(b => b.onclick = () => downloadRows(S.thread[+b.dataset.csv]));
   $$("[data-goto]").forEach(b => b.onclick = () => { S.focusTable = b.dataset.goto; go("data"); });
@@ -407,14 +415,18 @@ function viewAsk() {
   $("#qi").focus();
 }
 
-async function ask(question, choice) {
+const everywhere = () => (S.me?.workspaces.length || 0) > 1 && localStorage.getItem("linkiq:everywhere") === "1";
+
+async function ask(question, choice, source) {
   if (S.busy) return;
-  S.busy = true; S.thread.push({question, kind: "pending", message: S.wsInfo?.kind === "system" ? "Choosing a tool and checking its inputs…" : "Routing with SIE, planning, running read-only…"}); viewAsk();
+  S.busy = true; S.thread.push({question, kind: "pending", message: everywhere() ? "Finding the right source with SIE, then answering…" : S.wsInfo?.kind === "system" ? "Choosing a tool and checking its inputs…" : "Routing with SIE, planning, running read-only…"}); viewAsk();
   try {
-    const r = await api("POST", `/api/workspaces/${S.ws}/ask`, {question, conversation: S.conv, choice: choice || null});
+    const every = everywhere() && !choice;
+    const r = every ? await api("POST", "/api/ask", {question, conversation: S.conv, workspace: source || null})
+      : await api("POST", `/api/workspaces/${S.ws}/ask`, {question, conversation: S.conv, choice: choice || null});
     S.thread[S.thread.length - 1] = r;
-    const fresh = !S.conv; S.conv = r.conversation;
-    if (fresh) S.convs = await api("GET", `/api/conversations?ws=${S.ws}`);
+    const fresh = !S.conv; S.conv = r.conversation || S.conv;
+    if (fresh && !every) S.convs = await api("GET", `/api/conversations?ws=${S.ws}`);
   } catch (e) {
     S.thread[S.thread.length - 1] = {question, kind: "error", message: e.message};
   } finally { S.busy = false; render(); }
@@ -506,7 +518,7 @@ function viewData() {
     await api("DELETE", `/api/workspaces/${S.ws}`); S.ws = null; S.conv = null; S.thread = []; S.me = await api("GET", "/api/me");
     S.ws = S.me.workspaces[0]?.id || null; await loadWorkspace(); go("home"); }); });
   if (S.focusTable) { const el = document.getElementById(`t-${S.focusTable}`); S.focusTable = null;
-    if (el) { el.scrollIntoView({block: "center"}); el.style.boxShadow = "0 0 0 2px var(--accent)"; setTimeout(() => el.style.boxShadow = "", 1800); } }
+    if (el) { el.scrollIntoView({block: "center"}); el.classList.add("focus-flash"); setTimeout(() => el.classList.remove("focus-flash"), 1800); } }
 }
 
 // ---------------------------------------------------------------- systems
@@ -575,7 +587,7 @@ function viewSystem() {
   }, () => { b.checked = !b.checked; }));
   $$("[data-try]").forEach(b => b.onclick = () => {
     const i = +b.dataset.try, t = w.tools[i], box = $(`#try-${i}`);
-    box.innerHTML = `<form data-tf style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">${fieldsHtml(t.input_schema, {}, `t${i}`)}<div class="actions"><button class="primary" type="submit">${icon("play", 14)}${t.read_only ? "Run" : "Confirm and run"}</button></div><div data-out></div></form>`;
+    box.innerHTML = `<form data-tf class="subform">${fieldsHtml(t.input_schema, {}, `t${i}`)}<div class="actions"><button class="primary" type="submit">${icon("play", 14)}${t.read_only ? "Run" : "Confirm and run"}</button></div><div data-out></div></form>`;
     $("[data-tf]", box).onsubmit = e => { e.preventDefault(); guard(async () => {
       if (!t.read_only && !confirm(`Run “${t.title}”? It may change data in ${w.label}.`)) return;
       $("[data-out]", box).innerHTML = skeleton();
@@ -601,17 +613,17 @@ async function viewDatasets() {
   const colsOf = (ws, t) => (src.find(s => s.workspace === ws && s.table === t)?.columns || []);
   const wsOpts = [...new Map(src.map(s => [s.workspace, s.label])).entries()];
   $("#view").innerHTML = `${head("Datasets", "Combine tables, even across databases, or upload a CSV. Personal columns are never copied, and masked text stays masked. Every dataset is askable like a database.")}
-    <div class="card flush"><div style="padding:18px 20px 8px"><h2>Your datasets</h2></div>
+    <div class="card flush"><div class="cardhead"><h2>Your datasets</h2></div>
       ${d.datasets.length ? `<table><thead><tr><th>Name</th><th>Built from</th><th class="num">Rows</th><th>ML-ready</th><th></th></tr></thead><tbody>
         ${d.datasets.map(x => `<tr><td><b style="font-weight:500">${esc(x.name)}</b></td><td class="small muted">${esc(x.kind === "csv" ? "CSV upload" : (x.plan?.inputs || []).map(i => i.source).join(" + "))}</td>
           <td class="num">${fmtNum(x.rows ?? 0)}</td><td class="small">${(x.prepared || []).map(p => `<span class="pill ok">${esc(p.table.split(".").pop())}</span>`).join(" ") || `<span class="faint">–</span>`}</td>
           <td style="text-align:right;white-space:nowrap"><button class="small" data-open="${x.workspace}">${icon("message-square", 14)}Ask</button> <button class="small" data-prep="${x.workspace}">${icon("sliders-horizontal", 14)}Prepare for ML</button></td></tr>`).join("")}</tbody></table>`
-        : `<p class="muted" style="padding:0 20px 20px">None yet. Combine two tables below, or upload a CSV.</p>`}</div>
+        : `<p class="muted cardpad">None yet. Combine two tables below, or upload a CSV.</p>`}</div>
     <div class="grid2">
       <div class="card"><h2>${icon("git-merge", 17)} Combine two tables</h2><p class="small muted" style="margin:4px 0 6px">Join tables you own, even across databases. LinkIQ suggests the keys and shows how well they match before building.</p>
         <form id="mf">
           <label>Name</label><input name="name" placeholder="Customer value" required>
-          ${[0, 1].map(i => `<fieldset style="border:1px solid var(--line);border-radius:var(--r-ctl);margin:14px 0 0;padding:10px 12px 12px"><legend class="small muted" style="padding:0 4px">${i ? "Join with" : "Start from"}</legend>
+          ${[0, 1].map(i => `<fieldset class="joinbox"><legend class="small muted">${i ? "Join with" : "Start from"}</legend>
             <div class="row"><select data-w="${i}" style="width:auto" aria-label="Source">${wsOpts.map(([w, l]) => `<option value="${w}">${esc(l)}</option>`).join("")}</select>
             <select data-t="${i}" class="grow" style="width:auto" aria-label="Table"></select></div>
             <label>Columns ${i ? `<span class="faint">(or summarise below)</span>` : ""}</label><select data-c="${i}" multiple size="4"></select>
@@ -734,8 +746,9 @@ function viewTeam() {
     <label class="sr-only" for="ir">Role</label><select id="ir" name="role" style="width:auto"><option value="analyst">Analyst: ask, search, export</option><option value="owner">Owner: also connect, share, build, invite</option></select>
     <button class="primary" type="submit">${icon("mail", 14)}Create invite link</button></form>
     <p class="hint">LinkIQ makes a one-time link. Send it yourself: it works only when that person signs in with that email.</p><div id="invlink"></div></div>
-    <div class="card flush"><table><thead><tr><th>Person</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>
+    <div class="card flush"><table><thead><tr><th>Person</th><th>Role</th><th>Rows they see</th><th>Status</th><th></th></tr></thead><tbody>
     ${w.members.map(m => `<tr><td>${esc(m.name || m.email)}<div class="xs faint">${esc(m.email)}</div></td><td>${m.role}</td>
+      <td class="small">${m.role === "owner" ? "All" : `${m.scope ? JSON.parse(m.scope).map(r => `${esc(r.table.split(".").pop())}.${esc(r.column)} in ${esc(r.values.join(", "))}`).join("; ") : "All"} <button class="link" data-scope="${esc(m.email)}">${m.scope ? "Change" : "Limit"}</button>`}</td>
       <td>${m.status === "active" ? `<span class="pill ok">Active</span>` : `<span class="pill warn">Invited (link not used yet)</span>`}</td><td style="text-align:right">${m.email !== S.me.email ? `<button class="small ghost danger" data-rmm="${esc(m.email)}">Remove</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
   $("#inv").onsubmit = e => { e.preventDefault(); guard(async () => { const f = Object.fromEntries(new FormData(e.target));
     const r = await api("POST", `/api/workspaces/${S.ws}/members`, f);
@@ -745,8 +758,25 @@ function viewTeam() {
       $("#invlink").innerHTML = `<div class="okbox">Send this link to ${esc(r.email)}. It's shown once and works only for that email.<pre id="il">${esc(link)}</pre><div class="actions"><button id="cpl">${icon("copy", 14)}Copy link</button></div></div>`;
       $("#cpl").onclick = () => copy(link);
     } else { toast(`${f.email} is now ${r.role}.`); await loadWorkspace(); render(); } }); };
+  $$("[data-scope]").forEach(b => b.onclick = () => scopeModal(b.dataset.scope));
   $$("[data-rmm]").forEach(b => b.onclick = () => guard(async () => {
     await api("DELETE", `/api/workspaces/${S.ws}/members/${encodeURIComponent(b.dataset.rmm)}`); await loadWorkspace(); render(); }));
+}
+
+function scopeModal(email) {
+  const w = S.wsInfo, m = w.members.find(x => x.email === email), cur = m?.scope ? JSON.parse(m.scope)[0] : null;
+  const opts = w.tables.flatMap(t => t.columns.filter(c => !c.withheld).map(c => `${t.table}|${c.name}`));
+  modal(`<h2>Limit the rows ${esc(m?.name || email)} sees</h2><p>Every answer, saved tool and AI-tool call will only read rows where this column has one of these values, including totals from related tables. Search and export are turned off for them.</p>
+    <form id="scf"><label for="scc">Column</label><select id="scc" name="col">${opts.map(o => `<option ${cur && o === `${cur.table}|${cur.column}` ? "selected" : ""}>${esc(o.replace("|", " · "))}</option>`).join("")}</select>
+    <label for="scv">Allowed values (comma-separated)</label><input id="scv" name="values" value="${esc(cur?.values.join(", ") || "")}" placeholder="France, Belgium">
+    <div class="foot"><button class="primary" type="submit">Save rule</button><button type="button" id="scx">Remove limit</button><button type="button" data-close>Cancel</button></div></form>`,
+    bg => {
+      const save = rules => guard(async () => { await api("PUT", `/api/workspaces/${S.ws}/members/${encodeURIComponent(email)}/scope`, {rules}); bg.remove(); await loadWorkspace(); render(); toast("Access rule saved."); });
+      $("#scx", bg).onclick = () => save([]);
+      $("#scf", bg).onsubmit = e => { e.preventDefault(); const [table, column] = $("#scc", bg).value.split(" · ");
+        const values = $("#scv", bg).value.split(",").map(v => v.trim()).filter(Boolean);
+        if (values.length) save([{table, column, values}]); };
+    });
 }
 
 async function viewActivity() {
@@ -756,7 +786,7 @@ async function viewActivity() {
   const groups = S.wsInfo.role === "owner" ? await api("GET", `/api/workspaces/${S.ws}/insights`).catch(() => null) : null;
   if (!fresh()) return;
   $("#view").innerHTML = `${head("Activity", S.wsInfo.role === "owner" ? "Everything anyone did in this workspace. Questions from Claude or Cursor say “via token”." : "What you did in this workspace.")}
-    ${groups?.groups?.length ? `<div class="card flush"><div style="padding:18px 20px 8px"><h2>What people ask</h2>
+    ${groups?.groups?.length ? `<div class="card flush"><div class="cardhead"><h2>What people ask</h2>
     <p class="small muted" style="margin-top:4px">${groups.questions} questions grouped by meaning (SIE encode). A low answered share means people need something LinkIQ can't plan yet: share a table or save a tool.</p></div>
     <table><thead><tr><th>Group</th><th class="num">Asked</th><th class="num">Answered</th><th>Examples</th></tr></thead><tbody>
     ${groups.groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${g.count}</td><td class="num">${g.answered}/${g.count}</td><td class="small muted">${g.examples.map(esc).join(" · ")}</td></tr>`).join("")}
@@ -770,14 +800,17 @@ async function viewActivity() {
 async function viewModels() {
   $("#view").innerHTML = `${head("Models on Superlinked SIE", "")}<div class="card">${skeleton()}</div>`;
   const fresh = ticket();
-  const m = await guard(() => api("GET", "/api/models")); if (!m || !fresh()) return;
+  const [m, c] = await guard(() => Promise.all([api("GET", "/api/models"), api("GET", "/api/costs")])) || []; if (!m || !fresh()) return;
   const lat = m.latency || {};
-  $("#view").innerHTML = `${head("Models on Superlinked SIE", `Every model LinkIQ uses runs on your machine. Server ${m.up ? "up" : "down"} · generation ${m.generation_up ? "up" : "down"} · ${m.available} models available, ${m.loaded.length} loaded.`,
+  $("#view").innerHTML = `${head("Models on Superlinked SIE", `${m.mode === "cloud" ? "Every model runs on Superlinked SIE Cloud: nothing is downloaded." : "Every model LinkIQ uses runs on your machine."} Server ${m.up ? "up" : "down"} · generation ${m.generation_up ? "up" : "down"} · ${m.available} models available, ${m.loaded.length} loaded.`,
       `<button class="primary" id="warm">${icon("zap", 14)}Warm up every model</button>`)}<p id="wres" class="small muted" style="margin:-8px 0 14px"></p>
     <div class="card flush"><table><thead><tr><th>Role</th><th>Model</th><th>Used for</th></tr></thead><tbody>
     ${m.roles.map(r => `<tr><td>${esc(r.role)}</td><td class="mono small">${esc(r.model)}</td><td class="small">${esc(r.use)}</td></tr>`).join("")}</tbody></table></div>
-    <div class="card flush"><div style="padding:18px 20px 8px"><h2>Latency since start</h2></div><table><thead><tr><th>Call</th><th class="num">Count</th><th class="num">p50</th><th class="num">p95</th></tr></thead><tbody>
-    ${Object.entries(lat).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v.calls}</td><td class="num">${v.p50} ms</td><td class="num">${v.p95} ms</td></tr>`).join("") || `<tr><td colspan="4" class="muted">No calls yet.</td></tr>`}</tbody></table></div>`;
+    <div class="card flush"><div class="cardhead"><h2>Latency since start</h2></div><table><thead><tr><th>Call</th><th class="num">Count</th><th class="num">p50</th><th class="num">p95</th></tr></thead><tbody>
+    ${Object.entries(lat).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v.calls}</td><td class="num">${v.p50} ms</td><td class="num">${v.p95} ms</td></tr>`).join("") || `<tr><td colspan="4" class="muted">No calls yet.</td></tr>`}</tbody></table></div>
+    ${c ? `<div class="card flush"><div class="cardhead"><h2>Cost since start</h2><span class="small muted">${c.mode === "cloud" ? `SIE Cloud${c.balance ? ` · balance $${c.balance.available_usd}` : ""}` : "Local models: no per-call cost"}</span></div><table><thead><tr><th>Feature</th><th class="num">Calls</th><th class="num">Credits</th><th class="num">Cost</th><th class="num">Per call</th></tr></thead><tbody>
+    ${Object.entries(c.by_feature).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v.calls}</td><td class="num">${fmtNum(v.credits)}</td><td class="num">$${v.usd.toFixed(4)}</td><td class="num">$${v.usd_per_call.toFixed(6)}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No calls yet.</td></tr>`}
+    <tr><td><b>Total</b></td><td class="num">${c.calls}</td><td class="num">${fmtNum(c.credits)}</td><td class="num">$${c.usd.toFixed(4)}</td><td></td></tr></tbody></table></div>` : ""}`;
   $("#warm").onclick = () => guard(async () => { $("#warm").disabled = true; $("#wres").innerHTML = spinner("Loading models…");
     const r = await api("POST", "/api/models/warm");
     $("#wres").textContent = Object.entries(r).map(([k, v]) => `${k} ${typeof v === "number" ? v + " ms" : v}`).join(" · "); $("#warm").disabled = false; });
@@ -789,12 +822,12 @@ async function viewAI() {
   if (!fresh()) return;
   const cfg = tok => JSON.stringify({mcpServers: {linkiq: {command: "/ABSOLUTE/PATH/TO/LinkIQ/.venv/bin/python", args: ["-m", "linkiq.mcp_server"],
     env: {LINKIQ_URL: location.origin, LINKIQ_TOKEN: tok}}}}, null, 2);
-  $("#view").innerHTML = `${head("Use LinkIQ from Claude or Cursor", "An MCP server with eleven tools and a personal token that can only read: the AI sees exactly what you can see, runs only read-only system tools, and every question is in Activity.",
+  $("#view").innerHTML = `${head("Use LinkIQ from Claude or Cursor", "An MCP server with thirteen fixed tools, plus one per table, saved question and system tool, and a personal token that can only read: the AI sees exactly what you can see, runs only read-only system tools, and every question is in Activity.",
       `<button class="primary" id="mk">${icon("key-round", 14)}Create a token</button>`)}
     <div id="tk"></div>
     <div class="card"><h2>The tools Claude and Cursor get</h2>
-      <div class="cols">${["workspaces", "describe", "ask", "search", "find_columns", "match_values", "suggest_questions", "saved_tools", "run_saved_tool", "system_tools", "call_system_tool"].map(n => `<span class="col">${n}</span>`).join("")}</div></div>
-    <div class="card flush"><div style="padding:18px 20px 8px"><h2>Your tokens</h2></div>${toks.length ? `<table><tbody>${toks.map(t => `<tr><td>${icon("key-round", 14)} ${esc(t.label)}</td><td class="small muted">created ${ago(t.created)}</td><td style="text-align:right"><button class="small ghost danger" data-rv="${t.id}">Revoke</button></td></tr>`).join("")}</tbody></table>` : `<p class="muted small" style="padding:0 20px 20px">None yet.</p>`}</div>`;
+      <div class="cols">${["workspaces", "describe", "ask", "search", "find_columns", "match_values", "suggest_questions", "saved_tools", "run_saved_tool", "system_tools", "call_system_tool", "ask_anything", "refresh_tools"].map(n => `<span class="col">${n}</span>`).join("")}</div></div>
+    <div class="card flush"><div class="cardhead"><h2>Your tokens</h2></div>${toks.length ? `<table><tbody>${toks.map(t => `<tr><td>${icon("key-round", 14)} ${esc(t.label)}</td><td class="small muted">created ${ago(t.created)}</td><td style="text-align:right"><button class="small ghost danger" data-rv="${t.id}">Revoke</button></td></tr>`).join("")}</tbody></table>` : `<p class="muted small cardpad">None yet.</p>`}</div>`;
   $("#mk").onclick = () => guard(async () => {
     const r = await api("POST", "/api/tokens", {label: "MCP client"});
     $("#tk").innerHTML = `<div class="card"><div class="okbox">Copy it now: it's shown once. It can read and ask; it can't change anything.</div>
@@ -819,7 +852,7 @@ function viewHow() {
       <li><b>Check and run.</b> Shared tables only, personal columns refused, joins along your foreign keys, no double counting, values bound, a READ ONLY transaction with a timeout and a row cap.</li>
       <li><b>Systems.</b> For a connected MCP server or REST API, SIE ranks its tools, the LLM fills one tool's inputs, and LinkIQ runs it only if the inputs fit the schema and every value comes from your question.</li>
     </ol></div>
-    <div class="card flush"><div style="padding:18px 20px 8px"><h2>Models on Superlinked SIE</h2></div><table><tbody>
+    <div class="card flush"><div class="cardhead"><h2>Models on Superlinked SIE</h2></div><table><tbody>
       ${Object.entries(s.models).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="mono small">${esc(v)}</td></tr>`).join("")}
       <tr><td>SIE server</td><td class="mono small">${esc(s.server)} · ${s.up ? "up" : "down"}</td></tr>
       <tr><td>Generation</td><td class="mono small">${esc(s.generation)} · ${s.generation_up ? "up" : "down"}</td></tr></tbody></table></div>

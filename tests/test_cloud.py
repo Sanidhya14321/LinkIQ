@@ -71,3 +71,30 @@ def test_out_of_credits_is_terminal_and_falls_back(monkeypatch):
     assert s.safe(s.encode, ["hi"], default="fallback") == "fallback"
     assert len([c for c in calls if c.startswith("/v1/encode")]) == 1  # not retried
     assert "credits" in s.account_error and not s.ready()
+
+
+def test_plan_memory_never_mixes_embedding_models(tmp_path):
+    """Switching the embedding model (e.g. local MiniLM -> SIE Cloud bge-m3) re-encodes remembered questions."""
+    import numpy as np
+
+    from linkiq.memory import Memory as PlanMemory
+    from linkiq.store import Store
+
+    class FakeSie:
+        def __init__(self, model, dim):
+            self.models, self.dim = {"embed": model}, dim
+
+        def encode(self, texts, is_query=None):
+            v = np.ones((len(texts), self.dim), dtype=np.float32)
+            return v / np.linalg.norm(v, axis=1, keepdims=True)
+
+        def safe(self, fn, *a, default=None, **k):
+            return fn(*a, **k)
+
+    meta = {"shared": ["public.t"], "tables": {"public.t": [{"name": "a", "type": "text"}]}}
+    store = Store(tmp_path / "s.db")
+    PlanMemory(store, FakeSie("small", 384)).remember("w", meta, "total a", {"table": "public.t"})
+    mem = PlanMemory(store, FakeSie("big", 1024))
+    hit = mem.recall("w", meta, "total a")  # would raise on a 384 x 1024 product without re-encoding
+    assert hit and hit["plan"] == {"table": "public.t"}
+    assert store.one("SELECT model, length(vec) AS n FROM plan_memory") == {"model": "big", "n": 1024 * 4}
