@@ -97,6 +97,56 @@ Buttons (primary, secondary, ghost, danger; sizes sm/md/lg), inputs, selects, se
 table, status pill, redaction mark, toast, dialog, skeleton, empty state. Every interactive component has hover, focus
 (2px ring, offset 2px), active, disabled and loading states, in both themes.
 
+## Data conventions
+
+- **Tables** (`tableHtml` in `web/ui.js`): every result table sorts by clicking a header (numbers start biggest-first,
+  text A–Z, a third click restores the source order; empty cells always sort last; `aria-sort` on the header). Over 10
+  rows it pages on the client (10 / 25 / 50 / 100 per page, "1–25 of 340", first / previous / next / last). Results
+  are capped at 1,000 rows by `query.py`, so paging locally is instant and the DOM holds one page.
+- **Evidence** (SQL, tool calls, MCP config, invite links) sits in a code block with a copy button.
+- **Finding things:** the Data page filters tables and columns as you type and outlines matching columns; Activity
+  filters by text and outcome. Counts say "x of y".
+- **Times** are relative ("5 min ago") with the exact time on hover and in `<time datetime>`.
+
+## Navigation and dialogs
+
+- The page is in the URL (`#/data`): Back and Forward move between pages, and reloads and links open the same page.
+  The tab title names the page and workspace. Focus moves to the page heading on navigation; a skip link leads past
+  the rail.
+- Dialogs trap Tab, close on Esc or the backdrop, are named by their heading, and return focus to what opened them.
+- App actions use in-app dialogs (`confirmDialog`, `promptDialog`): rename, delete a conversation, remove a source,
+  tool or person, revoke a token. Destructive actions name the thing and use a red button. Running or enabling a
+  system tool that may change data still uses the browser's own `confirm()`, which `tests/tour.cjs` accepts.
+- Below 820px the rail folds into a Menu button.
+
+## UX floor
+
+"Better" is only provable when it is measured, and most of what makes an interface good is bounded: zero
+accessibility violations can't improve, a page Back already reaches can't be reached faster. So instead of a
+multiplier, LinkIQ keeps a **floor**: every check below must pass. `tests/ux_audit.cjs` measures it in Chrome across
+13 screens × 2 themes (26 axe-core scans, WCAG 2.1 A/AA plus best practice).
+
+| Check | Before | Floor (now) |
+|---|---|---|
+| axe-core violations, serious + critical | 2 | 0 |
+| axe-core violations, all impacts | 50 | 0 |
+| Text contrast, both themes | ≥ 4.5:1 | ≥ 4.5:1 |
+| Back button returns to the previous page | no | yes |
+| A link like `#/models` opens that page | no | yes |
+| Tab title names the page | no | yes |
+| Skip link | no | yes |
+| 1,000-row result: rows in the DOM | 1,000 (4,151 nodes) | 25 (137 nodes) |
+| 1,000-row result: sortable, paged, says "1–25 of 1,000" | no | yes |
+| Dialog keeps Tab inside, is named, returns focus | no | yes |
+| Native browser dialogs for rename and delete | 2 | 0 |
+| Data page: find a table or column by name | scroll 12 cards | filter, 2 shown for "invoice" |
+| Copy the SQL behind an answer | select by hand | one button |
+| Phone (390px): height above the page content | 597px | 146px |
+| Phone (390px): page scrolls sideways | yes | no |
+
+Where a ratio means something it is large (40× fewer table rows in the DOM, 30× fewer nodes, 4× less chrome above
+the content on a phone). Elsewhere the right measure is pass/fail, and the floor is that nothing fails.
+
 ## Motion
 
 150–200ms ease-out on state changes only. Answer arrival fades and lifts 4px once. `prefers-reduced-motion` turns it

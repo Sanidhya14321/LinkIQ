@@ -379,6 +379,7 @@ function viewAsk() {
       <p>${system ? `Plain English. LinkIQ picks one of ${esc(w.label)}'s ${plural(w.tools.filter(x => x.enabled).length, "enabled tool")}, fills it only with values from your question and shows you the form whenever it would have to guess.`
         : `Plain English. LinkIQ picks from ${plural(w?.tables.length || 0, "shared table")}, writes checked, read-only SQL and shows its work.${withheld ? ` ${plural(withheld, "personal column")} stay withheld.` : ""}`}</p>
       ${S.suggestions.length ? `<div class="chips">${S.suggestions.map(s => `<button data-ask="${esc(s)}">${esc(s)}</button>`).join("")}</div>` : ""}</div>` : ""}
+    ${empty ? "" : `<h1 class="sr-only" tabindex="-1">${esc(S.convs.find(c => c.id === S.conv)?.title || `Ask ${w?.label || ""}`)}</h1>`}
     <div class="thread" aria-live="polite">${S.thread.map(turnHtml).join("")}</div>
     <div class="composer"><form id="askf"><label class="sr-only" for="qi">Question</label>
       <input id="qi" placeholder="${S.thread.length && !system ? "Ask a follow-up: “only Brazil”, “by year instead”, “top 5”…" : `e.g. ${esc(example)}`}" autocomplete="off" maxlength="500" value="${esc(S.prefill)}">
@@ -432,7 +433,7 @@ function viewAsk() {
   $("#sum")?.addEventListener("click", summarize);
   $("#pin")?.addEventListener("click", () => guard(async () => { const c = S.convs.find(c => c.id === S.conv); await api("PATCH", `/api/conversations/${S.conv}`, {pinned: !c?.pinned}); await loadWorkspace(); render(); }));
   $("#ren")?.addEventListener("click", async () => { const t = await promptDialog({title: "Rename conversation", label: "Name", value: S.convs.find(c => c.id === S.conv)?.title || ""}); if (t) guard(async () => { await api("PATCH", `/api/conversations/${S.conv}`, {title: t}); await loadWorkspace(); render(); }); });
-  $("#del")?.addEventListener("click", async () => { if (await confirmDialog({title: "Delete this conversation?", body: "Its questions and answers are removed for you. Saved tools made from it stay.", action: "Delete conversation", danger: true})) guard(async () => { await api("DELETE", `/api/conversations/${S.conv}`); S.conv = null; S.thread = []; await loadWorkspace(); render(); }); });
+  $("#del")?.addEventListener("click", async () => { if (await confirmDialog({title: "Delete this conversation?", body: "Its questions and answers are deleted. This can't be undone.", action: "Delete conversation", danger: true})) guard(async () => { await api("DELETE", `/api/conversations/${S.conv}`); S.conv = null; S.thread = []; await loadWorkspace(); render(); }); });
   if (!empty) window.scrollTo(0, document.body.scrollHeight);
   $("#qi").focus();
 }

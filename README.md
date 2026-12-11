@@ -17,7 +17,7 @@ call that ran.
 
 ![LinkIQ tour on real data](docs/demo/tour.gif)
 
-**[▶ Watch the full 2-minute tour (MP4)](docs/demo/tour.mp4)**: recorded by `make tour`, with every answer on screen checked
+**[▶ Watch the full 4-minute tour (MP4)](docs/demo/tour.mp4)**: recorded by `make tour`, with every answer on screen checked
 against SQL or against the system's own data while it plays.
 
 The tour runs on public data that LinkIQ was **not** built on:

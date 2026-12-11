@@ -52,6 +52,7 @@
   --bad:       light-dark(oklch(53% 0.19 27),   oklch(72% 0.16 25));
   --bad-soft:  light-dark(oklch(96.5% 0.025 27),oklch(27% 0.045 25));
   --bad-line:  light-dark(oklch(85% 0.07 27),   oklch(44% 0.09 25));
+  --on-bad:    light-dark(oklch(100% 0 0), oklch(18% 0.02 262));
   --bad-text:  light-dark(oklch(44% 0.15 27),   oklch(82% 0.1 25));
   /* --- the rail (shell) and other ink surfaces ------------------------------------------------------------------- */
   --rail:        light-dark(oklch(23% 0.028 262), oklch(13.5% 0.012 262));
@@ -115,7 +116,7 @@ h1 { font-size: var(--t-xl); letter-spacing: -0.018em; } h2 { font-size: var(--t
 p { margin: 0; text-wrap: pretty; }
 p + p { margin-top: var(--s-3); }
 code, pre, .mono { font-family: var(--mono); font-size: 0.92em; }
-:not(pre) > code { padding: 0 var(--s-1); border-radius: var(--r-xs); background: var(--sunk); border: 1px solid var(--line); }
+:not(pre) > code { overflow-wrap: anywhere; padding: 0 var(--s-1); border-radius: var(--r-xs); background: var(--sunk); border: 1px solid var(--line); }
 .num, td.num { font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); } .faint { color: var(--faint); } .small { font-size: var(--t-sm); } .xs { font-size: var(--t-xs); }
 .grow { flex: 1; min-width: 0; }
@@ -203,13 +204,13 @@ fieldset { border-color: var(--line); }
 .pill { display: inline-flex; align-items: center; gap: var(--s-2); height: 22px; padding: 0 var(--s-3); border-radius: 999px; font-size: var(--t-xs);
   font-weight: 500; background: var(--sunk); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
 .pill.ok { background: var(--ok-soft); color: var(--ok-text); border-color: var(--ok-line); }
-.pill.warn { background: var(--warn-soft); color: var(--warn-text); border-color: var(--warn-line); }
 .pill.accent { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-line); }
 .dot { width: 7px; height: 7px; border-radius: 999px; background: var(--faint); display: inline-block; flex: none; }
 .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in oklch, var(--ok) 22%, transparent); } .dot.off { background: var(--faint); } .dot.warn { background: var(--warn); }
 .note { display: flex; gap: 10px; align-items: flex-start; padding: 10px var(--s-4); border-radius: var(--r-ctl); font-size: var(--t-ui); border: 1px solid var(--line); background: var(--sunk); margin-bottom: var(--s-4); }
 .note .ico { margin-top: 2px; color: var(--muted); }
 .warn { display: flex; gap: 10px; align-items: flex-start; background: var(--warn-soft); border: 1px solid var(--warn-line); color: var(--warn-text); padding: 10px var(--s-4); border-radius: var(--r-ctl); margin: 10px 0; }
+.pill.warn { background: var(--warn-soft); color: var(--warn-text); border-color: var(--warn-line); display: inline-flex; align-items: center; margin: 0; padding: 0 var(--s-3); gap: var(--s-2); border-radius: 999px; }  /* .warn is also the notice box */
 .okbox { display: block; background: var(--ok-soft); border: 1px solid var(--ok-line); color: var(--ok-text); padding: 10px var(--s-4); border-radius: var(--r-ctl); margin: 10px 0; }
 .okbox pre { margin-top: var(--s-3); }
 .errbox { background: var(--bad-soft); border: 1px solid var(--bad-line); color: var(--bad-text); padding: 10px var(--s-4); border-radius: var(--r-ctl); }
@@ -223,7 +224,9 @@ fieldset { border-color: var(--line); }
 /* --- surfaces ---------------------------------------------------------------------------------------------------- */
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-surf); padding: var(--s-5); margin-bottom: var(--s-4); }
 .card > h2 + p, .card > h3 + p { margin-top: 6px; }
-.card.flush { padding: 0 0 6px; overflow: hidden; }
+.card.flush { padding: 0 0 6px; overflow-x: auto; }
+.card { min-width: 0; }
+.card:has(> table) { overflow-x: auto; }  /* a wide table scrolls inside its card, never the page */
 .section { margin: var(--s-6) 0 var(--s-4); }
 .section:first-child { margin-top: 0; }
 .section h2 { font-size: var(--t-lg); }
@@ -523,8 +526,8 @@ input[type=search]::-webkit-search-cancel-button { cursor: pointer; }
 /* --- confirmation dialogs ------------------------------------------------------------------------------------------ */
 .modal.narrow { width: min(460px, 100%); }
 .modal.narrow p { line-height: var(--lh-ui); }
-button.danger.solid { background: var(--bad); border-color: var(--bad); color: oklch(100% 0 0); }
-button.danger.solid:hover { background: color-mix(in oklch, var(--bad) 86%, black); border-color: transparent; color: oklch(100% 0 0); }
+button.danger.solid { background: var(--bad); border-color: var(--bad); color: var(--on-bad); }
+button.danger.solid:hover { background: color-mix(in oklch, var(--bad) 88%, var(--ink)); border-color: transparent; color: var(--on-bad); }
 
 /* --- responsive ---------------------------------------------------------------------------------------------------- */
 @media (max-width: 1100px) {
