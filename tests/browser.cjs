@@ -86,12 +86,29 @@ const ok = (cond, what) => { checks++; if (cond) console.log("  ✓", what); els
   ok((await page.locator("[id^=out-]").first().innerText()).includes("USA"), "saved tool runs"); await shot("07-tools");
 
   console.log("Semantic search");
-  await page.click('[data-view="search"]'); await page.fill("#sq", "songs about love"); await page.click("#sf button");
+  // Judge search on the whole index: while it is still encoding (tracks come last) only part of the rows can match by
+  // meaning. The page says when it is ready; look again every 10 s, as a person would, for up to 20 minutes.
+  const indexState = async () => { await page.click('[data-view="tools"]'); await page.click('[data-view="search"]');
+    await page.waitForFunction(() => document.querySelector("#sst")?.textContent.trim(), null, { timeout: 15000 }).catch(() => {});
+    return page.locator("#sst").innerText(); };
+  let state = await indexState();
+  for (let i = 0; i < 120 && (/Building|Reading/.test(state) || !state.trim()); i++) { await page.waitForTimeout(10000); state = await indexState(); }
+  ok(/Index ready/.test(state), `the search index is built and stored (${state.trim().slice(0, 80)})`);
+  await page.fill("#sq", "songs about love"); await page.click("#sf button");
   await page.waitForSelector(".hit", { timeout: 180000 });
+  // A search by meaning may return "Heart of the Night" or "Romantic Favorites" rather than the literal word, so hits
+  // are judged against the topic (love, its word family and its usual vocabulary), not the query's exact word.
+  const LOVE = /\b(lov\w*|heart\w*|romanc\w*|romantic\w*|kiss\w*|amor\w*|amour|darling|sweetheart|valentin\w*|passion\w*|desire\w*|lover\w*)\b/i;
   const hits = await page.locator(".hit b").allInnerTexts();
-  ok(hits.slice(0, 5).filter(h => /love/i.test(h)).length >= 3, `search finds love songs (${hits.slice(0, 3).join(" | ")})`);
+  ok(hits.slice(0, 5).filter(h => LOVE.test(h)).length >= 3, `search finds love songs (${hits.slice(0, 3).join(" | ")})`);
   ok((await page.locator(".hit .pill").first().innerText()).length > 0, "each hit says how it matched (meaning / exact words / both)");
   await shot("08-search");
+  await page.selectOption("#smode", "dense"); await page.click("#sf button");
+  await page.waitForFunction(() => [...document.querySelectorAll(".hit .pill")].length && [...document.querySelectorAll(".hit .pill")].every(p => p.textContent === "meaning"), null, { timeout: 120000 }).catch(() => {});
+  const dense = await page.locator(".hit b").allInnerTexts(), pills = await page.locator(".hit .pill").allInnerTexts();
+  ok(pills.length > 0 && pills.every(p => p === "meaning") && dense.slice(0, 5).filter(h => LOVE.test(h)).length >= 3,
+     `meaning-only search (no exact words) still finds love songs (${dense.slice(0, 3).join(" | ")})`);
+  await page.selectOption("#smode", "hybrid");
   await page.fill("#sq", "AC/DC"); await page.click("#sf button");
   await page.waitForFunction(() => /AC\/DC/.test(document.querySelector(".hit b")?.textContent || ""), null, { timeout: 60000 });
   ok(true, "exact name AC/DC is the top hit (sparse + dense)");
@@ -108,6 +125,10 @@ const ok = (cond, what) => { checks++; if (cond) console.log("  ✓", what); els
   const india = Number(sql("worldbank", "select population from population where country_name='India' and year=2020"));
   ok(/1960/.test(t) && /2025|2024/.test(t), "India population by year runs 1960 onwards");
   await page.locator(".thread .a").last().locator("summary").first().click().catch(() => {});
+  // 66 years are paged 25 at a time: sort by year, newest first, as a person would to find 2020
+  await lastAnswer().locator(".sortbtn", { hasText: "year" }).click();
+  const latest = sql("worldbank", "select max(year) from population where country_name='India'");
+  ok(await lastAnswer().locator("tbody tr td").first().innerText() === latest, `years read as ${latest}, not ${Number(latest).toLocaleString("en-US")}; newest first after sorting`);
   ok((await lastAnswer().innerText()).replace(/,/g, "").includes(String(india)), `India 2020 = ${india.toLocaleString("en-US")}`);
   await shot("09-worldbank");
 
@@ -151,7 +172,7 @@ const ok = (cond, what) => { checks++; if (cond) console.log("  ✓", what); els
   await page.selectOption("[data-lk]", "customer_id"); await page.selectOption("[data-rk]", "customer_id");
   await page.click("#pv"); await page.waitForSelector("#mres .okbox, #mres .warn", { timeout: 60000 });
   ok((await page.locator("#mres").innerText()).includes("59 rows"), "merge preview: 59 customers"); await shot("14-merge-preview");
-  await page.click("#mk"); await page.waitForSelector(`text=Cust value ${run}`, { timeout: 90000 });
+  await page.click("#mk"); await page.waitForSelector(`td:has-text("Cust value ${run}")`, { timeout: 90000 });
   ok(true, "dataset built"); await shot("15-datasets");
   await page.locator(`tr:has-text("Cust value ${run}") [data-prep]`).click(); await page.waitForSelector(".modal table");
   await page.selectOption("#tg", { label: "sum_total" }).catch(async () => page.selectOption("#tg", { index: 1 }));
@@ -159,9 +180,9 @@ const ok = (cond, what) => { checks++; if (cond) console.log("  ✓", what); els
   ok(/train/.test(await page.locator(".modal .okbox").innerText()), "ML prep wrote train/test"); await shot("16-ml");
   await page.click(".modal [data-close]");
   if (PENGUINS && fs.existsSync(PENGUINS)) {
-    await page.fill("#uf input[name=name]", `Penguins ${run}`); await page.setInputFiles("#file", PENGUINS);
-    await page.click("#uf button"); await page.waitForSelector("#ures .okbox", { timeout: 90000 });
-    ok((await page.locator("#ures").innerText()).includes("344"), "penguins CSV: 344 rows"); await shot("17-csv");
+    await page.fill("#pfn", `Penguins ${run}`); await page.setInputFiles("#pffile", PENGUINS);
+    await page.click("#pff button[type=submit]"); await page.waitForSelector(`td:has-text("Penguins ${run}")`, { timeout: 120000 });
+    ok(/Imported 344 rows/.test(await page.locator("#toast").innerText()), "penguins CSV: 344 rows"); await shot("17-csv");
   }
 
   const DEMO = (process.env.DEMO_SYSTEM_URL || "http://127.0.0.1:8400").replace(/\/$/, "");

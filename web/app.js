@@ -371,7 +371,7 @@ async function openConv(id) {
 }
 
 const PLANNED = {llm: "planned by the small LLM", rules: "planned by rules", memory: "reused a plan that worked", slots: "planned from GLiNER2 slots",
-  choice: "your choice", tool: "ran a system tool"};
+  choice: "your choice", tool: "ran a system tool", glossary: "planned with your glossary", orchestrator: "planned across sources"};
 const KINDLINE = {refusal: ["shield-check", "Refused"], clarify: ["info", "LinkIQ needs one detail"], confirm: ["circle-alert", "Check before it runs"],
   error: ["triangle-alert", "The source couldn't answer"], unlock: ["lock", "Not shared yet"]};
 
@@ -562,7 +562,7 @@ function snapshot(t) {
     <div class="foot"><button class="primary" type="submit">Save dataset</button><button type="button" data-close>Cancel</button></div></form>`,
     bg => $("#snf", bg).onsubmit = e => { e.preventDefault(); guard(async () => {
       const r = await api("POST", `/api/workspaces/${t.workspace}/system/snapshot`, {name: $("#snn", bg).value, tool: t.tool.name, arguments: t.tool.arguments || {}});
-      bg.remove(); S.me = await api("GET", "/api/me"); toast(`Saved ${r.source.rows} rows as “${r.label}”. It's in Data.`); }); });
+      bg.remove(); S.me = await api("GET", "/api/me"); render(); toast(`Saved ${r.source.rows} rows as “${r.label}”. It's in Data.`); }); });
 }
 
 function summarize() {
@@ -591,7 +591,9 @@ function viewSearch() {
     <div id="hits"></div>`;
   api("GET", `/api/workspaces/${S.ws}/search/status`).then(st => { const el = $("#sst"); if (!el) return;
     el.innerHTML = st.state === "ready" ? `${icon("circle-check", 13)} Index ready: ${fmtNum(st.rows)} rows (stored, so restarts are instant).`
-      : st.state === "encoding" ? `${spinner()} Building the index in the background: ${fmtNum(st.done)} of ${fmtNum(st.total)} rows…` : ""; }).catch(() => {});
+      : st.state === "encoding" ? `${spinner()} Building the index in the background: ${fmtNum(st.done)} of ${fmtNum(st.total)} rows…`
+      : st.state === "reading" ? `${spinner()} Reading rows to index…`
+      : st.state === "failed" || st.state === "waiting" ? `${icon("triangle-alert", 13)} The index isn't built${st.note ? `: ${esc(st.note)}` : ""}. Exact-word search still works.` : ""; }).catch(() => {});
   $("#sf").onsubmit = e => { e.preventDefault(); const q = $("#sq").value.trim(); if (!q) return;
     $("#hits").innerHTML = `<div class="card">${skeleton()}</div>`;
     guard(async () => {
@@ -838,11 +840,11 @@ async function viewDatasets() {
     <div class="grid2">
       <div class="card"><h2>${icon("git-merge", 17)} Combine two tables</h2><p class="small muted" style="margin:4px 0 6px">Join tables you own, even across databases. LinkIQ suggests the keys and shows how well they match before building.</p>
         <form id="mf">
-          <label>Name</label><input name="name" placeholder="Customer value" required>
+          <label for="mfn">Name</label><input id="mfn" name="name" placeholder="Customer value" required autocomplete="off">
           ${[0, 1].map(i => `<fieldset class="joinbox"><legend class="small muted">${i ? "Join with" : "Start from"}</legend>
             <div class="row"><select data-w="${i}" style="width:auto" aria-label="Source">${wsOpts.map(([w, l]) => `<option value="${w}">${esc(l)}</option>`).join("")}</select>
             <select data-t="${i}" class="grow" style="width:auto" aria-label="Table"></select></div>
-            <label>Columns ${i ? `<span class="faint">(or summarise below)</span>` : ""}</label><select data-c="${i}" multiple size="4"></select>
+            <label for="mc${i}">Columns ${i ? `<span class="faint">(or summarise below)</span>` : ""}</label><select id="mc${i}" data-c="${i}" multiple size="4"></select>
             ${i ? `<label>Summarise per key <span class="faint">(optional)</span></label><div class="row"><select data-agg style="width:auto" aria-label="Summary"><option value="">keep rows</option><option>sum</option><option>avg</option><option>count</option><option>max</option></select><select data-aggc class="grow" style="width:auto" aria-label="Column"></select></div>
             <label>Match on</label><div class="row"><select data-lk class="grow" style="width:auto" aria-label="Left key"></select><span class="muted">=</span><select data-rk class="grow" style="width:auto" aria-label="Right key"></select></div>` : ""}
             </fieldset>`).join("")}
@@ -892,8 +894,8 @@ async function viewDatasets() {
   $("#mf").onsubmit = e => { e.preventDefault(); guard(async () => {
     $("#mres").innerHTML = `<p class="row small muted" style="margin-top:10px">${spinner("Building…")}</p>`;
     const r = await api("POST", "/api/datasets", spec());
-    toast(`Built ${r.label || r.workspace}. It's askable now.`); S.me = await api("GET", "/api/me"); viewDatasets(); }, () => { $("#mres").innerHTML = ""; }); };
-  mountFileForm(document, "p", async () => { S.me = await api("GET", "/api/me"); viewDatasets(); });
+    toast(`Built ${r.label || r.workspace}. It's askable now.`); S.me = await api("GET", "/api/me"); render(); }, () => { $("#mres").innerHTML = ""; }); };
+  mountFileForm(document, "p", async () => { S.me = await api("GET", "/api/me"); render(); });  // render(): the source picker lists it too
 }
 
 function prepDialog(ws, ds) {
@@ -1029,6 +1031,7 @@ async function viewOrg() {
   const admin = o.org.role === "admin";
   const aud = admin ? await api("GET", "/api/org/audit").catch(() => null) : null; if (!fresh()) return;
   const mine = S.me.workspaces.filter(w => w.owner && w.kind !== "system");
+  const addable = mine.filter(w => !o.sources.some(s => s.workspace === w.id));  // not offered again once it's the org's
   $("#view").innerHTML = `${head(esc(o.org.name), admin ? "You're an admin: invite people, form alliances with other companies, and decide what each one sees of your sources. Limits are applied in SQL on every answer, saved tool, export and MCP call." : "You're a member. Sources other companies share with yours are below; your admins manage the rest.")}
     ${o.incoming.length ? `<div class="card flush"><div class="cardhead"><h2>Shared with your organization</h2><p class="small muted">Other companies' sources, under their sharing agreements.</p></div>
       <table><thead><tr><th>Source</th><th>From</th><th>What you see</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
@@ -1040,7 +1043,7 @@ async function viewOrg() {
           <label class="sr-only" for="oir">Role</label><select id="oir" name="role" style="width:auto"><option value="member">Member</option><option value="admin">Admin</option></select><button class="primary" type="submit">${icon("mail", 14)}Invite</button></form><div id="oilink" class="cardpad"></div>` : ""}</div>
       <div class="card flush"><div class="cardhead"><h2>Sources your organization owns</h2></div>
         ${o.sources.length ? `<table><tbody>${o.sources.map(s => `<tr><td>${esc(s.label)}</td><td class="small muted">${esc(s.kind)} · owner ${esc(s.owner || "–")}</td></tr>`).join("")}</tbody></table>` : `<p class="muted small cardpad">None yet. Sharing a source adds it.</p>`}
-        ${admin && mine.length ? `<form id="osrc" class="row cardpad" style="margin-top:12px"><label class="sr-only" for="osw">Source</label><select id="osw" class="grow" style="width:auto">${mine.map(w => `<option value="${esc(w.id)}">${esc(w.label)}</option>`).join("")}</select><button type="submit">${icon("plus", 14)}Add to organization</button></form>` : ""}</div>
+        ${admin && addable.length ? `<form id="osrc" class="row cardpad" style="margin-top:12px"><label class="sr-only" for="osw">Source</label><select id="osw" class="grow" style="width:auto">${addable.map(w => `<option value="${esc(w.id)}">${esc(w.label)}</option>`).join("")}</select><button type="submit">${icon("plus", 14)}Add to organization</button></form>` : ""}</div>
     </div>
     <div class="card flush"><div class="cardhead row"><h2 class="grow">Alliances</h2>${admin ? `<form id="mka" class="row"><label class="sr-only" for="an">Alliance name</label><input id="an" placeholder="Alliance name" required style="width:auto"><button type="submit">${icon("plus", 14)}Create alliance</button></form>` : ""}</div>
       ${o.alliances.length ? o.alliances.map(a => `<div class="cardpad"><h3>${esc(a.name)}</h3><div class="cols">${a.orgs.map(x => `<span class="col">${esc(x.name)}${admin && (x.id === o.org.id || a.created_by_org === o.org.id) ? ` <button class="link" data-leave="${esc(a.id)}|${esc(x.id)}">${x.id === o.org.id ? "leave" : "remove"}</button>` : ""}</span>`).join("")}
@@ -1076,15 +1079,17 @@ function shareModal(o, mine) {
     <form id="shf"><label for="shw">Source</label><select id="shw">${mine.map(w => `<option value="${esc(w.id)}">${esc(w.label)}</option>`).join("")}</select>
     <label for="sha">With</label><select id="sha">${targets}</select>
     <fieldset style="margin-top:14px"><legend class="small">Tables and columns (untick to withhold)</legend><div id="shcols">${spinner()}</div></fieldset>
-    <label for="shrc">Only rows where (optional)</label><div class="row"><select id="shrc" class="grow" style="width:auto"></select><label class="sr-only" for="shrv">Allowed values</label><input id="shrv" placeholder="values, comma-separated" class="grow" style="width:auto"></div>
+    <div class="row" style="align-items:end"><div class="grow"><label for="shrc">Only rows where <span class="faint">(optional)</span></label><select id="shrc"></select></div>
+      <div class="grow"><label for="shrv">is one of</label><input id="shrv" placeholder="values, comma-separated" autocomplete="off"></div></div>
     <label for="shag"><input type="checkbox" id="shag">Totals only: no row listings</label>
     <label for="shk">Leave out groups with fewer rows than</label><input id="shk" type="number" min="2" max="1000" value="5" style="width:7em">
     <label for="she">Expires (optional)</label><input id="she" type="date">
     <div class="foot"><button class="primary" type="submit">Share</button><button type="button" data-close>Cancel</button></div></form>`, bg => {
     const load = async () => {
       const info = await api("GET", `/api/workspaces/${$("#shw", bg).value}`);
-      $("#shcols", bg).innerHTML = info.tables.map(t => `<details><summary><input type="checkbox" data-tb="${esc(t.table)}" checked aria-label="Share ${esc(t.table)}">${esc(t.table)}</summary><div class="cols">${t.columns.map(c => c.withheld
-        ? `<span class="col withheld">${icon("eye-off", 11)}${esc(c.name)}</span>` : `<label class="col" style="margin:0"><input type="checkbox" data-cl="${esc(t.table)}|${esc(c.name)}" checked>${esc(c.name)}</label>`).join("")}</div></details>`).join("");
+      // The table's checkbox sits beside its <details>, not inside <summary>: a control inside a summary is two controls in one.
+      $("#shcols", bg).innerHTML = info.tables.map(t => `<div class="shtb"><label class="inline"><input type="checkbox" data-tb="${esc(t.table)}" checked>${esc(t.table)}</label><details><summary class="small muted" aria-label="Columns of ${esc(t.table)}">Columns</summary><div class="cols">${t.columns.map(c => c.withheld
+        ? `<span class="col withheld">${icon("eye-off", 11)}${esc(c.name)}</span>` : `<label class="col" style="margin:0"><input type="checkbox" data-cl="${esc(t.table)}|${esc(c.name)}" checked>${esc(c.name)}</label>`).join("")}</div></details></div>`).join("");
       $("#shrc", bg).innerHTML = `<option value="">Every row</option>` + info.tables.flatMap(t => t.columns.filter(c => !c.withheld).map(c => `<option value="${esc(t.table)}|${esc(c.name)}">${short(t.table)} · ${esc(c.name)}</option>`)).join("");
     };
     $("#shw", bg).onchange = () => guard(load); guard(load);

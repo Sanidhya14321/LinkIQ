@@ -98,8 +98,8 @@ export const redacted = v => esc(v).replace(MASKED, (_, kind) => `<span class="r
 export const codeBlock = (text, {id = "", label = "Copy"} = {}) =>
   `<div class="codeblock"><button type="button" class="copybtn small ghost" data-copy aria-label="${esc(label)}">${icon("copy", 13)}${esc(label)}</button><pre${id ? ` id="${id}"` : ""}>${esc(text)}</pre></div>`;
 
-export function cell(v) {
-  if (typeof v === "number") return `<td class="num">${esc(fmtNum(v))}</td>`;
+export function cell(v, plain = false) {
+  if (typeof v === "number") return `<td class="num">${esc(plain ? String(v) : fmtNum(v))}</td>`;
   return `<td>${v == null ? `<span class="faint" aria-label="empty">–</span>` : redacted(v)}</td>`;
 }
 
@@ -118,6 +118,8 @@ export function tableHtml(cols, rows, opts = {}) {
   for (const [k, t] of TABLES) if (now - t.made > 4000 && !document.getElementById(k)) TABLES.delete(k);
   const spec = cols.map(c => typeof c === "string" ? {key: c, label: human(c)} : {label: human(c.key), ...c});
   for (const c of spec) if (c.num == null) c.num = rows.length > 0 && rows.every(r => r[c.key] == null || typeof r[c.key] === "number");
+  // A year reads as 2020, not 2,020: a year-named column of whole numbers in 1000-9999 is shown without grouping.
+  for (const c of spec) c.year = c.num && /(^|[_\s])(year|yr)$/i.test(c.key) && rows.every(r => r[c.key] == null || (Number.isInteger(r[c.key]) && r[c.key] >= 1000 && r[c.key] <= 9999));
   const id = `dt${++tableSeq}`;
   const st = {id, spec, rows, page: 0, size: opts.pageSize || 25, sort: -1, dir: 1, made: now, opts};
   TABLES.set(id, st);
@@ -146,7 +148,7 @@ function drawTable(st) {
     if (!canSort || c.sort === false || !c.label) return `<th scope="col" class="${c.num ? "num" : ""}">${label}</th>`;
     return `<th scope="col" class="${c.num ? "num" : ""}" aria-sort="${aria}"><button type="button" class="sortbtn${on ? " on" : ""}" data-sort="${i}" title="Sort by ${esc(c.label)}">${label}<span class="sorticon" aria-hidden="true">${on ? (st.dir > 0 ? "↑" : "↓") : "↕"}</span></button></th>`;
   }).join("");
-  const body = view.map(r => `<tr>${spec.map(c => c.render ? c.render(r) : cell(r[c.key])).join("")}</tr>`).join("")
+  const body = view.map(r => `<tr>${spec.map(c => c.render ? c.render(r) : cell(r[c.key], c.year)).join("")}</tr>`).join("")
     || `<tr><td colspan="${spec.length}" class="muted">${esc(opts.empty || "No rows.")}</td></tr>`;
   const pager = n > SIZES[0] && n > Math.min(size, SIZES[0]) ? `<div class="pager" role="navigation" aria-label="Pages">
       <span class="range num" aria-live="polite">${fmtNum(n ? from + 1 : 0)}–${fmtNum(from + view.length)} of ${fmtNum(n)}</span>

@@ -1,0 +1,50 @@
+[
+ {
+  "planet": "Mercury",
+  "moons": 0,
+  "diameter_km": 4879,
+  "kind": "rocky"
+ },
+ {
+  "planet": "Venus",
+  "moons": 0,
+  "diameter_km": 12104,
+  "kind": "rocky"
+ },
+ {
+  "planet": "Earth",
+  "moons": 1,
+  "diameter_km": 12756,
+  "kind": "rocky"
+ },
+ {
+  "planet": "Mars",
+  "moons": 2,
+  "diameter_km": 6792,
+  "kind": "rocky"
+ },
+ {
+  "planet": "Jupiter",
+  "moons": 95,
+  "diameter_km": 142984,
+  "kind": "gas giant"
+ },
+ {
+  "planet": "Saturn",
+  "moons": 146,
+  "diameter_km": 120536,
+  "kind": "gas giant"
+ },
+ {
+  "planet": "Uranus",
+  "moons": 28,
+  "diameter_km": 51118,
+  "kind": "ice giant"
+ },
+ {
+  "planet": "Neptune",
+  "moons": 16,
+  "diameter_km": 49528,
+  "kind": "ice giant"
+ }
+]

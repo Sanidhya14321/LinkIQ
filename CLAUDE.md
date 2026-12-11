@@ -40,7 +40,10 @@ LINKIQ_SIE_URL=http://127.0.0.1:9 LINKIQ_SIE_GEN_URL=http://127.0.0.1:9 .venv/bi
 PATH="/opt/homebrew/opt/postgresql@17/bin:$PATH" \
 PLAYWRIGHT=/Users/sanidhyavats/Desktop/Vibe-a-thon/ui/.state/browser/node_modules/playwright \
 PENGUINS_CSV=/Users/sanidhyavats/Desktop/Vibe-a-thon/.synapseiq/external/penguins/penguins.csv \
-node tests/browser.cjs http://127.0.0.1:8300 docs/shots   # 35-check Chrome journey (uses installed Chrome; system steps need make demo-system)
+node tests/browser.cjs http://127.0.0.1:8300 docs/shots   # 38-check Chrome journey (uses installed Chrome; system steps need make demo-system)
+AXE_CORE=/path/to/axe-core/axe.min.js node tests/browser_new.cjs http://127.0.0.1:8300 docs/shots
+                                # same PATH/PLAYWRIGHT: 82 checks on the F23-F28 screens (two companies, files, GraphQL,
+                                # themes); start the app with LINKIQ_SELFTEST_QUESTIONS=8 to keep the self-test short
 ```
 
 Local Postgres 17 on 127.0.0.1:55432. The superuser is named `linkiq`. Readers:
