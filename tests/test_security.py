@@ -133,3 +133,166 @@ def test_one_hot_columns_stay_unique_when_a_category_is_called_other():
     from linkiq.datasets import onehot_names
     cols, rest = onehot_names("race", ["white", "black", "other"])
     assert [c for _, c in cols] == ["race__white", "race__black", "race__other"] and rest == "race__other_2"
+
+
+# --- security review of F25-F28 (docs/SECURITY_REVIEW.md) ---------------------------------------------------------------
+from tests.test_core import META, NoSIE  # noqa: E402
+
+
+class _Ws:
+    """Just enough of Workspaces for Service: one Chinook-like database."""
+
+    def get(self, ws):
+        return {"id": ws, "label": "Chinook", "kind": "database", "meta": META}
+
+    def url(self, ws):
+        return None
+
+    def unlockable(self, ws):
+        return []
+
+    def mask_values(self, ws, table, column, values):
+        return values
+
+
+def _service(tmp_path):
+    from linkiq.service import Service
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    return Service(Store(tmp_path / "s.db"), _Ws(), NoSIE())
+
+
+def _partner(**rules):
+    from linkiq.auth import Who
+    from linkiq.query import Policy
+    return Who("u_beta", "beta@beta.com", "Beta", "session", {"w": "partner"}, {"w": Policy(**rules)})
+
+
+def test_glossary_terms_outside_a_sharing_agreement_stay_hidden(tmp_path):
+    from linkiq.auth import Who
+    svc = _service(tmp_path)
+    svc.glossary.put("w", {"term": "short track", "kind": "filter", "aliases": [],
+                           "definition": {"table": "public.track", "column": "milliseconds", "op": "<", "value": 60000}}, "owner", "u")
+    svc.glossary.put("w", {"term": "german sales", "kind": "filter", "aliases": [],
+                           "definition": {"table": "public.invoice", "column": "billing_country", "op": "=", "value": "Germany"}}, "owner", "u")
+    owner = Who("u", "o@o.com", "O", "session", {"w": "owner"})
+    assert {e["term"] for e in svc.glossary_list(owner, "w")} >= {"short track", "german sales"}
+    seen = {e["term"] for e in svc.glossary_list(_partner(tables=["public.invoice"]), "w")}
+    assert "german sales" in seen and "short track" not in seen  # the track table isn't shared
+    seen = {e["term"] for e in svc.glossary_list(_partner(columns={"public.invoice": ["invoice_id", "total"]}), "w")}
+    assert "german sales" not in seen  # billing_country isn't shared
+
+
+def test_conversations_close_when_access_ends(tmp_path):
+    from linkiq.auth import Who
+    svc = _service(tmp_path)
+    beta = _partner()
+    cid = svc._save_turn(beta, "w", None, "revenue by country", {"kind": "answer", "rows": [{"billing_country": "USA", "x": 1}]})
+    assert svc.conversation(beta, cid)["turns"][0]["rows"]
+    gone = Who(beta.id, beta.email, beta.name, "session", {}, {})  # the share was revoked
+    for call in (lambda: svc.conversation(gone, cid), lambda: svc.summary(gone, cid),
+                 lambda: svc.export_conversation(gone, cid, "json")):
+        with pytest.raises(Denied) as e:
+            call()
+        assert e.value.code == "no_access"
+    svc.update_conversation(gone, cid, pinned=True)  # tidying up your own history still works
+    svc.delete_conversation(gone, cid)
+
+
+def test_suggestions_are_not_shared_between_views_of_one_source(tmp_path):
+    svc = _service(tmp_path)
+    view = _partner(columns={"public.invoice": ["invoice_id", "invoice_date", "total"]}).scopes["w"].view(META)
+    owner_view = svc._candidates("w", META)
+    partner_view = svc._candidates("w", view)
+    assert partner_view == _service(tmp_path / "fresh")._candidates("w", view)  # computed for the view, not cached
+    assert not any("billing country" in q for q in partner_view) and any("billing country" in q for q in owner_view)
+
+
+def test_cross_source_steps_plan_on_the_partners_view(tmp_path):
+    from linkiq.orchestrator import Orchestrator, Stop
+    from linkiq.planner import Result
+    svc = _service(tmp_path)
+    seen = {}
+
+    class Spy:
+        def plan(self, ws, meta, question, history, unlockable):
+            seen["meta"] = meta
+            return Result(question=question, refusal="stop here")
+
+    svc.planner = Spy()
+    with pytest.raises(Stop):
+        Orchestrator(svc)._step(_partner(tables=["public.invoice"]), {"workspace": "w", "question": "revenue", "id": "s1",
+                                                                       "label": "Chinook"}, "revenue", "join", {}, None, None)
+    assert seen["meta"]["shared"] == ["public.invoice"] and not seen["meta"]["values"].get("public.genre")
+
+
+def test_csv_exports_neutralise_formulas_in_cells_and_headers():
+    from linkiq.service import rows_csv
+    out = rows_csv(["=cmd|' /C calc'!A0", "v"], [{"=cmd|' /C calc'!A0": "\t=1+1", "v": "\r@SUM(A1)"}, {"v": "-12.5"}])
+    assert out.startswith("'=cmd") and "'\t=1+1" in out and "'\r@SUM" in out and out.rstrip().endswith("-12.5")
+
+
+def test_xlsx_that_unpacks_too_large_is_refused_before_reading(monkeypatch):
+    import io
+    import zipfile
+
+    from linkiq import connectors
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/sharedStrings.xml", b"a" * 3_000_000)  # 3 MB of XML in a few KB
+    monkeypatch.setattr(connectors, "MAX_XLSX_UNPACKED", 1_000_000)
+    with pytest.raises(Denied) as e:
+        connectors.xlsx_csv(buf.getvalue())
+    assert e.value.status == 413 and len(buf.getvalue()) < 20_000
+
+
+def test_refreshing_a_file_does_not_share_tables_that_appeared(tmp_path):
+    path = tmp_path / "f.sqlite"
+    db = sqlite3.connect(path)
+    db.executescript("CREATE TABLE sales (id INTEGER PRIMARY KEY, amount NUMERIC); INSERT INTO sales VALUES (1, 2.5);")
+    db.commit()
+    store = Store(tmp_path / "s.db")
+    auth = Auth(store)
+    who = auth.who(auth.signup("Owner", "owner@example.com", "long-password"))
+    ws = Workspaces(store, tmp_path)
+    made = ws.connect(who, "Shop", f"sqlite://{path}", file={"name": "f.sqlite"})
+    db.executescript("CREATE TABLE salaries (id INTEGER PRIMARY KEY, pay NUMERIC); INSERT INTO salaries VALUES (1, 9);")
+    db.commit()
+    db.close()
+    ws.reload(made["id"])
+    assert ws.get(made["id"])["meta"]["shared"] == ["main.sales"]
+    assert ws.unlockable(made["id"]) == ["main.salaries"]  # waits for the owner, like any new table
+
+
+def _app(tmp_path, monkeypatch):
+    import importlib
+    monkeypatch.setenv("LINKIQ_STATE", str(tmp_path))
+    monkeypatch.setenv("LINKIQ_DATASETS_URL", "")
+    monkeypatch.setenv("LINKIQ_SELFTEST", "0")
+    return importlib.reload(importlib.import_module("linkiq.app"))
+
+
+def test_request_bodies_are_capped_before_sign_in(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    app = _app(tmp_path, monkeypatch)
+    c = TestClient(app.app)
+    big = b'{"email": "' + b"a" * (3 * 1024 * 1024) + b'"}'
+    assert c.post("/api/login", content=big, headers={"content-type": "application/json"}).status_code == 413
+    chunked = c.post("/api/login", content=iter([big[:10], big[10:]]), headers={"content-type": "application/json"})
+    assert chunked.status_code in (400, 413)  # refused while it streams in, never parsed
+    assert c.post("/api/login", json={"email": "x@y.com", "password": "nope-nope"}).status_code == 401  # small bodies pass
+    assert app.body_limit("/api/sqlite") > app.body_limit("/api/datasets/file") > app.body_limit("/api/login")
+
+
+def test_only_a_systems_owner_saves_its_rows_as_a_dataset(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    app = _app(tmp_path, monkeypatch)
+    ana = TestClient(app.app)
+    app.auth.signup("Owner", "owner@example.com", "long-password")
+    ana.post("/api/signup", json={"name": "Ana", "email": "ana@example.com", "password": "long-password"})
+    uid = app.store.one("SELECT id FROM users WHERE email='owner@example.com'")["id"]
+    with app.store.tx() as db:
+        db.execute("INSERT INTO workspaces VALUES ('s','Helpdesk','system','x',?,?,0,0)", (uid, json.dumps({"tools": []})))
+        db.execute("INSERT INTO members (workspace, email, role, invited_by, created, status) VALUES "
+                   "('s','owner@example.com','owner',?,0,'active'), ('s','ana@example.com','analyst',?,0,'active')", (uid, uid))
+    r = ana.post("/api/workspaces/s/system/snapshot", json={"tool": "list_tickets", "arguments": {}})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "owner_only"

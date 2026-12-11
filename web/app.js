@@ -418,7 +418,7 @@ function turnHtml(t, i) {
       <details><summary>How LinkIQ answered</summary>${traceHtml(t.trace)}</details>
       <div class="actions">
         ${roleIn(t.workspace) === "owner" && !t.steps && (!t.tool || t.tool.read_only) ? `<button class="small" data-save="${i}">${icon("bookmark", 14)}Save as a tool</button>` : ""}
-        ${t.tool && S.me?.datasets_enabled && S.me?.workspaces.some(w => w.id === t.workspace) ? `<button class="small" data-snap="${i}" title="Save these rows as a dataset table: join it with your databases, ask it, export it">${icon("layers", 14)}Save as dataset</button>` : ""}
+        ${t.tool && S.me?.datasets_enabled && roleIn(t.workspace) === "owner" ? `<button class="small" data-snap="${i}" title="Save these rows as a dataset table: join it with your databases, ask it, export it">${icon("layers", 14)}Save as dataset</button>` : ""}
         ${t.turn ? `<span class="seg" role="group" aria-label="Export"><button class="small" data-exp="${i}:csv">${icon("download", 14)}CSV</button><button class="small" data-exp="${i}:json">JSON</button><button class="small" data-exp="${i}:md">Report</button></span>`
           : `<button class="small" data-csv="${i}">${icon("download", 14)}Download CSV</button>`}
         ${t.tool || t.steps ? "" : `<button class="small" data-good="${i}" title="Mark as right: reused for this question and given to the small LLM as an example">${icon(t.helpful ? "circle-check" : "thumbs-up", 14)}${t.helpful ? "Marked helpful" : "Helpful"}</button>
@@ -750,7 +750,7 @@ function fieldsHtml(schema, values = {}, prefix = "f") {
       `<option value="${esc(JSON.stringify(o))}" ${JSON.stringify(o) === JSON.stringify(v) ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
     if (type === "boolean") return lab + `<select id="${id}" data-arg="${esc(n)}" data-kind="boolean"><option value=""></option>
       <option value="true" ${v === true ? "selected" : ""}>true</option><option value="false" ${v === false ? "selected" : ""}>false</option></select>`;
-    if (type === "integer" || type === "number") return lab + `<input id="${id}" data-arg="${esc(n)}" data-kind="${type}" type="number" ${type === "number" ? `step="any"` : ""} value="${v ?? ""}">`;
+    if (type === "integer" || type === "number") return lab + `<input id="${id}" data-arg="${esc(n)}" data-kind="${type}" type="number" ${type === "number" ? `step="any"` : ""} value="${esc(v ?? "")}">`;
     if (type === "object" || type === "array" || !type && p.properties) return lab + `<textarea id="${id}" data-arg="${esc(n)}" data-kind="json" rows="3" class="mono">${v != null ? esc(JSON.stringify(v, null, 1)) : ""}</textarea>`;
     return lab + `<input id="${id}" data-arg="${esc(n)}" data-kind="string" value="${esc(v ?? "")}">`;
   }).join("");

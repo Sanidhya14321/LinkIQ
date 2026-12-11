@@ -325,7 +325,11 @@ class Workspaces:
         keys, personal data, column types and profiles are all redone; members, row rules and the id stay."""
         w, url = self.get(ws), self.url(ws)
         found = inspect(url, w["meta"].get("schemas"))
-        require(found["tables"], 422, "no_tables", "The refreshed source has no tables.")
+        # tables that appear in the new copy aren't shared on their own: like any new table, an owner unlocks them
+        # (members, row rules and alliance agreements that share "every table" would otherwise reach them at once)
+        found["tables"] = {t: c for t, c in found["tables"].items() if t in w["meta"]["shared"]}
+        found["fks"] = [f for f in found["fks"] if f[0] in found["tables"] and f[2] in found["tables"]]
+        require(found["tables"], 422, "no_tables", "The refreshed source has none of the tables shared before.")
         pii = {t: [c["name"] for c in cols if personal(c["name"])] for t, cols in found["tables"].items()}
         understood = self._understand(url, found["tables"], pii)
         for t, cols in understood["withhold"].items():

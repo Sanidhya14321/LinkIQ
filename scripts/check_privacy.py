@@ -117,6 +117,20 @@ def main():
     me = api(invitee, "GET", "/api/me")
     check("link + invited email joins the workspace", joined["workspace"] == ws and ws in [w["id"] for w in me["workspaces"]], joined)
 
+    # --- security review (docs/SECURITY_REVIEW.md): access ends everywhere; bodies are capped before sign-in ---------
+    asked = api(invitee, "POST", f"/api/workspaces/{ws}/query", json={"plan": {"table": "tickets", "columns": ["ticket_id", "ctry"], "limit": 5}})
+    turn = api(invitee, "POST", f"/api/workspaces/{ws}/ask", json={"question": "How many tickets per ctry"})
+    api(owner, "DELETE", f"/api/workspaces/{ws}/members/{email}")
+    after = [api(invitee, "GET", p, expect=True)[0] for p in (
+        f"/api/conversations/{turn['conversation']}", f"/api/conversations/{turn['conversation']}/summary",
+        f"/api/conversations/{turn['conversation']}/export?format=json", f"/api/turns/{turn['turn']}/export?format=csv")]
+    check("a removed member can't reread or export earlier answers", asked["rows"] and all(s == 403 for s in after), after)
+    status, _ = api(invitee, "DELETE", f"/api/conversations/{turn['conversation']}", expect=True)
+    check("...but can still delete their own conversation", status == 200, status)
+    big = b'{"email": "' + b"a" * (8 * 1024 * 1024) + b'"}'
+    r = httpx.post(f"{BASE}/api/login", content=big, headers={"content-type": "application/json"}, timeout=60)
+    check("an 8 MB body is refused before sign-in (413)", r.status_code == 413, r.status_code)
+
     # --- a slow request doesn't block others ---------------------------------------------------------------------------
     slow = {}
 

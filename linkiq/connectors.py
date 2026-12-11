@@ -33,6 +33,9 @@ from .systems import Http, display_url
 MAX_FILE_BYTES = int(os.environ.get("LINKIQ_FILE_MAX_BYTES", str(20 * 1024 * 1024)))
 MAX_SQLITE_BYTES = int(os.environ.get("LINKIQ_SQLITE_MAX_BYTES", str(200 * 1024 * 1024)))
 MAX_RECORDS = 200000
+# An .xlsx is a zip: a few hundred KB can unpack to gigabytes of XML (openpyxl keeps shared strings in memory). The
+# sizes a zip declares are enforced by zipfile while reading, so checking them first bounds the work.
+MAX_XLSX_UNPACKED = int(os.environ.get("LINKIQ_XLSX_MAX_UNPACKED", str(5 * MAX_FILE_BYTES)))
 FORMATS = ("csv", "xlsx", "json")
 SHEET = re.compile(r"^https://docs\.google\.com/spreadsheets/d/([A-Za-z0-9_-]{20,})")
 SQLITE_MAGIC = b"SQLite format 3\x00"
@@ -97,7 +100,15 @@ def _csv(header: list[str], rows) -> str:
 
 def xlsx_csv(data: bytes, sheet: str | None = None) -> tuple[str, dict]:
     """One worksheet as CSV: the named sheet, else the first one with data. Formulas are read as their saved values."""
+    import zipfile
+
     import openpyxl
+    try:
+        unpacked = sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(data)).infolist())
+    except (zipfile.BadZipFile, ValueError, OSError):
+        raise Denied(422, "invalid_file", "That isn't an Excel workbook LinkIQ can read (BadZipFile).") from None
+    require(unpacked <= MAX_XLSX_UNPACKED, 413, "too_large",
+            f"That workbook unpacks to more than {MAX_XLSX_UNPACKED // (1024 * 1024)} MB. Save the sheet as CSV and import that.")
     try:
         book = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except Exception as exc:  # zip, XML or format errors: all mean "not a workbook we can read"

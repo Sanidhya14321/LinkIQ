@@ -16,6 +16,7 @@ import json
 import logging
 import os
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import mcp.types as mt
@@ -123,7 +124,7 @@ def ask_anything(question: str, conversation: str | None = None, workspace: str 
 def export_answer(turn: str, format: str = "md") -> str:
     """Export an answer (the `turn` from ask or ask_anything) as `md` (a report with the table, SQL and sources),
     `csv` or `json`. Rows are recomputed in full (up to 1,000) under your access."""
-    r = httpx.get(f"{URL}/api/turns/{turn}/export", params={"format": format},
+    r = httpx.get(f"{URL}/api/turns/{quote(str(turn), safe='')}/export",  # an id from the client, never a path params={"format": format},
                   headers={"Authorization": f"Bearer {TOKEN}"}, timeout=180)
     if r.status_code >= 400:
         err = r.json().get("error", {}) if "json" in r.headers.get("content-type", "") else {}

@@ -323,15 +323,19 @@ class Service:
                               "WHERE user_id=? ORDER BY pinned DESC, updated DESC LIMIT 200", (who.id,))
         return [r for r in rows if r["workspace"] in who.roles and (ws is None or r["workspace"] == ws)]
 
-    def conversation(self, who: Who, cid: str) -> dict:
+    def conversation(self, who: Who, cid: str, current: bool = True) -> dict:
+        """`current`: the person must still be able to read the conversation's source, because its turns hold rows
+        (a revoked share, a removed member or a deleted source ends access to earlier answers too)."""
         conv = self.store.one("SELECT * FROM conversations WHERE id=? AND user_id=?", (cid, who.id))
         require(conv, 404, "no_conversation", "Conversation not found.")
+        require(not current or who.can_read(conv["workspace"]), 403, "no_access",
+                "You no longer have access to the source of that conversation.")
         turns = [json.loads(t["response"]) | {"id": t["id"], "created": t["created"]} for t in self.store.all(
             "SELECT * FROM turns WHERE conversation=? ORDER BY created", (cid,))]
         return conv | {"turns": turns}
 
     def update_conversation(self, who: Who, cid: str, title: str | None = None, pinned: bool | None = None) -> None:
-        self.conversation(who, cid)
+        self.conversation(who, cid, current=False)
         with self.store.tx() as db:
             if title is not None:
                 require(0 < len(title.strip()) <= 80, 422, "invalid_title", "Use 1–80 characters.")
@@ -340,7 +344,7 @@ class Service:
                 db.execute("UPDATE conversations SET pinned=? WHERE id=?", (int(pinned), cid))
 
     def delete_conversation(self, who: Who, cid: str) -> None:
-        self.conversation(who, cid)
+        self.conversation(who, cid, current=False)
         with self.store.tx() as db:
             db.execute("DELETE FROM turns WHERE conversation=?", (cid,))
             db.execute("DELETE FROM conversations WHERE id=?", (cid,))
@@ -398,7 +402,7 @@ class Service:
 
     def _candidates(self, ws: str, meta: dict) -> list[str]:
         """Questions built from this schema, kept only if the rules plan them (so every chip answers)."""
-        key = json.dumps([ws, meta["shared"]])
+        key = json.dumps([ws, meta["shared"], meta.get("pii", {})], sort_keys=True)  # a partner's view hides columns
         if getattr(self, "_cand_key", {}).get(ws) == key:
             return self._cand[ws]
         num_types = {"smallint", "integer", "bigint", "numeric", "real", "double precision"}
@@ -649,7 +653,11 @@ class Service:
         w = self.ws.get(ws)
         require(w["kind"] != "system", 422, "not_applicable", "A glossary belongs to a database or dataset.")
         self._terms(ws)
-        return [e | {"meaning": describe(e)} for e in self.glossary.entries(ws)]
+        entries = self.glossary.entries(ws)
+        if isinstance(who.scopes.get(ws), Policy):  # F25: terms on tables or columns outside the agreement stay hidden
+            from .glossary import probe
+            entries = [e for e in entries if allowed(probe(e), w["meta"], who.scopes[ws])]
+        return [e | {"meaning": describe(e)} for e in entries]
 
     def glossary_put(self, who: Who, ws: str, data: dict) -> list[dict]:
         """Owner edits: {"entry": {...}} adds or replaces one term, {"remove": "term"} drops one, {"entries": [...]}
@@ -708,7 +716,7 @@ def allowed(plan: dict, meta: dict, scope) -> bool:
 
 def _cell(v) -> str:
     v = "" if v is None else (json.dumps(v, default=str) if isinstance(v, (dict, list)) else str(v))
-    return "'" + v if v[:1] in ("=", "+", "-", "@") and not re.fullmatch(r"-?\d+(\.\d+)?", v) else v  # no formulas
+    return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") and not re.fullmatch(r"-?\d+(\.\d+)?", v) else v  # no formulas
 
 
 def rows_csv(columns: list[str], rows: list[dict]) -> str:
@@ -716,7 +724,7 @@ def rows_csv(columns: list[str], rows: list[dict]) -> str:
     import io
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(columns)
+    w.writerow([_cell(c) for c in columns])  # column names can come from a system's JSON keys
     w.writerows([[_cell(r.get(c)) for c in columns] for r in rows])
     return buf.getvalue()
 

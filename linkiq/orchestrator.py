@@ -762,7 +762,7 @@ class Orchestrator:
         started = time.perf_counter()
         if w["kind"] == "system":
             return self._system_step(who, s, w, question, op, dep, fixed, started)
-        meta = w["meta"]
+        meta = self.svc.view(who, s["workspace"], w)["meta"]  # F25: a partner's step plans on the agreement's view only
         inner: list = []
         if fixed:
             plan, model = fixed["plan"], "the stored plan"

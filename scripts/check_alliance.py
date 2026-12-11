@@ -140,6 +140,11 @@ def main() -> int:
         (f"/api/workspaces/{ch}/search", {"q": "Brazil"}), (f"/api/workspaces/{ch}/values", {"q": "Brazil"}),
         (f"/api/workspaces/{ch}/export", {"table": "public.invoice"}))]
     check("search, value lookups and whole-table export are refused for partners", all(s == 403 for s in st), st)
+    api(acme, "PUT", f"/api/workspaces/{ch}/glossary", json={"entry": {"term": "paris sales", "kind": "filter", "definition": {
+        "table": "invoice", "column": "billing_city", "op": "=", "value": "Paris"}}})
+    terms = {e["term"] for e in api(beta, "GET", f"/api/workspaces/{ch}/glossary")}
+    check("glossary: a term on an unshared column isn't shown to partners", "paris sales" not in terms, sorted(terms))
+    first_conv = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "Total revenue by billing country"})["conversation"]
 
     # --- aggregate_only ---------------------------------------------------------------------------------------------
     status, out = api(acme, "POST", f"/api/workspaces/{nw}/query", expect=True, json={"plan": {"table": "orders", "limit": 5}})
@@ -197,6 +202,9 @@ def main() -> int:
     check("expiry: the share works until it expires, then access stops everywhere",
           before and not after and status == 403 and any(s["id"] == s_ch["id"] and s["status"] == "expired" for s in ov["shares"]),
           {"before": before, "after": after, "status": status})
+    st = [api(beta, "GET", p, expect=True)[0] for p in (f"/api/conversations/{first_conv}",
+                                                         f"/api/conversations/{first_conv}/export?format=json")]
+    check("expiry: earlier answers (stored rows) can't be reread or exported either", st == [403, 403], st)
     api(beta, "DELETE", f"/api/shares/{s_nw['id']}")
     check("revoking: Northwind leaves Acme's sources", nw not in {w["id"] for w in api(acme, "GET", "/api/me")["workspaces"]})
 

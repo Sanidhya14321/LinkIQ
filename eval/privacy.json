@@ -1,6 +1,6 @@
 {
- "passed": 12,
- "total": 12,
+ "passed": 15,
+ "total": 15,
  "checks": [
   {
    "check": "notes is a masked column",
@@ -33,7 +33,7 @@
    "check": "masked values aren't stored in LinkIQ's own store",
    "ok": true,
    "evidence": {
-    "meta_bytes": 1184
+    "meta_bytes": 1189
    }
   },
   {
@@ -69,7 +69,7 @@
     "rows": 50,
     "encoded": 50,
     "removed": 0,
-    "seconds": 3.2,
+    "seconds": 9.4,
     "sparse": true
    }
   },
@@ -100,10 +100,30 @@
    }
   },
   {
+   "check": "a removed member can't reread or export earlier answers",
+   "ok": true,
+   "evidence": [
+    403,
+    403,
+    403,
+    403
+   ]
+  },
+  {
+   "check": "...but can still delete their own conversation",
+   "ok": true,
+   "evidence": 200
+  },
+  {
+   "check": "an 8 MB body is refused before sign-in (413)",
+   "ok": true,
+   "evidence": 413
+  },
+  {
    "check": "health answers while a slow connect is running",
    "ok": true,
    "evidence": {
-    "health_ms": 10,
+    "health_ms": 282,
     "slow_connect_s": 8.0,
     "slow_status": 422
    }

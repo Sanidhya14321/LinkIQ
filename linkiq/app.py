@@ -71,6 +71,45 @@ async def crashed(_req: Request, exc: Exception):
     return JSONResponse({"error": {"code": "internal", "message": f"Something went wrong on our side (ref {ref})."}}, status_code=500)
 
 
+def body_limit(path: str) -> int:
+    """Largest request body a route takes: uploads carry base64 files (4/3 of the file), everything else is small JSON."""
+    if path == "/api/sqlite":
+        return connectors.MAX_SQLITE_BYTES * 4 // 3 + 64 * 1024
+    if re.fullmatch(r"/api/datasets/(file|csv)", path):
+        return connectors.MAX_FILE_BYTES * 4 // 3 + 64 * 1024
+    return int(os.environ.get("LINKIQ_MAX_BODY_BYTES", str(2 * 1024 * 1024)))
+
+
+class BodyLimit:
+    """Refuses a request body over its route's limit before it is read into memory (checked on Content-Length, and
+    counted while it streams in for chunked bodies). Runs before sign-in is checked, so it also bounds anonymous calls."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.inner(scope, receive, send)
+        limit = body_limit(scope.get("path", ""))
+        declared = dict(scope.get("headers") or []).get(b"content-length")
+        too_large = JSONResponse({"error": {"code": "too_large", "message": "That request is too large."}}, status_code=413)
+        if declared is not None and (not declared.isdigit() or int(declared) > limit):
+            return await too_large(scope, receive, send)
+        seen = [0]
+
+        async def counted():
+            message = await receive()
+            if message["type"] == "http.request":
+                seen[0] += len(message.get("body", b""))
+                if seen[0] > limit:
+                    raise Denied(413, "too_large", "That request is too large.")
+            return message
+
+        return await self.inner(scope, counted, send)
+
+
+app.add_middleware(BodyLimit)
+
 FEATURES = [  # route -> the feature its SIE calls are billed to (first match wins)
     (r"^/api/workspaces/[^/]+/ask$", "ask (questions and follow-ups)"), (r"^/api/ask$", "ask everything"),
     (r"^/api/workspaces/[^/]+/search", "search"), (r"^/api/workspaces$", "connect a database (profiling, PII, types)"),
@@ -647,8 +686,11 @@ def snapshot_system(ws: str, data: dict = JSON, w: Who = Depends(who)):
     """A system tool's result, saved as a dataset table: joinable with databases, askable, exportable, an MCP tool.
     Runs the read-only tool exactly as a call would (URL checks, schema, personal data withheld or masked); the new
     dataset is profiled again like any upload. Refresh it by taking a new snapshot."""
-    _datasets_on()
     require(w.via == "session", 403, "session_only", "Take snapshots from the web app.")
+    # like datasets built from databases, a copy of a system's rows is made only by its owner: the copy is owned by
+    # whoever takes it, and an owner can invite people and share it with an alliance (systems can't be shared)
+    require(w.owns(ws), 403, "owner_only", "Only the system's owner can save its rows as a dataset.")
+    _datasets_on()
     name, tool, arguments = body_of(data, "name", "tool", "arguments")
     require(arguments is None or isinstance(arguments, dict), 422, "invalid_input", "Inputs must be an object.")
     require(workspaces.get(ws) and workspaces.get(ws)["kind"] == "system", 404, "not_a_system", "That isn't a connected system.")
