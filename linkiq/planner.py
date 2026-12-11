@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -98,6 +100,9 @@ class Result:
     planner: str = "rules"
 
 
+VALUE_WAIT = float(os.environ.get("LINKIQ_VALUE_WAIT", "3"))  # seconds a question waits for a source's value vectors
+VALUE_LOCK = threading.Lock()
+
 class Planner:
     def __init__(self, sie, memory=None):
         self.sie, self.memory = sie, memory
@@ -105,6 +110,7 @@ class Planner:
         self._slots: dict[str, str | None] = {}
         self._index: dict[str, tuple[str, list[str], np.ndarray]] = {}
         self._values: dict[str, np.ndarray] = {}
+        self._value_jobs: dict[str, threading.Thread] = {}
 
     # --- step 3: routing ---------------------------------------------------------------------------------------
     @staticmethod
@@ -150,18 +156,34 @@ class Planner:
                       "ms": round((time.perf_counter() - started) * 1000)})
         return short[:4]
 
-    def _value_vectors(self, cand: list[tuple[str, str, str]]):
+    def _value_vectors(self, cand: list[tuple[str, str, str]], wait: float = VALUE_WAIT):
+        """Vectors of a source's profiled values (thousands of texts: minutes on a busy hosted SIE). They are built once
+        in a background thread; a question waits at most `wait` seconds and otherwise goes on with exact value
+        matching only (the same path as SIE being down), so a new source never stalls its first answers."""
         key = hashlib.sha1(json.dumps(cand).encode()).hexdigest()
         hit = self._values.get(key)
-        if hit is None:
-            texts = [v for _, _, v in cand]
-            parts = [self.sie.safe(self.sie.encode, texts[i:i + 256], is_query=False) for i in range(0, len(texts), 256)]
-            if any(p is None for p in parts):
-                return None
-            hit = self._values[key] = np.vstack(parts)
-            if len(self._values) > 32:
-                self._values.pop(next(iter(self._values)))
-        return hit
+        if hit is not None:
+            return hit
+        with VALUE_LOCK:
+            job = self._value_jobs.get(key)
+            if job is None or (not job.is_alive() and key not in self._values):
+                import contextvars
+
+                from .sie import FEATURE
+
+                def build():
+                    FEATURE.set("value vectors (background)")
+                    texts = [v for _, _, v in cand]
+                    parts = [self.sie.safe(self.sie.encode, texts[i:i + 256], is_query=False) for i in range(0, len(texts), 256)]
+                    if all(p is not None for p in parts):
+                        self._values[key] = np.vstack(parts)
+                        while len(self._values) > 32:
+                            self._values.pop(next(iter(self._values)))
+                    self._value_jobs.pop(key, None)
+                job = self._value_jobs[key] = threading.Thread(target=contextvars.Context().run, args=(build,), daemon=True)
+                job.start()
+        job.join(wait)
+        return self._values.get(key)
 
     # --- step 4: filters ----------------------------------------------------------------------------------------
     def filters(self, meta: dict, tables: list[str], question: str, trace: list, latest: str = "") -> list[dict]:
@@ -187,8 +209,12 @@ class Planner:
                                                      str(f["value"]).lower() in s["text"].lower() for f in found)]
         if loose and pool:
             cand = pool[:6000]
+            started = time.perf_counter()
             vv = self._value_vectors(cand)
-            lv = self.sie.safe(self.sie.encode, loose, is_query=True)
+            lv = self.sie.safe(self.sie.encode, loose, is_query=True) if vv is not None else None
+            trace.append({"step": "values", "how": "SIE encode (value vectors)" if vv is not None else
+                          "exact value matching only (value vectors still building)", "spans": loose[:5],
+                          "ms": round((time.perf_counter() - started) * 1000)})
             if vv is not None and lv is not None:
                 for span, vec in zip(loose, lv):
                     sims = vv @ vec
