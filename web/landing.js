@@ -31,7 +31,7 @@ function authForm(mode, invited) {
       <label for="e">Work email</label><input id="e" name="email" type="email" autocomplete="email" required>
       <label for="p">Password</label><input id="p" name="password" type="password" minlength="8" autocomplete="${signup ? "new-password" : "current-password"}" required>
       ${signup ? `<p class="hint">At least 8 characters.</p>` : ""}
-      <p class="errbox small" id="autherr" hidden></p>
+      <p class="errbox small" id="autherr" role="alert" aria-live="polite" hidden></p>
       <button class="primary" type="submit">${signup ? "Create account" : "Sign in"} ${icon("arrow-right", 16)}</button>
     </form>
     <p class="switchline">${signup ? `Already have an account? <a href="#login" id="sw">Sign in</a>` : `New to LinkIQ? <a href="#signup" id="sw">Create an account</a>`}</p>
@@ -79,9 +79,9 @@ export function renderLanding(mode, onAuthed) {
         <p class="intro">Under each answer: the tables it read, which step planned it, how long it took and the exact
           read-only SQL. Masked details inside text are drawn as redaction marks, so you can see what LinkIQ held back.</p>
         <p class="intro">When part of a question can't be placed, LinkIQ asks instead of answering a different question.
-          On Northwind, a database it was never tuned on, “revenue after discount” is asked back, not answered wrong.</p>
+          On Wayfare's listings, “cheap” is asked back until someone defines it, not answered with a guess.</p>
         <div class="cta"><a class="btn primary" href="#signup" data-start>Try it on your data ${icon("arrow-right", 16)}</a>
-          <a class="btn" href="${REPO}#for-judges-see-it-in-two-minutes" rel="noopener">${icon("play", 16)} Watch the 2-minute tour</a></div>
+          <a class="btn" href="${REPO}#for-judges-see-it-in-two-minutes" rel="noopener">${icon("play", 16)} See the demo account</a></div>
       </div>
       <div class="specimen" aria-label="An example answer">
         <div class="q">top 5 products by revenue</div>
@@ -123,7 +123,7 @@ export function renderLanding(mode, onAuthed) {
           the question.</p></div>
         <div class="lrow"><h3>Datasets and ML</h3><p>Join tables across databases, upload a CSV, and prepare it for machine
           learning with an explained recipe, fitted on the training rows only, plus the matching Python.</p></div>
-        <div class="lrow"><h3>Claude and Cursor</h3><p>An MCP server with eleven tools and a personal read-only token: the AI
+        <div class="lrow"><h3>Claude and Cursor</h3><p>An MCP server with a personal read-only token: the AI
           sees exactly what you can see, and every question is in the activity log.</p></div>
       </div>
       <div class="two shots">
@@ -135,16 +135,17 @@ export function renderLanding(mode, onAuthed) {
     <section class="band" id="results"><div class="wrap">
       <h2 class="display">Measured, not claimed.</h2>
       <p class="intro">Every answer below was compared with hand-written SQL or with the system's own data. Each check is in the repository and runs with one command.</p>
-      <table class="results">
+      <div class="tablewrap results-wrap"><table class="results">
         <thead><tr><th>Check</th><th>Data</th><th class="num">Correct</th><th class="num">Wrong</th></tr></thead>
         <tbody>
-          <tr><td>Held-out questions</td><td class="muted">Northwind, never tuned on (GitHub)</td><td class="num">39 / 41</td><td class="num">0</td></tr>
-          <tr><td>Real-data questions</td><td class="muted">Chinook music store, World Bank population</td><td class="num">33 / 34</td><td class="num">0</td></tr>
-          <tr><td>Same, with the models switched off</td><td class="muted">rules and keywords only</td><td class="num">31 / 34</td><td class="num">0</td></tr>
+          <tr><td>The demo account, every feature</td><td class="muted">Wayfare: 14 sources on real public data and live APIs</td><td class="num">39 / 39</td><td class="num">0</td></tr>
+          <tr><td>Real-data questions</td><td class="muted">OurAirports + OpenFlights, Inside Airbnb</td><td class="num">39 / 39</td><td class="num">0</td></tr>
+          <tr><td>Held-out questions</td><td class="muted">written before the first run, never changed</td><td class="num">30 / 32</td><td class="num">0</td></tr>
+          <tr><td>Same, with the models switched off</td><td class="muted">rules and keywords only</td><td class="num">38 / 39</td><td class="num">0</td></tr>
           <tr><td>Company systems end to end</td><td class="muted">an MCP server and a REST API</td><td class="num">26 / 26</td><td class="num">–</td></tr>
-          <tr><td>Recorded tour on public data</td><td class="muted">Northwind, Adult census (Hugging Face), Petstore, DeepWiki</td><td class="num">17 / 17</td><td class="num">–</td></tr>
+          <tr><td>Questions across several sources</td><td class="muted">Stays, Flights and the live ECB rates</td><td class="num">19 / 21</td><td class="num">0</td></tr>
         </tbody>
-      </table>
+      </table></div>
       <div class="cta"><a class="btn primary" href="#signup" data-start>Create your workspace ${icon("arrow-right", 16)}</a>
         <a class="btn" href="${REPO}" rel="noopener">${icon("external-link", 16)} Read the code</a></div>
     </div></section>
@@ -161,7 +162,7 @@ export function renderLanding(mode, onAuthed) {
     $("#authslot").innerHTML = authForm(m, invited);
     $("#swtop").textContent = m === "signup" ? "Sign in" : "Create account";
     $("#swtop").setAttribute("href", `#${m === "signup" ? "login" : "signup"}`);
-    $("#sw").onclick = e => { e.preventDefault(); history.replaceState(null, "", `#${m === "signup" ? "login" : "signup"}`); mount(m === "signup" ? "login" : "signup"); };
+    $("#sw").onclick = e => { e.preventDefault(); history.replaceState(null, "", `#${m === "signup" ? "login" : "signup"}`); mount(m === "signup" ? "login" : "signup"); requestAnimationFrame(() => ($("#n") || $("#e"))?.focus()); };
     $("#auth").onsubmit = async e => {
       e.preventDefault();
       const f = Object.fromEntries(new FormData(e.target));

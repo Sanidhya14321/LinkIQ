@@ -20,8 +20,8 @@ const SECTIONS = [
       <li><b>Connect a source.</b> Press <b>Connect</b> and paste the address of a company service (an OpenAPI
         description, an MCP server or a GraphQL endpoint), a read-only database URL, or a file. LinkIQ reads its tools or
         tables, finds personal data and gets ready in the background.</li>
-      <li><b>Ask.</b> Open <b>Ask</b> and type a question such as <q>revenue by country in 2023</q> or <q>top 5 genres
-        by number of tracks</q>. Follow up with <q>only Germany</q>, <q>by year instead</q> or <q>top 3</q>.</li>
+      <li><b>Ask.</b> Open <b>Ask</b> and type a question such as <q>average price by city</q> or <q>top 5 airlines
+        by number of routes</q>. Follow up with <q>only Porto</q>, <q>by room type instead</q> or <q>top 3</q>.</li>
       <li><b>Check.</b> Open <b>Tool call that ran</b> (or <b>SQL that ran</b>) and <b>How LinkIQ answered</b> under any
         answer. If it's right, press <b>Helpful</b>. If it's wrong, press <b>Wrong?</b> and say why: LinkIQ proposes a
         tested fix (see <a href="#corrections">Correct a wrong answer</a>).</li>
@@ -113,11 +113,12 @@ const SECTIONS = [
     <p>When a question names two or more sources, or needs them together, LinkIQ splits it into <b>steps</b>, one per
     source, and combines the results with a fixed, checked operation:</p>
     <ul>
-      <li><b>Convert</b>: <q>Northwind revenue by ship country converted from USD to EUR at the latest rate</q> (a database
+      <li><b>Convert</b>: <q>Stays average price by city converted from EUR to USD at the latest ECB rate</q> (a database
         and an exchange-rate service).</li>
-      <li><b>Join</b>: <q>number of Northwind orders per ship country alongside the World Bank population of each country
-        in 2020</q>. Names written differently (USA and United States) are matched by meaning, and every match is shown.</li>
-      <li><b>Filter</b>: <q>World Bank population in 2020 of the countries Northwind ships to</q>.</li>
+      <li><b>Join</b>: one source's rows next to another's, matched on a shared key. Names written differently (USA and
+        United States) are matched by meaning, and every match is shown.</li>
+      <li><b>Filter</b>: <q>number of Flights routes per destination for the Stays cities' airport codes</q>: the three
+        airport codes from Stays go into the Flights query, so only those rows are read.</li>
     </ul>
     <p>Each step is shown with its own SQL or tool call. If combining would silently drop rows (a country one source
     doesn't have), LinkIQ asks instead. Currencies: say them plainly (<q>euros</q>, <q>GBP</q>, <q>Swiss francs</q>);
@@ -125,7 +126,7 @@ const SECTIONS = [
 
   ["search", "Search", "search", `
     <p><b>Search</b> finds rows by meaning and by exact words at the same time (hybrid search with ${SL} dense and
-    sparse embeddings), for example <q>love songs</q> finds tracks about love even when the word isn't in the title.
+    sparse embeddings), for example <q>quiet flat with a view of the river</q> finds listings and reviews that say so in other words.
     Personal columns are never indexed.</p>`],
 
   ["data", "Data, sharing and personal data", "database", `
@@ -251,18 +252,20 @@ const SECTIONS = [
     is shown on the <b>Models</b> page, per feature and per model.</p>`],
 
   ["demo", "The demo account", "play", `
-    <p>Run <code>make demo</code> once. It loads real public data into your local LinkIQ and signs nothing up anywhere
-    else. Then sign in as <b>demo@linkiq.local</b> with password <b>linkiq-demo</b>.</p>
+    <p>Run <code>make travel-data</code>, <code>make demo-system</code> and then <code>make demo</code> once. It builds
+    <b>Wayfare</b>, a travel marketplace whose products all run on real public data, in your local LinkIQ, proves every
+    feature on it and signs nothing up anywhere else. Then sign in as <b>demo@linkiq.local</b> with password
+    <b>linkiq-demo</b> and open <b>Results</b> to see the run.</p>
     <ul>
-      <li><b>Databases</b>: Northwind (a food distributor), Chinook (a music store) and World Bank population, on your local
-        PostgreSQL; Chinook also as a SQLite file.</li>
-      <li><b>Files</b>: GDP by country (a CSV link), country codes, and an Excel workbook with several sheets.</li>
-      <li><b>Live services</b>: European Central Bank exchange rates (REST), the Countries GraphQL service, and the US
-        National Weather Service (REST).</li>
-      <li><b>An alliance</b>: three companies sharing data under agreements, with logins for each, so you can see what a
-        partner sees.</li>
-    </ul>
-    <p><code>docs/DEMO_DATA.md</code> lists where every dataset and service comes from and suggests questions to try.</p>`],
+      <li><b>Databases</b>: Flights (OurAirports and OpenFlights: airports, airlines, 65,282 routes) and Stays (Inside
+        Airbnb: 55,807 listings in Lisbon, Porto and Barcelona, with reviews), on your local PostgreSQL.</li>
+      <li><b>Files</b>: Porto availability (Parquet), Tourism (World Bank indicators, an Excel workbook with two sheets),
+        traveller policies (JSON), country codes (a CSV link) and a partner's runway file (SQLite).</li>
+      <li><b>Services</b>: Wayfare Support (the company's own MCP server: tickets and a help centre), European Central Bank
+        exchange rates (REST), Open-Meteo weather (REST), the Countries GraphQL service and Wikivoyage travel guides.</li>
+      <li><b>People</b>: a partner company sharing its runway file as totals only, an outsider who sees nothing, and an
+        analyst whose row rule shows Porto only.</li>
+    </ul>`],
 
   ["faq", "Troubleshooting", "info", `
     <dl class="faq">

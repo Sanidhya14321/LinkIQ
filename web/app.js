@@ -2,11 +2,13 @@
 import { narrate } from "./narrate.js";
 import { renderLanding } from "./landing.js";
 import { guideHtml, mountGuide } from "./guide.js";
+import { viewKnowledge as knowledgePage, viewResults as resultsPage } from "./knowledge.js";
 import { themeSwitch, mountThemeSwitch, setTheme, THEME_MODES } from "./theme.js";
+import { barChart, donutChart, emptyChart, lineChart, resultChart } from "./charts.js";
 import { $, $$, api, esc, human, plural, toast, modal, confirmDialog, promptDialog, spinner, skeleton, redacted, tableHtml, codeBlock, copy, ago, when, icon, fmtNum } from "./ui.js";
 
 const S = { me: null, ws: localStorage.getItem("linkiq:ws"), view: localStorage.getItem("linkiq:view") || "home", conv: null, thread: [], convs: [],
-            busy: false, style: localStorage.getItem("linkiq:answerStyle") || "text", suggestions: [], wsInfo: null, prefill: "" };
+            busy: false, askSeq: 0, threadVersion: 0, askFocus: false, announce: "", style: localStorage.getItem("linkiq:answerStyle") || "text", suggestions: [], wsInfo: null, prefill: "" };
 const KIND = { database: ["database", "Database"], dataset: ["layers", "Dataset"], system: ["plug-zap", "System"] };
 
 /** Run an action; on failure show why, run `onError` (to undo a spinner) and send a signed-out person to sign in. */
@@ -38,12 +40,20 @@ async function loadWorkspace() {
   S.wsInfo = null; S.suggestions = [];
   if (S.ws) {
     localStorage.setItem("linkiq:ws", S.ws);
-    [S.wsInfo, S.convs] = await Promise.all([api("GET", `/api/workspaces/${S.ws}`), api("GET", `/api/conversations?ws=${S.ws}`)]);
-    api("GET", `/api/workspaces/${S.ws}/suggestions`).then(s => { S.suggestions = s; if (S.view === "ask" && !S.thread.length) viewAsk(); }).catch(() => {});
+    const ws = S.ws;
+    [S.wsInfo, S.convs] = await Promise.all([api("GET", `/api/workspaces/${ws}`), api("GET", `/api/conversations?ws=${ws}`)]);
+    api("GET", `/api/workspaces/${ws}/suggestions`).then(s => {
+      if (S.ws !== ws) return;
+      S.suggestions = s;
+      if (S.view === "ask" && !S.thread.length && document.activeElement?.id !== "qi") viewAsk();
+    }).catch(() => {});
   } else S.convs = [];
 }
 
 const current = () => S.me.workspaces.find(w => w.id === S.ws);
+// Invalidate in-flight answers when the person opens another conversation or source. The response is already stored
+// server-side, but it must never be written into a thread that now belongs to a different context.
+function clearThread() { S.askSeq++; S.threadVersion++; S.busy = false; S.conv = null; S.thread = []; }
 // Each render gets a ticket; an async view whose data arrives after the person moved on must not overwrite the new page.
 S.seq = 0;
 const ticket = () => { const mine = S.seq; return () => mine === S.seq; };
@@ -51,23 +61,29 @@ const ticket = () => { const mine = S.seq; return () => mine === S.seq; };
 const routeView = () => ({how: "guide"})[(location.hash.match(/^#\/([a-z]+)$/) || [])[1]] || (location.hash.match(/^#\/([a-z]+)$/) || [])[1];
 function go(view, {push = true} = {}) {
   S.view = view; localStorage.setItem("linkiq:view", view);
+  if (view === "ask") S.askFocus = true;
   if (push && location.hash !== `#/${view}`) history.pushState({view}, "", `#/${view}`);
   render(); focusPage();
 }
 function focusPage() { if (S.view !== "ask") requestAnimationFrame(() => $("#view h1")?.focus({preventScroll: true})); window.scrollTo(0, 0); }
 window.addEventListener("popstate", () => { const v = routeView(); if (S.me && v && TITLES[v] && v !== S.view) go(v, {push: false}); });
-async function switchTo(ws, view) { S.ws = ws; S.conv = null; S.thread = []; await loadWorkspace(); if (view) S.view = view; render(); }
+// Signed-out deep links and Back/Forward between #login and #signup should show the matching form, not leave the
+// previous mode mounted. In-app auth links still switch locally without a reload.
+window.addEventListener("hashchange", () => { if (!S.me && /^#(login|signup)$/.test(location.hash)) boot(); });
+async function switchTo(ws, view) { S.ws = ws; clearThread(); await loadWorkspace(); if (view) { S.view = view; if (view === "ask") S.askFocus = true; } render();
+  requestAnimationFrame(() => { if (view) { if (view !== "ask") $("#view h1")?.focus({preventScroll: true}); } else $("#ws")?.focus({preventScroll: true}); }); }
 
 // ---------------------------------------------------------------- shell
 const NAV = [
   [null, [["home", "Overview", "layout-dashboard"]]],
-  ["Workspace", [["ask", "Ask", "message-square"], ["search", "Search", "search"], ["data", "Data", "database"], ["quality", "Quality", "circle-check"], ["tools", "Saved tools", "bookmark"]]],
+  ["Workspace", [["ask", "Ask", "message-square"], ["search", "Search", "search"], ["data", "Data", "database"], ["analytics", "Analytics", "chart-column"], ["quality", "Quality", "circle-check"], ["tools", "Saved tools", "bookmark"]]],
   ["Build", [["datasets", "Datasets", "layers"]]],
+  ["Knowledge", [["knowledge", "Knowledge base", "link"], ["results", "Results", "circle-check"]]],
   ["Team", [["team", "Team", "users"], ["activity", "Activity", "activity"], ["org", "Organization", "boxes"]]],
   ["Platform", [["models", "Models", "cpu"], ["ai", "Use in Claude / Cursor", "plug"], ["guide", "Guide", "book-open"]]],
 ];
 const TITLES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, l]) => [k, l])));
-const NEEDS_WS = new Set(["ask", "search", "data", "quality", "tools", "team", "activity"]);
+const NEEDS_WS = new Set(["ask", "search", "data", "analytics", "quality", "tools", "team", "activity"]);
 
 function render() {
   S.seq++;
@@ -116,14 +132,60 @@ function render() {
   $("#ws")?.addEventListener("change", e => guard(() => switchTo(e.target.value)));
   $$("[data-view]").forEach(b => b.onclick = () => { S.menu = false; go(b.dataset.view); });
   $$("[data-conv]").forEach(b => b.onclick = () => openConv(b.dataset.conv));
-  $("[data-newconv]")?.addEventListener("click", () => { S.conv = null; S.thread = []; go("ask"); });
+  $("[data-newconv]")?.addEventListener("click", () => { clearThread(); go("ask"); });
   if (!S.ws && NEEDS_WS.has(S.view)) return welcome();
-  ({home: viewHome, ask: viewAsk, search: viewSearch, data: viewData, quality: viewQuality, datasets: viewDatasets, tools: viewTools, team: viewTeam,
-    activity: viewActivity, org: viewOrg, models: viewModels, ai: viewAI, guide: viewGuide})[S.view]();
+  ({home: viewHome, ask: viewAsk, search: viewSearch, data: viewData, analytics: viewAnalytics, quality: viewQuality, datasets: viewDatasets, tools: viewTools, team: viewTeam,
+    activity: viewActivity, org: viewOrg, knowledge: () => knowledgePage({head, guard, ticket}), results: () => resultsPage({head, guard, ticket}), models: viewModels, ai: viewAI, guide: viewGuide})[S.view]();
 }
 
 function head(title, text, actions = "") {
   return `<div class="pagehead"><div class="grow"><h1 tabindex="-1">${title}</h1>${text ? `<p>${text}</p>` : ""}</div>${actions}</div>`;
+}
+
+function loadError(title, message, retry) {
+  $("#view").innerHTML = `${head(title, "")}<div class="card empty"><h2>Couldn't load this page</h2>
+    <p class="muted">${esc(message)} Check the connection and try again.</p>
+    <div class="actions"><button class="primary" id="view-retry">${icon("refresh-cw", 14)}Try again</button></div></div>`;
+  $("#view-retry").onclick = retry;
+}
+
+/** Progressive client-side pagination for repeated cards. It reuses the table pager's visual language and keeps the
+ *  document short without removing the cards from the DOM, so filters and existing element ids keep working. */
+function cardPager(selector, {size = 12, label = "items", singular = label.replace(/s$/, ""), filter = null} = {}) {
+  const items = $$(selector);
+  if (!items.length) return null;
+  let page = 0, pageSize = size, predicate = filter || (() => true);
+  const pager = document.createElement("div");
+  pager.className = "pager cardpager";
+  pager.setAttribute("role", "navigation");
+  pager.setAttribute("aria-label", `${label} pages`);
+  items.at(-1).after(pager);
+  const draw = () => {
+    const shown = items.filter(predicate), pages = Math.max(1, Math.ceil(shown.length / pageSize));
+    page = Math.max(0, Math.min(page, pages - 1));
+    const from = page * pageSize, visible = new Set(shown.slice(from, from + pageSize));
+    items.forEach(el => { el.hidden = !visible.has(el); });
+    pager.hidden = shown.length <= pageSize;
+    const last = Math.min(shown.length, from + pageSize);
+    pager.innerHTML = `<span class="range num">${fmtNum(shown.length ? from + 1 : 0)}–${fmtNum(last)} of ${plural(shown.length, singular, label)}</span>
+      <label class="pgsize">Per page <select data-csize aria-label="${esc(label)} per page">${[12, 24, 48].map(n => `<option ${n === pageSize ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      <span class="pgnav"><button type="button" class="small" data-cpage="first" ${page ? "" : "disabled"} aria-label="First page">«</button>
+      <button type="button" class="small" data-cpage="prev" ${page ? "" : "disabled"} aria-label="Previous page">${icon("chevron-right", 14).replace('class="ico"', 'class="ico flip"')}</button>
+      <span class="small muted num">Page ${page + 1} of ${pages}</span>
+      <button type="button" class="small" data-cpage="next" ${page < pages - 1 ? "" : "disabled"} aria-label="Next page">${icon("chevron-right", 14)}</button>
+      <button type="button" class="small" data-cpage="last" ${page < pages - 1 ? "" : "disabled"} aria-label="Last page">»</button></span>`;
+    pager.querySelectorAll("[data-cpage]").forEach(b => b.onclick = () => {
+      const which = b.dataset.cpage;
+      page = which === "first" ? 0 : which === "last" ? pages - 1 : Math.max(0, Math.min(pages - 1, page + (which === "next" ? 1 : -1)));
+      draw(); pager.querySelector(`[data-cpage="${which}"]`)?.focus({preventScroll: true});
+    });
+    pager.querySelector("[data-csize]").onchange = e => { pageSize = +e.target.value; page = 0; draw(); pager.querySelector("[data-csize]")?.focus({preventScroll: true}); };
+    return shown.length;
+  };
+  pager.refresh = fn => { if (fn) predicate = fn; page = 0; return draw(); };
+  pager.show = el => { const index = items.filter(predicate).indexOf(el); if (index >= 0) { page = Math.floor(index / pageSize); draw(); } };
+  draw();
+  return pager;
 }
 
 // ---------------------------------------------------------------- overview and onboarding
@@ -138,7 +200,7 @@ function welcome() {
         <button id="gosys">Connect a system</button></div>
     </div>
     <p class="muted small">Or start from a file: <button class="link small" id="gofile">import a CSV, Excel or JSON file, a link or a Google Sheet</button>, or <button class="link small" id="golite">connect a SQLite, DuckDB or Parquet file</button>.</p>
-    <div class="note small">${icon("info", 16)}<span>Trying it locally? <code>make northwind-db</code> loads Northwind, then connect <code>postgresql://northwind_reader@127.0.0.1:55432/northwind</code>.</span></div>`;
+    <div class="note small">${icon("info", 16)}<span>Trying it locally? <code>make travel-data</code> loads Wayfare's real data, then connect <code>postgresql://flights_reader@127.0.0.1:55432/flights</code>.</span></div>`;
   $("#go").onclick = () => connectDialog("db");
   $("#gosys").onclick = () => connectDialog("sys");
   $("#gofile").onclick = () => connectDialog("file");
@@ -162,8 +224,16 @@ async function viewHome() {
   ];
   const done = steps.filter(s => s[0]).length;
   const byWs = Object.fromEntries(me.workspaces.map(w => [w.id, w]));
+  const sourceTable = tableHtml([
+    {key: "label", label: "Name", render: w => `<td>${esc(w.label)}<div class="xs faint">${w.role}</div></td>`},
+    {key: "kind", label: "Kind", render: w => { const k = KIND[w.kind] || KIND.database; return `<td><span class="kind">${icon(k[0], 14)}${k[1]}</span></td>`; }},
+    {key: "size", label: "Size", num: true, value: w => w.kind === "system" ? w.tools : w.tables,
+      render: w => `<td class="num small">${w.kind === "system" ? plural(w.tools, "tool") : plural(w.tables, "table")}</td>`},
+    {key: "actions", label: "", sort: false, render: w => `<td style="text-align:right;white-space:nowrap"><button class="small" data-hask="${w.id}">${icon("message-square", 14)}Ask</button>
+      <button class="small ghost" data-hdata="${w.id}">${w.kind === "system" ? "Tools" : "Data"}</button></td>`},
+  ], me.workspaces, {flush: true, pageSize: 10, empty: "No sources connected yet."});
   $("#view").innerHTML = `${head(`Good to see you, ${esc(me.name.split(" ")[0])}`, "Everything you've connected, what to do next, and where you left off.",
-      `<button class="primary" id="hnew">${icon("plus", 16)}Connect</button>`)}
+      `<button id="hanalytics">${icon("chart-column", 14)}Analytics</button><button class="primary" id="hnew">${icon("plus", 16)}Connect</button>`)}
     <div class="facts">
       <div><b>${me.workspaces.filter(w => w.kind === "database").length}</b><span>databases</span></div>
       <div><b>${me.workspaces.filter(w => w.kind === "system").length}</b><span>systems</span></div>
@@ -171,26 +241,25 @@ async function viewHome() {
       <div><b>${convs.length}</b><span>conversations</span></div>
     </div>
     <div class="grid2 golden">
-      <div class="card flush"><div class="cardhead"><h2>Sources</h2><p class="muted small">Pick one to ask, or open its data and tools.</p></div>
-        <table class="sources"><thead><tr><th>Name</th><th>Kind</th><th class="num">Size</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
-        ${me.workspaces.map(w => { const k = KIND[w.kind] || KIND.database; return `<tr><td>${esc(w.label)}<div class="xs faint">${w.role}</div></td>
-          <td><span class="kind">${icon(k[0], 14)}${k[1]}</span></td><td class="num small">${w.kind === "system" ? plural(w.tools, "tool") : plural(w.tables, "table")}</td>
-          <td style="text-align:right;white-space:nowrap"><button class="small" data-hask="${w.id}">${icon("message-square", 14)}Ask</button>
-          <button class="small ghost" data-hdata="${w.id}">${w.kind === "system" ? "Tools" : "Data"}</button></td></tr>`; }).join("")}</tbody></table></div>
+      <div class="card flush"><div class="cardhead"><h2>Sources</h2><p class="muted small">Pick one to ask, or open its data and tools.</p></div>${sourceTable}</div>
       <div class="card"><div class="row"><h2 class="grow">Get the most out of LinkIQ</h2><span class="pill ${done === steps.length ? "ok" : ""}">${done} of ${steps.length}</span></div>
         <ul class="checklist" style="margin-top:10px">${steps.map(([ok, t, d, act]) => `<li class="${ok ? "done" : ""}"><span class="tick">${ok ? icon("check", 13) : ""}</span>
           <span class="what grow"><b>${t}</b><span class="small muted">${d}</span></span>${ok ? "" : `<button class="small" data-step="${act}">Start</button>`}</li>`).join("")}</ul></div>
     </div>
     <div class="card"><h2>Recent conversations</h2>
-      ${convs.length ? `<table style="margin-top:8px"><tbody>${convs.slice(0, 8).map(c => `<tr><td><button class="link" data-hconv="${c.id}">${esc(c.title)}</button></td>
+      ${convs.length ? `<table class="convs" style="margin-top:8px"><tbody>${convs.slice(0, 8).map(c => `<tr><td><button class="link" data-hconv="${c.id}">${esc(c.title)}</button></td>
         <td class="small muted">${esc(byWs[c.workspace]?.label || c.workspace)}</td><td class="small muted num">${plural(c.turns, "question")}</td><td class="small faint">${when(c.updated)}</td></tr>`).join("")}</tbody></table>`
         : `<p class="muted" style="margin-top:6px">No conversations yet. Pick a source above and ask something like “top 5 products by revenue”.</p>`}</div>`;
   $("#hnew").onclick = () => connectDialog();
-  $$("[data-hask]").forEach(b => b.onclick = () => guard(() => switchTo(b.dataset.hask, "ask")));
-  $$("[data-hdata]").forEach(b => b.onclick = () => guard(() => switchTo(b.dataset.hdata, "data")));
-  $$("[data-hconv]").forEach(b => b.onclick = () => openConv(b.dataset.hconv));
-  $$("[data-step]").forEach(b => b.onclick = () => ({connect: () => connectDialog("db"), system: () => connectDialog("sys"), ask: () => go("ask"),
-    datasets: () => go("datasets"), ai: () => go("ai")})[b.dataset.step]());
+  $("#hanalytics").onclick = () => go("analytics");
+  $("#view").onclick = e => {
+    const ask = e.target.closest("[data-hask]"), data = e.target.closest("[data-hdata]"), conv = e.target.closest("[data-hconv]"), step = e.target.closest("[data-step]");
+    if (ask) guard(() => switchTo(ask.dataset.hask, "ask"));
+    if (data) guard(() => switchTo(data.dataset.hdata, "data"));
+    if (conv) openConv(conv.dataset.hconv);
+    if (step) ({connect: () => connectDialog("db"), system: () => connectDialog("sys"), ask: () => go("ask"),
+      datasets: () => go("datasets"), ai: () => go("ai")})[step.dataset.step]?.();
+  };
 }
 
 // ---------------------------------------------------------------- connect
@@ -202,7 +271,7 @@ function connectDialog(tab = "db") {
     <div data-pane="sys" role="tabpanel" id="pane-sys" aria-labelledby="tab-sys" ${tab === "sys" ? "" : "hidden"}>${systemForm()}</div>
     <div data-pane="lite" role="tabpanel" id="pane-lite" aria-labelledby="tab-lite" ${tab === "lite" ? "" : "hidden"}><h2>Connect a database file</h2>
       <p>A <b>SQLite</b> or <b>DuckDB</b> file, or <b>Parquet</b> files (one table each, joined by their <code>…_id</code> columns). LinkIQ keeps its own copy, opens it read-only and withholds personal columns, like any database. Views are read as tables.</p>
-      <form id="qf"><label for="ql">Name</label><input id="ql" name="label" placeholder="Chinook" required autocomplete="off">
+      <form id="qf"><label for="ql">Name</label><input id="ql" name="label" placeholder="Flights" required autocomplete="off">
       <label for="qfile">File <span class="faint">(.sqlite, .db, .duckdb, or several .parquet; up to 200 MB)</span></label><input type="file" id="qfile" multiple accept=".sqlite,.sqlite3,.db,.duckdb,.parquet,application/vnd.sqlite3,application/x-sqlite3">
       <label for="qu">Or a public URL</label><input id="qu" name="url" placeholder="https://example.com/data.sqlite" autocomplete="off" spellcheck="false">
       <p class="hint">${icon("lock", 13)} The copy is removed with the source. Upload a new version, or refresh one from a URL, on its Data page: members and row rules stay.</p>
@@ -389,7 +458,7 @@ async function openConv(id) {
   await guard(async () => {
     const c = await api("GET", `/api/conversations/${id}`);
     if (c.workspace !== S.ws) { S.ws = c.workspace; await loadWorkspace(); }
-    S.conv = id; S.thread = c.turns; go("ask");
+    clearThread(); S.conv = id; S.thread = c.turns; go("ask");
   });
 }
 
@@ -432,6 +501,7 @@ function turnHtml(t, i) {
           : t.definition.exists && !t.definition.can_save ? "" : `<button class="small" data-define-save="${i}">${t.definition.can_save ? "Save to the glossary" : "Suggest to the owners"}</button>`}</div>` : ""}
       ${text != null ? `<div class="tooltext">${redacted(text)}</div>` : ""}
       ${text == null && (asTable || t.rows.length > 1) ? `<details ${asTable ? "open" : ""}><summary>${plural(t.rows.length, "row")}</summary>${tableHtml(t.columns, t.rows)}</details>` : ""}
+      ${text == null ? resultChart(t.columns, t.rows) : ""}
       <div class="evidence">
         ${t.sources.map(s => `<button class="src" data-goto="${esc(s.table)}" title="Open in Data">${icon(t.tool ? "plug-zap" : "table", 12)}${esc(s.table)}${s.rows != null ? ` · ${fmtNum(s.rows)} rows` : ""}</button>`).join("")}
         <span class="sep"></span><span>${PLANNED[t.planner] || "planned by rules"}</span><span class="sep"></span><span class="num">${fmtNum(t.ms)} ms</span>
@@ -483,8 +553,10 @@ function turnHtml(t, i) {
 
 function viewAsk() {
   const w = S.wsInfo, empty = !S.thread.length, system = w?.kind === "system";
+  const focusComposer = S.askFocus || empty;
+  S.askFocus = false;
   const withheld = w ? w.tables.reduce((n, t) => n + t.columns.filter(c => c.withheld).length, 0) : 0;
-  const example = system ? (w.tools.find(x => x.enabled)?.title || "what can you answer").replace(/\.$/, "").toLowerCase() : "top 5 genres by revenue";
+  const example = system ? (w.tools.find(x => x.enabled)?.title || "what can you answer").replace(/\.$/, "").toLowerCase() : (w.tables?.[0]?.table ? `how many ${w.tables[0].table.split(".").pop().replace(/_/g, " ")}` : "how many rows");
   $("#view").innerHTML = `<div class="askwrap">
     ${S.conv ? `<div class="threadbar"><button class="small ghost" id="sum">${icon("file-text", 14)}Summarize</button><button class="small ghost" id="pin">${icon("pin", 14)}Pin</button>
       <button class="small ghost" id="ren">${icon("pencil", 14)}Rename</button><button class="small ghost" id="cexp">${icon("download", 14)}Export</button><button class="small ghost danger" id="del">${icon("trash-2", 14)}Delete</button>
@@ -494,16 +566,17 @@ function viewAsk() {
         : `Plain English. LinkIQ picks from ${plural(w?.tables.length || 0, "shared table")}, writes checked, read-only SQL and shows its work.${withheld ? ` ${plural(withheld, "personal column")} stay withheld.` : ""}`}</p>
       ${S.suggestions.length ? `<div class="chips">${S.suggestions.map(s => `<button data-ask="${esc(s)}">${esc(s)}</button>`).join("")}</div>` : ""}</div>` : ""}
     ${empty ? "" : `<h1 class="sr-only" tabindex="-1">${esc(S.convs.find(c => c.id === S.conv)?.title || `Ask ${w?.label || ""}`)}</h1>`}
-    <div class="thread" aria-live="polite">${S.thread.map(turnHtml).join("")}</div>
-    <div class="composer"><form id="askf"><label class="sr-only" for="qi">Question</label>
+    <div class="thread" aria-busy="${S.busy}">${S.thread.map(turnHtml).join("")}</div>
+    <p class="sr-only" role="status" aria-live="polite">${esc(S.announce)}</p>
+    <div class="composer"><form id="askf" aria-busy="${S.busy}"><label class="sr-only" for="qi">Question</label>
       <input id="qi" placeholder="${S.thread.length && !system ? "Ask a follow-up: “only Brazil”, “by year instead”, “top 5”…" : `e.g. ${esc(example)}`}" autocomplete="off" maxlength="500" value="${esc(S.prefill)}">
-      <button class="primary" type="submit" ${S.busy ? "disabled" : ""}>${S.busy ? spinner() : `${icon("send", 15)}Ask`}</button></form>
-      <p class="xs faint" style="margin-top:8px;padding-left:4px">${(S.me?.workspaces.length || 0) > 1 ? `<label class="inline"><input type="checkbox" id="every" ${everywhere() ? "checked" : ""}> Ask every source (${S.me.workspaces.length})</label> · ` : ""}${system ? "Tools that may change data always ask you to confirm." : "Read-only. The model never writes SQL."} Press <span class="kbd">/</span> to type.</p></div>
+      <button class="primary" type="submit" ${S.busy ? "disabled" : ""}>${S.busy ? `${spinner()}<span class="sr-only">Asking</span>` : `${icon("send", 15)}Ask`}</button></form>
+      <p class="xs faint" style="margin-top:8px;padding-left:4px">${(S.me?.workspaces.length || 0) > 1 ? `<label class="inline"><input type="checkbox" id="every" ${everywhere() ? "checked" : ""}> Ask every source (${S.me.workspaces.length})</label> ` : ""}${system ? "Tools that may change data always ask you to confirm." : "Read-only. The model never writes SQL."} Press <span class="kbd">/</span> to type.</p></div>
   </div>`;
   S.prefill = "";
   $("#askf").onsubmit = e => { e.preventDefault(); const q = $("#qi").value.trim(); if (q) ask(q); };
   $$("[data-ask]").forEach(b => b.onclick = () => ask(b.dataset.ask));
-  $("#every")?.addEventListener("change", e => { localStorage.setItem("linkiq:everywhere", e.target.checked ? "1" : "0"); S.conv = null; S.thread = []; viewAsk(); });
+  $("#every")?.addEventListener("change", e => { localStorage.setItem("linkiq:everywhere", e.target.checked ? "1" : "0"); clearThread(); viewAsk(); });
   $$("[data-src]").forEach(b => b.onclick = () => { const [ti, ws] = [+b.dataset.src.split(":")[0], b.dataset.src.split(":").slice(1).join(":")]; ask(S.thread[ti].question, null, ws); });
   $$("[data-save]").forEach(b => b.onclick = () => saveTool(S.thread[+b.dataset.save]));
   $$("[data-csv]").forEach(b => b.onclick = () => downloadRows(S.thread[+b.dataset.csv]));
@@ -558,9 +631,9 @@ function viewAsk() {
   $("#sum")?.addEventListener("click", summarize);
   $("#pin")?.addEventListener("click", () => guard(async () => { const c = S.convs.find(c => c.id === S.conv); await api("PATCH", `/api/conversations/${S.conv}`, {pinned: !c?.pinned}); await loadWorkspace(); render(); }));
   $("#ren")?.addEventListener("click", async () => { const t = await promptDialog({title: "Rename conversation", label: "Name", value: S.convs.find(c => c.id === S.conv)?.title || ""}); if (t) guard(async () => { await api("PATCH", `/api/conversations/${S.conv}`, {title: t}); await loadWorkspace(); render(); }); });
-  $("#del")?.addEventListener("click", async () => { if (await confirmDialog({title: "Delete this conversation?", body: "Its questions and answers are deleted. This can't be undone.", action: "Delete conversation", danger: true})) guard(async () => { await api("DELETE", `/api/conversations/${S.conv}`); S.conv = null; S.thread = []; await loadWorkspace(); render(); }); });
-  if (!empty) window.scrollTo(0, document.body.scrollHeight);
-  $("#qi").focus();
+  $("#del")?.addEventListener("click", async () => { if (await confirmDialog({title: "Delete this conversation?", body: "Its questions and answers are deleted. This can't be undone.", action: "Delete conversation", danger: true})) guard(async () => { await api("DELETE", `/api/conversations/${S.conv}`); clearThread(); await loadWorkspace(); render(); }); });
+  if (!empty && focusComposer) window.scrollTo(0, document.body.scrollHeight);
+  if (focusComposer) $("#qi").focus();
 }
 
 const roleIn = ws => S.me?.workspaces.find(w => w.id === (ws || S.ws))?.role;
@@ -570,17 +643,26 @@ const everywhere = () => (S.me?.workspaces.length || 0) > 1 && localStorage.getI
 
 async function ask(question, choice, source) {
   if (S.busy) return;
-  S.busy = true; S.thread.push({question, kind: "pending", message: everywhere() ? "Finding the right source with Superlinked SIE, then answering…" : S.wsInfo?.kind === "system" ? "Choosing a tool and checking its inputs…" : "Reading your question, planning, running read-only…"}); viewAsk();
+  const req = ++S.askSeq, version = S.threadVersion, target = S.thread;
+  const ws = S.ws, conv = S.conv, every = everywhere() && !choice;
+  const pending = {question, kind: "pending", message: every ? "Finding the right source with Superlinked SIE, then answering…"
+    : S.wsInfo?.kind === "system" ? "Choosing a tool and checking its inputs…" : "Reading your question, planning, running read-only…"};
+  S.busy = true; S.askFocus = true; S.announce = "LinkIQ is working on your question."; target.push(pending); viewAsk();
   try {
-    const every = everywhere() && !choice;
-    const r = every ? await api("POST", "/api/ask", {question, conversation: S.conv, workspace: source || null})
-      : await api("POST", `/api/workspaces/${S.ws}/ask`, {question, conversation: S.conv, choice: choice || null});
-    S.thread[S.thread.length - 1] = r;
-    const fresh = !S.conv; S.conv = r.conversation || S.conv;
-    if (fresh && !every) S.convs = await api("GET", `/api/conversations?ws=${S.ws}`);
+    const r = every ? await api("POST", "/api/ask", {question, conversation: conv, workspace: source || null})
+      : await api("POST", `/api/workspaces/${ws}/ask`, {question, conversation: conv, choice: choice || null});
+    const i = target.indexOf(pending); if (i >= 0) target[i] = r;
+    if (S.threadVersion === version) {
+      S.announce = "Answer ready.";
+      if (!conv) S.conv = r.conversation || S.conv;
+      if (!conv && !every) api("GET", `/api/conversations?ws=${ws}`).then(convs => { if (S.ws === ws) S.convs = convs; }).catch(() => {});
+    }
   } catch (e) {
-    S.thread[S.thread.length - 1] = {question, kind: "error", message: e.message};
-  } finally { S.busy = false; render(); }
+    const i = target.indexOf(pending); if (i >= 0) target[i] = {question, kind: "error", message: e.message};
+    if (S.threadVersion === version) S.announce = "LinkIQ couldn't answer.";
+  } finally {
+    if (S.askSeq === req) { S.busy = false; if (S.threadVersion === version && S.view === "ask") render(); }
+  }
 }
 
 function downloadRows(t) {
@@ -685,11 +767,12 @@ function viewSearch() {
     $$("[data-view2]").forEach(b => b.onclick = () => go(b.dataset.view2)); return;
   }
   $("#view").innerHTML = `${head("Search by meaning and exact words", "Every non-personal text column is embedded twice on Superlinked SIE, dense for meaning and sparse for exact names; the rankings are fused, then a cross-encoder reranks the best.")}
-    <div class="card"><form id="sf" class="row"><label class="sr-only" for="sq">Search</label><input id="sq" class="grow" placeholder="Try “songs about love”, “AC/DC” or “seafood from Scandinavia”" style="width:auto" autocomplete="off">
+    <div class="card"><form id="sf" class="row"><label class="sr-only" for="sq">Search</label><input id="sq" class="grow" placeholder="Try a name, a code or a meaning, like “quiet flat near the river” or “seaplane base”" style="width:auto" autocomplete="off">
     <label class="sr-only" for="smode">Mode</label><select id="smode" style="width:auto"><option value="hybrid">Both (hybrid)</option><option value="dense">Meaning only</option><option value="sparse">Exact words only</option></select>
     <button class="primary" type="submit">${icon("search", 15)}Search</button></form><p id="sst" class="small muted" style="margin-top:10px"></p></div>
     <div id="hits"></div>`;
-  api("GET", `/api/workspaces/${S.ws}/search/status`).then(st => { const el = $("#sst"); if (!el) return;
+  const fresh = ticket(), ws = S.ws;
+  api("GET", `/api/workspaces/${ws}/search/status`).then(st => { const el = $("#sst"); if (!el || !fresh() || S.ws !== ws) return;
     el.innerHTML = st.state === "ready" ? `${icon("circle-check", 13)} Index ready: ${fmtNum(st.rows)} rows (stored, so restarts are instant).`
       : st.state === "encoding" ? `${spinner()} Building the index in the background: ${fmtNum(st.done)} of ${fmtNum(st.total)} rows…`
       : st.state === "reading" ? `${spinner()} Reading rows to index…`
@@ -697,12 +780,13 @@ function viewSearch() {
   $("#sf").onsubmit = e => { e.preventDefault(); const q = $("#sq").value.trim(); if (!q) return;
     $("#hits").innerHTML = `<div class="card">${skeleton()}</div>`;
     guard(async () => {
-      const r = await api("GET", `/api/workspaces/${S.ws}/search?q=${encodeURIComponent(q)}&mode=${$("#smode").value}`);
+      const r = await api("GET", `/api/workspaces/${ws}/search?q=${encodeURIComponent(q)}&mode=${$("#smode").value}`);
+      if (!fresh() || S.ws !== ws) return;
       $("#hits").innerHTML = `<div class="card"><p class="small muted" style="margin-bottom:6px">${plural(r.hits.length, "match", "matches")} from ${fmtNum(r.indexed || 0)} indexed rows · ${r.ms} ms · exact words by ${esc(r.lexical || "")}</p>
         ${r.hits.map(h => `<div class="hit"><div class="row"><b class="grow">${redacted(h.text)}</b><span class="pill ${h.matched_by === "both" ? "accent" : ""}">${esc(h.matched_by)}</span><span class="score">${h.score}</span></div>
         <button class="link small" data-goto="${esc(h.table)}" style="margin-top:4px;font-weight:400">${icon("table", 12)} ${esc(h.table)} · ${esc(h.key)} ${esc(h.id)}</button></div>`).join("") || `<p class="muted">No matches. Try fewer words, or switch the mode.</p>`}</div>`;
       $$("[data-goto]").forEach(b => b.onclick = () => { S.focusTable = b.dataset.goto; go("data"); });
-    }, () => { $("#hits").innerHTML = ""; });
+    }, () => { if (fresh() && S.ws === ws) $("#hits").innerHTML = `<div class="errbox small">Search couldn't run. Check that the source is reachable and try again.</div>`; });
   };
   $("#sq").focus();
 }
@@ -767,21 +851,24 @@ function viewData() {
     toast(`New version in place: ${fmtNum(Object.values(r.rows || {}).reduce((a, b) => a + b, 0))} rows, ${plural(Object.values(r.withheld || {}).flat().length, "personal column")} withheld${r.unlockable?.length ? `, ${plural(r.unlockable.length, "new table")} waiting to be shared` : ""}.`);
     await loadWorkspace(); render();
   });
+  let dataQuery = "";
+  const tablePager = cardPager(".tablecard", {size: 12, label: "tables", filter: c => !dataQuery || c.dataset.names.includes(dataQuery)});
   $("#df").oninput = e => {
-    const q = e.target.value.trim().toLowerCase(); let n = 0;
-    $$(".tablecard").forEach(c => { const hit = !q || c.dataset.names.includes(q); c.hidden = !hit; n += hit;
-      $$(".col", c).forEach(x => x.classList.toggle("match", !!q && x.textContent.toLowerCase().includes(q))); });
-    $("#dfc").textContent = q ? `${fmtNum(n)} of ${plural(w.tables.length, "table")}` : ""; $("#dfnone").hidden = n > 0;
+    dataQuery = e.target.value.trim().toLowerCase(); let n = 0;
+    $$(".tablecard").forEach(c => { const hit = !dataQuery || c.dataset.names.includes(dataQuery); n += hit;
+      $$(".col", c).forEach(x => x.classList.toggle("match", !!dataQuery && x.textContent.toLowerCase().includes(dataQuery))); });
+    tablePager?.refresh();
+    $("#dfc").textContent = dataQuery ? `${fmtNum(n)} of ${plural(w.tables.length, "table")}` : ""; $("#dfnone").hidden = n > 0;
   };
   $$("[data-askt]").forEach(b => b.onclick = () => { S.prefill = `How many rows are in ${b.dataset.askt.split(".").pop().replace(/_/g, " ")}`; go("ask"); });
   $$("[data-unlock]").forEach(b => b.onclick = () => guard(async () => {
     await api("POST", `/api/workspaces/${S.ws}/unlock`, {table: b.dataset.unlock}); toast(`Shared ${b.dataset.unlock}.`);
     S.me = await api("GET", "/api/me"); await loadWorkspace(); render(); }));
   $("#rm")?.addEventListener("click", async () => { if (await confirmDialog({title: `Remove ${w.label}?`, body: `It is removed from LinkIQ for everyone in the workspace. ${w.kind === "dataset" ? "The dataset's tables are deleted." : w.kind === "system" ? "Stored credentials are deleted; the system isn't touched." : "Your database isn't touched."}`, action: `Remove ${w.label}`, danger: true})) guard(async () => {
-    await api("DELETE", `/api/workspaces/${S.ws}`); S.ws = null; S.conv = null; S.thread = []; S.me = await api("GET", "/api/me");
+    await api("DELETE", `/api/workspaces/${S.ws}`); S.ws = null; clearThread(); S.me = await api("GET", "/api/me");
     S.ws = S.me.workspaces[0]?.id || null; await loadWorkspace(); go("home"); }); });
   if (S.focusTable) { const el = document.getElementById(`t-${S.focusTable}`); S.focusTable = null;
-    if (el) { el.scrollIntoView({block: "center"}); el.classList.add("focus-flash"); setTimeout(() => el.classList.remove("focus-flash"), 1800); } }
+    if (el) { tablePager?.show(el); el.scrollIntoView({block: "center"}); el.classList.add("focus-flash"); setTimeout(() => el.classList.remove("focus-flash"), 1800); } }
 }
 
 // ---------------------------------------------------------------- quality (F27: self-test, glossary, learned)
@@ -797,20 +884,25 @@ async function viewQuality() {
   if (!$("#qscore")) $("#view").innerHTML = `${head("Quality", "")}<div class="card">${skeleton()}</div>`;
   const got = await guard(() => Promise.all([api("GET", `/api/workspaces/${S.ws}/selftest`), api("GET", `/api/workspaces/${S.ws}/glossary`),
     owner ? api("GET", `/api/workspaces/${S.ws}/learned`) : []]));
-  if (!got || !fresh()) return;
+  if (!got) { if (fresh()) loadError("Quality", "The self-test and glossary couldn't be read.", viewQuality); return; }
+  if (!fresh()) return;
   const [st, terms, learned] = got, sc = st.score || {};
   const pct = sc.total ? Math.round(100 * sc.right / sc.total) : 0;
   const results = (st.results || []).filter(r => r.outcome !== "right").sort((a, b) => (a.outcome === "wrong" ? 0 : 1) - (b.outcome === "wrong" ? 0 : 1));
   const cols = w.tables.flatMap(t => t.columns.filter(c => !c.withheld && !c.masked).map(c => ({table: t.table, name: c.name, type: c.type})));
   const score = st.state === "running" ? `<p>${spinner(st.total ? `Testing: ${st.done} of ${st.total} questions…` : "Writing questions from your schema…")}</p>`
     : st.state === "done" ? `<div class="facts"><div><b>${pct}%</b><span>answered right</span></div><div><b>${sc.right}</b><span>right of ${plural(sc.total, "question")}</span></div>
-        <div><b>${sc.asked + sc.error}</b><span>asked back</span></div><div><b>${sc.wrong}</b><span>wrong</span></div></div>
+        <div><b>${sc.asked}</b><span>asked back</span></div><div><b>${sc.error}</b><span>couldn't run</span></div><div><b>${sc.wrong}</b><span>wrong</span></div></div>
         <p class="small muted">Tested ${when(st.finished)} in ${st.seconds} s · ${plural(st.stored, "answer")} kept as verified examples for ${esc(w.label)}${st.cost?.calls ? ` · ${plural(st.cost.calls, "SIE call")}, ${fmtNum(st.cost.credits)} credits` : ""}.</p>`
     : st.state === "failed" ? `<div class="warn">${icon("triangle-alert", 16)}<span>The last self-test stopped: ${esc(st.note || "unknown error")}</span></div>`
     : `<p class="muted">Not tested yet.${owner ? " Run the self-test to see how well LinkIQ answers here." : ""}</p>`;
   $("#view").innerHTML = `${head("Quality", `LinkIQ tests itself on ${esc(w.label)}: it writes questions from your tables and values, asks them the way anyone would, and checks each answer's rows against a plan it built itself. Right answers become examples, so it keeps getting better at this source. Wrong ones are listed here and never kept.`,
       owner ? `<button class="primary" id="rerun" ${st.state === "running" ? "disabled" : ""}>${icon("refresh-cw", 14)}Run the self-test</button>` : "")}
     <div class="card" id="qscore"><h2>Self-test</h2>${score}</div>
+    ${st.state === "done" && sc.total ? `<div class="card chart-card">${donutChart([
+      {label: "Answered right", value: sc.right, tone: 1}, {label: "Asked back", value: sc.asked, tone: 2},
+      {label: "Couldn't run", value: sc.error, tone: 3}, {label: "Wrong", value: sc.wrong, tone: 3},
+    ], {title: "Self-test outcomes", description: `${pct}% answered right. ${sc.asked} asked back, ${sc.error} couldn't run and ${sc.wrong} were wrong.`})}</div>` : ""}
     ${owner && results.length ? `<div class="card flush"><div class="cardhead"><h2>Not answered right</h2><p class="small muted" style="margin-top:4px">Asking back is never counted as wrong. A wrong answer often means a word your team uses differently: define it in the glossary below.</p></div>
       <table><thead><tr><th>Question</th><th>Outcome</th><th>Detail</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>
       ${results.map(r => `<tr><td>${esc(r.question)}${r.of ? `<div class="xs faint">rewritten from “${esc(r.of)}”</div>` : ""}</td><td><span class="pill ${OUTCOME[r.outcome][0]}">${OUTCOME[r.outcome][1]}</span></td>
@@ -913,6 +1005,7 @@ function viewSystem() {
     ${owner ? `<div class="card"><h2>Remove ${esc(w.label)}</h2><p class="small muted" style="margin:4px 0 12px">Removes the connection and its stored credentials from LinkIQ. The system isn't touched.</p><button class="danger" id="rm">${icon("trash-2", 14)}Remove ${esc(w.label)}</button></div>` : ""}`;
   $$("[data-view2]").forEach(b => b.onclick = () => go(b.dataset.view2));
   loadFixes(S.ws, viewSystem);
+  cardPager(".toolcard", {size: 12, label: "tools"});
   $("#rf")?.addEventListener("click", () => guard(async () => { const r = await api("POST", `/api/workspaces/${S.ws}/system/refresh`);
     toast(`${plural(r.tools.length, "tool")} read again.`); await loadWorkspace(); render(); }));
   $$("[data-en]").forEach(b => b.onchange = () => guard(async () => {
@@ -959,7 +1052,9 @@ async function loadFixes(ws, again) {
 async function viewDatasets() {
   $("#view").innerHTML = `${head("Datasets", "")}<div class="card">${skeleton()}</div>`;
   const fresh = ticket();
-  const d = await guard(() => api("GET", "/api/datasets")); if (!d || !fresh()) return;
+  const d = await guard(() => api("GET", "/api/datasets"));
+  if (!d) { if (fresh()) loadError("Datasets", "Dataset sources and builds couldn't be read.", viewDatasets); return; }
+  if (!fresh()) return;
   if (!d.enabled) { $("#view").innerHTML = `${head("Datasets", "")}<div class="card empty"><h2>Datasets are off</h2><p class="muted">Set <code>LINKIQ_DATASETS_URL</code> to a Postgres database LinkIQ may write to (<code>make dev</code> does this).</p></div>`; return; }
   const src = d.sources;
   const tablesOf = ws => [...new Set(src.filter(s => s.workspace === ws).map(s => s.table))];
@@ -1065,9 +1160,12 @@ function prepDialog(ws, ds) {
 // ---------------------------------------------------------------- tools, team, activity
 async function viewTools() {
   const fresh = ticket();
-  const tools = await guard(() => api("GET", `/api/workspaces/${S.ws}/tools`)); if (!tools || !fresh()) return;
+  $("#view").innerHTML = `${head("Saved tools", "Questions an owner saved for the team. Each runs a fixed, checked plan, always read-only; Claude and Cursor see them over MCP too.")}<div class="card">${skeleton()}</div>`;
+  const tools = await guard(() => api("GET", `/api/workspaces/${S.ws}/tools`));
+  if (!tools) { if (fresh()) loadError("Saved tools", "The saved tools couldn't be read.", viewTools); return; }
+  if (!fresh()) return;
   $("#view").innerHTML = `${head("Saved tools", "Questions an owner saved for the team. Each runs a fixed, checked plan, always read-only; Claude and Cursor see them over MCP too.")}
-    ${tools.map(t => `<div class="card"><div class="row"><h2 class="grow">${esc(t.name)}</h2><button data-run="${t.slug}">${icon("play", 14)}Run</button>
+    ${tools.map(t => `<div class="card saved-tool-card"><div class="row"><h2 class="grow">${esc(t.name)}</h2><button data-run="${t.slug}">${icon("play", 14)}Run</button>
       <button class="ghost" data-askq="${esc(t.question)}">${icon("message-square", 14)}Open in Ask</button>
       ${S.wsInfo.role === "owner" ? `<button class="ghost danger" data-del="${t.slug}" aria-label="Remove ${esc(t.name)}">${icon("trash-2", 14)}</button>` : ""}</div>
       <p class="small muted" style="margin-top:4px">“${esc(t.question)}” · saved by ${esc(t.author || "someone")}</p><div id="out-${t.slug}"></div></div>`).join("")
@@ -1075,10 +1173,13 @@ async function viewTools() {
       <div class="actions"><button class="primary" data-view2="ask">${icon("message-square", 14)}Ask a question</button></div></div>`}`;
   $$("[data-view2]").forEach(b => b.onclick = () => go(b.dataset.view2));
   $$("[data-askq]").forEach(b => b.onclick = () => { S.prefill = b.dataset.askq; go("ask"); });
+  cardPager(".saved-tool-card", {size: 12, label: "saved tools"});
   $$("[data-run]").forEach(b => b.onclick = () => guard(async () => {
-    $(`#out-${b.dataset.run}`).innerHTML = skeleton();
+    const out = $(`#out-${b.dataset.run}`);
+    out.innerHTML = skeleton();
     const r = await api("POST", `/api/workspaces/${S.ws}/tools/${b.dataset.run}/run`);
-    $(`#out-${b.dataset.run}`).innerHTML = `<p style="margin:12px 0 4px">${redacted(narrate({result: {rows: r.rows}}))}</p>${tableHtml(r.columns, r.rows)}`; }));
+    out.innerHTML = `<p style="margin:12px 0 4px">${redacted(narrate({result: {rows: r.rows}}))}</p>${tableHtml(r.columns, r.rows)}`; },
+    () => { const out = $(`#out-${b.dataset.run}`); if (out) out.innerHTML = `<div class="errbox small" style="margin-top:12px">The tool couldn't run. Check its source and try again.</div>`; }));
   $$("[data-del]").forEach(b => b.onclick = async () => { if (await confirmDialog({title: "Remove this saved tool?", body: "The team, Claude and Cursor can no longer run it. Answers already given are kept.", action: "Remove tool", danger: true})) guard(async () => { await api("DELETE", `/api/workspaces/${S.ws}/tools/${b.dataset.del}`); viewTools(); }); });
 }
 
@@ -1342,27 +1443,102 @@ function shareModal(o, mine) {
   });
 }
 
+// ---------------------------------------------------------------- analytics
+const PLANNER_LABEL = {rules: "Rules", llm: "Small LLM", memory: "Reused plan", slots: "Slots", tool: "System tool",
+  glossary: "Glossary", orchestrator: "Cross-source", choice: "Chosen reading"};
+const OUTCOME_TONE = {answer: 1, clarify: 2, refusal: 3, confirm: 0, unlock: 4, error: 3, other: 4};
+const prettyAction = action => String(action).replace(/[._-]+/g, " ").replace(/^./, c => c.toUpperCase());
+
+async function viewAnalytics() {
+  const days = S.analyticsDays || 14;
+  const controls = `<div class="row analytics-controls"><label class="sr-only" for="arange">Analytics period</label>
+    <select id="arange" aria-label="Analytics period">${[7, 14, 30, 90].map(d => `<option value="${d}" ${d === days ? "selected" : ""}>Last ${d} days</option>`).join("")}</select>
+    <button class="small" id="anrefresh" title="Refresh analytics">${icon("refresh-cw", 14)}Refresh</button>
+    <button class="small" id="anexport">${icon("download", 14)}Export</button></div>`;
+  $("#view").innerHTML = `${head("Analytics", "How this source is used, what gets answered, and where time goes.", controls)}${skeleton()}`;
+  const fresh = ticket(), ws = S.ws;
+  const a = await guard(() => api("GET", `/api/workspaces/${ws}/analytics?days=${days}`));
+  if (!a) { if (fresh() && S.ws === ws) loadError("Analytics", "Usage analytics couldn't be read.", viewAnalytics); return; }
+  if (!fresh() || S.ws !== ws) return;
+  const t = a.totals;
+  const scopeText = a.scope === "workspace" ? "Workspace totals" : "Your activity";
+  const outcomes = a.outcomes.filter(o => o.value > 0).map(o => ({...o, tone: OUTCOME_TONE[o.key] ?? 4}));
+  const trend = t.questions ? lineChart(a.daily, {
+    x: "label",
+    series: [{key: "questions", label: "Questions", tone: "accent"}, {key: "answered", label: "Answered", tone: "ok"}],
+    title: "Questions and answers",
+    description: `${fmtNum(t.questions)} questions over ${days} days; ${fmtNum(t.answered)} were answered and ${fmtNum(t.questions - t.answered)} needed another path.`,
+  }) : emptyChart("Ask a question to start measuring this source.");
+  const outcomeChart = t.questions ? donutChart(outcomes, {
+    title: "Outcomes",
+    description: `${t.answer_rate}% answered. ${fmtNum(t.asked_back)} asked back, ${fmtNum(t.refused)} refused and ${fmtNum(t.errors)} could not run.`,
+  }) : emptyChart("No outcomes recorded in this period.");
+  const sourceChart = a.sources.length ? barChart(a.sources, {
+    title: "Most-used sources", description: "Tables and tools cited by answers in this period.",
+  }) : emptyChart("No sources cited in this period.");
+  const plannerChart = a.planners.length ? barChart(a.planners.map(p => ({...p, label: PLANNER_LABEL[p.label] || human(p.label)})), {
+    title: "How answers were planned", description: "The planning path used for each answered question.",
+  }) : emptyChart("No answered questions to break down yet.");
+  const latencyChart = t.answered ? lineChart(a.daily, {
+    x: "label",
+    series: [{key: "median_ms", label: "Median response (ms)", tone: "accent"}],
+    title: "Response time",
+    description: `Median ${fmtNum(t.median_ms)} ms and p95 ${fmtNum(t.p95_ms)} ms across ${fmtNum(t.answered)} answered questions. Days without an answer are zero.`,
+    format: v => `${fmtNum(Math.round(v))} ms`,
+  }) : emptyChart("Response times appear after the first answered question.");
+  const actionChart = a.actions.length ? barChart(a.actions.map(x => ({...x, label: prettyAction(x.label)})), {
+    title: "Recorded activity", description: "Audited actions in this source, including questions, search, exports and changes.", maxItems: 8,
+  }) : emptyChart("No audited actions in this period.");
+  $("#view").innerHTML = `${head("Analytics", `How ${esc(current()?.label || "this source")} is used, what gets answered, and where time goes.`, controls)}
+    <div class="analytics-meta"><span class="pill accent">${icon("calendar-days", 12)}Last ${days} days</span><span>${scopeText}</span>
+      <span class="sep"></span><span>Derived from stored answers and the audit log</span>
+      <button class="link small" data-analytics-ask>${icon("message-square", 13)}Ask a question</button></div>
+    <div class="facts analytics-facts">
+      <div><b>${fmtNum(t.questions)}</b><span>questions</span></div>
+      <div><b>${t.answer_rate}%</b><span>answered · ${fmtNum(t.answered)}</span></div>
+      <div><b>${fmtNum(t.asked_back)}</b><span>asked back · ${fmtNum(t.refused)} refused</span></div>
+      <div><b>${fmtNum(t.median_ms)}<small> ms</small></b><span>median · p95 ${fmtNum(t.p95_ms)} ms</span></div>
+    </div>
+    ${t.questions ? `<div class="analytics-main"><div class="card chart-card">${trend}</div><div class="card chart-card">${outcomeChart}</div></div>
+    <div class="grid2 analytics-secondary"><div class="card chart-card">${sourceChart}</div><div class="card chart-card">${plannerChart}</div></div>
+    <div class="grid2 analytics-secondary"><div class="card chart-card">${latencyChart}</div><div class="card chart-card">${actionChart}</div></div>`
+    : `<div class="card empty"><h2>No questions in the last ${days} days</h2><p class="muted">Ask a question to see volume, outcomes, source use and response times here. Nothing is sampled or estimated.</p>
+      <div class="actions"><button class="primary" data-analytics-ask>${icon("message-square", 14)}Ask a question</button></div></div>`}`;
+  $("#arange").onchange = e => { S.analyticsDays = +e.target.value; viewAnalytics(); };
+  $("#anrefresh").onclick = () => viewAnalytics();
+  $("#anexport").onclick = () => downloadRows({columns: ["date", "questions", "answered", "other", "median_ms"],
+    rows: a.daily, question: `linkiq-analytics-${days}-days`});
+  $$("[data-analytics-ask]").forEach(b => b.onclick = () => go("ask"));
+}
+
 async function viewActivity() {
   $("#view").innerHTML = `${head("Activity", "")}<div class="card">${skeleton()}</div>`;
   const fresh = ticket();
-  const rows = await guard(() => api("GET", `/api/workspaces/${S.ws}/activity`)); if (!rows || !fresh()) return;
+  const rows = await guard(() => api("GET", `/api/workspaces/${S.ws}/activity`));
+  if (!rows) { if (fresh()) loadError("Activity", "The activity log couldn't be read.", viewActivity); return; }
+  if (!fresh()) return;
   const groups = S.wsInfo.role === "owner" ? await api("GET", `/api/workspaces/${S.ws}/insights`).catch(() => null) : null;
   if (!fresh()) return;
-  $("#view").innerHTML = `${head("Activity", S.wsInfo.role === "owner" ? "Everything anyone did in this workspace. Questions from Claude or Cursor say “via token”." : "What you did in this workspace.")}
-    ${groups?.groups?.length ? `<div class="card flush"><div class="cardhead"><h2>What people ask</h2>
-    <p class="small muted" style="margin-top:4px">${groups.questions} questions grouped by meaning (SIE encode). A low answered share means people need something LinkIQ can't plan yet: share a table or save a tool.</p></div>
+  const outcomeClass = o => ({ok: "ok", answer: "ok", right: "ok", error: "bad", wrong: "bad", failed: "bad", blocked: "warn", refusal: "warn"})[o] || "";
+  $("#view").innerHTML = `${head("Activity", S.wsInfo.role === "owner" ? "Everything anyone did in this workspace. Questions from Claude or Cursor say “via token”." : "What you did in this workspace.",
+      `<button id="anlink">${icon("chart-column", 14)}View analytics</button>`)}
+    ${groups?.groups?.length ? `<div class="card chart-card">${barChart(groups.groups.map(g => ({label: g.label, value: g.count})), {
+      title: "What people ask", description: `${groups.questions} questions grouped by meaning. ${groups.groups.map(g => `${g.label}: ${g.answered}/${g.count} answered`).join("; ")}.`,
+    })}</div>
+    <div class="card flush"><div class="cardhead"><h2>Question themes</h2>
+    <p class="small muted" style="margin-top:4px">A low answered share means people need something LinkIQ can't plan yet: share a table or save a tool.</p></div>
     <table><thead><tr><th>Group</th><th class="num">Asked</th><th class="num">Answered</th><th>Examples</th></tr></thead><tbody>
     ${groups.groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${g.count}</td><td class="num">${g.answered}/${g.count}</td><td class="small muted">${g.examples.map(esc).join(" · ")}</td></tr>`).join("")}
     </tbody></table></div>` : ""}<div class="card flush"><div class="cardhead row filterbar">
       <label class="sr-only" for="af">Filter activity</label><input id="af" type="search" class="grow" placeholder="Filter by person, action or question" autocomplete="off">
       <label class="sr-only" for="ao">Outcome</label><select id="ao" style="width:auto"><option value="">Any outcome</option>${[...new Set(rows.map(r => r.outcome))].map(o => `<option>${esc(o)}</option>`).join("")}</select>
       <span class="small muted num" id="ac" aria-live="polite"></span></div><div id="atable"></div></div>`;
-  const act = rows.map(r => { const d = JSON.parse(r.detail || "{}");
+  const act = rows.map(r => { let d = {}; try { d = JSON.parse(r.detail || "{}"); } catch { /* malformed legacy detail stays visible as an event */ }
     return {...r, text: `${d.question || d.query || d.table || d.email || d.name || d.tool || ""}${d.via === "token" ? " · via token" : ""}${d.ms ? ` · ${d.ms} ms` : ""}`}; });
   const cols = [
     {key: "created", label: "When", num: false, value: r => r.created, render: r => `<td class="small muted nowrap">${when(r.created)}</td>`},
     {key: "actor", label: "Who", render: r => `<td>${esc(r.actor || "–")}</td>`},
-    {key: "action", label: "What", render: r => `<td><span class="mono small">${esc(r.action)}</span> ${r.outcome !== "ok" ? `<span class="pill">${esc(r.outcome)}</span>` : ""}</td>`},
+    {key: "action", label: "What", render: r => `<td><span class="mono small">${esc(r.action)}</span> ${r.outcome !== "ok" ? `<span class="pill ${outcomeClass(r.outcome)}">${esc(r.outcome)}</span>` : ""}</td>`},
     {key: "text", label: "Detail", render: r => `<td class="small muted">${esc(r.text)}</td>`},
   ];
   const draw = () => {
@@ -1372,16 +1548,28 @@ async function viewActivity() {
     $("#atable").innerHTML = tableHtml(cols, shown, {flush: true, empty: q || o ? "Nothing matches the filter." : "No activity yet."});
   };
   $("#af").oninput = draw; $("#ao").onchange = draw; draw();
+  $("#anlink").onclick = () => go("analytics");
 }
 
 // ---------------------------------------------------------------- models, AI clients, how it works
 async function viewModels() {
   $("#view").innerHTML = `${head("Models on Superlinked SIE", "")}<div class="card">${skeleton()}</div>`;
   const fresh = ticket();
-  const [m, c] = await guard(() => Promise.all([api("GET", "/api/models"), api("GET", "/api/costs")])) || []; if (!m || !fresh()) return;
+  const [m, c] = await guard(() => Promise.all([api("GET", "/api/models"), api("GET", "/api/costs")])) || [];
+  if (!m) { if (fresh()) loadError("Models on Superlinked SIE", "Model and cost data couldn't be read.", viewModels); return; }
+  if (!fresh()) return;
   const lat = m.latency || {};
+  const latencyRows = Object.entries(lat).map(([k, v]) => ({label: k, value: v.p95, p50: v.p50, calls: v.calls}));
+  const costRows = c ? Object.entries(c.by_feature).map(([k, v]) => ({label: k, value: v.calls, cost: v.usd})) : [];
   $("#view").innerHTML = `${head("Models on Superlinked SIE", `${m.mode === "cloud" ? "Every model runs on Superlinked SIE Cloud: nothing is downloaded." : "Every model LinkIQ uses runs on your machine."} Server ${m.up ? "up" : "down"} · generation ${m.generation_up ? "up" : "down"} · ${m.available} models available, ${m.loaded.length} loaded.`,
       `<button class="primary" id="warm">${icon("zap", 14)}Warm up every model</button>`)}<p id="wres" class="small muted" style="margin:-8px 0 14px"></p>
+    <div class="grid2"><div class="card chart-card">${latencyRows.length ? barChart(latencyRows, {
+      title: "Slowest model calls", description: "p95 latency by model role since the server started. The table below includes p50 and call counts.",
+      format: v => `${fmtNum(v)} ms`, maxItems: 6,
+    }) : emptyChart("No model calls since the server started.")}</div>
+    ${c ? `<div class="card chart-card">${costRows.length ? barChart(costRows, {
+      title: "Model calls by feature", description: "Calls since the server started; the cost table below shows credits and dollars.", maxItems: 6,
+    }) : emptyChart("No model calls billed since the server started.")}</div>` : ""}</div>
     <div class="card flush"><table><thead><tr><th>Role</th><th>Model</th><th>Used for</th></tr></thead><tbody>
     ${m.roles.map(r => `<tr><td>${esc(r.role)}</td><td class="mono small">${esc(r.model)}</td><td class="small">${esc(r.use)}</td></tr>`).join("")}</tbody></table></div>
     <div class="card flush"><div class="cardhead"><h2>Latency since start</h2></div><table><thead><tr><th>Call</th><th class="num">Count</th><th class="num">p50</th><th class="num">p95</th></tr></thead><tbody>
@@ -1391,20 +1579,23 @@ async function viewModels() {
     <tr><td><b>Total</b></td><td class="num">${c.calls}</td><td class="num">${fmtNum(c.credits)}</td><td class="num">$${c.usd.toFixed(4)}</td><td></td></tr></tbody></table></div>` : ""}`;
   $("#warm").onclick = () => guard(async () => { $("#warm").disabled = true; $("#wres").innerHTML = spinner("Loading models…");
     const r = await api("POST", "/api/models/warm");
-    $("#wres").textContent = Object.entries(r).map(([k, v]) => `${k} ${typeof v === "number" ? v + " ms" : v}`).join(" · "); $("#warm").disabled = false; });
+    $("#wres").textContent = Object.entries(r).map(([k, v]) => `${k} ${typeof v === "number" ? v + " ms" : v}`).join(" · "); },
+    () => { $("#wres").textContent = "Warm-up failed."; }).finally(() => { const b = $("#warm"); if (b) b.disabled = false; });
 }
 
 async function viewAI() {
   const fresh = ticket();
-  const toks = await guard(() => api("GET", "/api/tokens")) || [];
+  $("#view").innerHTML = `${head("Use LinkIQ from Claude or Cursor", "A personal read-only token connects Claude or Cursor to exactly what you can see.")}<div class="card">${skeleton()}</div>`;
+  const toks = await guard(() => api("GET", "/api/tokens"));
+  if (!toks) { if (fresh()) loadError("Use LinkIQ from Claude or Cursor", "Your tokens couldn't be read.", viewAI); return; }
   if (!fresh()) return;
   const cfg = tok => JSON.stringify({mcpServers: {linkiq: {command: "/ABSOLUTE/PATH/TO/LinkIQ/.venv/bin/python", args: ["-m", "linkiq.mcp_server"],
     env: {LINKIQ_URL: location.origin, LINKIQ_TOKEN: tok}}}}, null, 2);
-  $("#view").innerHTML = `${head("Use LinkIQ from Claude or Cursor", "An MCP server with thirteen fixed tools, plus one per table, saved question and system tool, and a personal token that can only read: the AI sees exactly what you can see, runs only read-only system tools, and every question is in Activity.",
+  $("#view").innerHTML = `${head("Use LinkIQ from Claude or Cursor", "An MCP server with fixed tools, plus one per table, saved question and system tool, and a personal token that can only read: the AI sees exactly what you can see, runs only read-only system tools, and every question is in Activity.",
       `<button class="primary" id="mk">${icon("key-round", 14)}Create a token</button>`)}
     <div id="tk"></div>
     <div class="card"><h2>The tools Claude and Cursor get</h2>
-      <div class="cols">${["workspaces", "describe", "ask", "search", "find_columns", "match_values", "suggest_questions", "saved_tools", "run_saved_tool", "system_tools", "call_system_tool", "ask_anything", "refresh_tools"].map(n => `<span class="col">${n}</span>`).join("")}</div></div>
+      <div class="cols">${["workspaces", "describe", "ask", "search", "find_columns", "match_values", "suggest_questions", "saved_tools", "run_saved_tool", "system_tools", "call_system_tool", "ask_anything", "refresh_tools", "export_answer", "report_wrong"].map(n => `<span class="col">${n}</span>`).join("")}</div></div>
     <div class="card flush"><div class="cardhead"><h2>Your tokens</h2></div>${toks.length ? `<table><tbody>${toks.map(t => `<tr><td>${icon("key-round", 14)} ${esc(t.label)}</td><td class="small muted">created ${when(t.created)}</td><td style="text-align:right"><button class="small ghost danger" data-rv="${t.id}">Revoke</button></td></tr>`).join("")}</tbody></table>` : `<p class="muted small cardpad">None yet.</p>`}</div>`;
   $("#mk").onclick = () => guard(async () => {
     const r = await api("POST", "/api/tokens", {label: "MCP client"});

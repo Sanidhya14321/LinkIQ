@@ -27,7 +27,7 @@ const safe = async (k, fn) => { try { M[k] = await fn(); } catch (e) { M[k] = "e
   await p.fill("#qi", "how many tracks per genre"); await p.click("#askf button[type=submit]");
   await p.waitForFunction(() => !document.querySelector(".thread .a:last-child .spin"), null, { timeout: 120000 });
   await p.waitForTimeout(400); await scan("ask");
-  for (const v of ["home", "data", "search", "datasets", "tools", "team", "activity", "models", "ai", "how"]) {
+  for (const v of ["home", "data", "analytics", "search", "datasets", "tools", "team", "activity", "quality", "org", "models", "ai", "guide"]) {
     await p.click(`[data-view="${v}"]`); await p.waitForTimeout(900); await scan(v); }
   await p.click("#newconn"); await p.waitForSelector(".modal"); await scan("connect-dialog"); await p.keyboard.press("Escape");
 
