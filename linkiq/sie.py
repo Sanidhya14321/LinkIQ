@@ -390,9 +390,18 @@ class SIE:
                 for it in out["items"]]
 
     def structured(self, text: str, schema: dict) -> dict:
-        """Structured extraction (GLiNER2): fields of a schema filled from the text."""
-        out = self._post(self.url, f"/v1/extract/{self.models['slots']}",
-                         {"items": [{"id": "q", "text": text[:2000]}], "params": {"output_schema": schema}}, "extract")
+        """Structured extraction (GLiNER2): fields of a schema filled from the text. A server error (SIE Cloud answers
+        output_schema with 500 today) switches it off for an hour, so each question doesn't pay for a failing call;
+        callers fall to the next tier either way."""
+        if time.time() < getattr(self, "_structured_off", 0):
+            raise ValueError("structured extraction is off after a server error (retried hourly)")
+        try:
+            out = self._post(self.url, f"/v1/extract/{self.models['slots']}",
+                             {"items": [{"id": "q", "text": text[:2000]}], "params": {"output_schema": schema}}, "extract")
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code >= 500:
+                self._structured_off = time.time() + 3600
+            raise
         return out["items"][0]
 
     def _chat(self, messages: list[dict], max_tokens: int, tools: list | None = None) -> dict | None:

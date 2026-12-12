@@ -316,7 +316,9 @@ class Planner:
         loose = [s["text"] for s in spans if not any(s["text"].lower() in str(f["value"]).lower() or
                                                      str(f["value"]).lower() in s["text"].lower() for f in found)]
         if loose and pool:
-            cand = pool[:6000]
+            # one canonical list per source, so questions routed in another order reuse the same vectors (they were
+            # re-encoded per ordering); a source with more values keeps the routed tables' values first
+            cand = sorted(set(pool)) if len(pool) <= 6000 else pool[:6000]
             started = time.perf_counter()
             vv = self._value_vectors(cand)
             lv = self.sie.safe(self.sie.encode, loose, is_query=True) if vv is not None else None

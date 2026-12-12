@@ -114,6 +114,18 @@ MIGRATIONS = [
        CREATE TABLE IF NOT EXISTS test_cases (id TEXT PRIMARY KEY, ws TEXT NOT NULL, tool TEXT, question TEXT,
          arguments TEXT NOT NULL, expect TEXT NOT NULL, source TEXT NOT NULL, created REAL NOT NULL);
        CREATE INDEX IF NOT EXISTS test_cases_by_ws ON test_cases (ws, tool);""",
+    # 8: each distinct text is embedded once (cost and size). Search vectors depend only on the text and the model, so
+    #    rows of every workspace with the same text share one row of `embeddings` (the one with sparse vectors first);
+    #    `vectors` keeps which rows a workspace has. On the dev store: 566,975 rows held 17,679 distinct texts.
+    """CREATE TABLE IF NOT EXISTS embeddings (text_hash TEXT NOT NULL, model TEXT NOT NULL, text TEXT NOT NULL,
+         dense BLOB NOT NULL, sparse TEXT, PRIMARY KEY (text_hash, model));
+       INSERT OR IGNORE INTO embeddings SELECT text_hash, model, text, dense, sparse FROM vectors ORDER BY sparse IS NULL;
+       CREATE TABLE vectors_new (ws TEXT NOT NULL, tbl TEXT NOT NULL, row_key TEXT NOT NULL, text_hash TEXT NOT NULL,
+         ref TEXT NOT NULL, model TEXT NOT NULL, PRIMARY KEY (ws, tbl, row_key));
+       INSERT INTO vectors_new SELECT ws, tbl, row_key, text_hash, ref, model FROM vectors;
+       DROP TABLE vectors;
+       ALTER TABLE vectors_new RENAME TO vectors;
+       CREATE INDEX IF NOT EXISTS vectors_by_text ON vectors (text_hash, model);""",
 ]
 
 

@@ -2,7 +2,8 @@
 
 Index: each row's non-personal text is embedded twice with Superlinked SIE (dense MiniLM vectors for meaning; sparse
 granite vectors for exact words and names) and stored in SQLite with a hash of its text, so a restart costs nothing
-and a refresh re-encodes only rows that changed. Building runs in a background thread with progress.
+and a refresh re-encodes only rows that changed. Each distinct text is embedded once (`embeddings`), whichever and
+however many workspaces hold it. Building runs in a background thread with progress.
 
 Query: dense top 50 and sparse top 50 are fused by reciprocal rank, then the cross-encoder reranks the best 30. Each
 hit says whether it matched by meaning, by exact words, or both. Without a sparse model, BM25 stands in.
@@ -106,12 +107,32 @@ class SearchIndex:
                 todo.append((t, k, text, ref, h))
         gone = [k for k in have if k not in seen]
         self.status[ws] = {"state": "encoding", "done": 0, "total": len(todo), "unchanged": len(rows) - len(todo)}
+        # Each distinct text is encoded once, ever: texts this or any workspace already has vectors for (the same
+        # source connected again, a refresh, repeated values) are linked, not encoded. A vector is a function of the
+        # text and the model alone, so sharing one reveals nothing a workspace doesn't already hold.
+        known = set()
+        hashes = sorted({h for *_, h in todo})
+        for i in range(0, len(hashes), 900):
+            part = hashes[i:i + 900]
+            known |= {r["text_hash"] for r in self.store.all(
+                f"SELECT text_hash FROM embeddings WHERE model=? AND text_hash IN ({','.join('?' * len(part))})", (model, *part))}
+        if todo:
+            with self.store.tx() as db:  # rows whose text is already embedded: linked at once
+                db.executemany("INSERT OR REPLACE INTO vectors VALUES (?,?,?,?,?,?)", [
+                    (ws, t, k, h, json.dumps(ref, default=str), model) for t, k, text, ref, h in todo if h in known])
+        rows_by_hash: dict[str, list] = {}
+        for item in todo:
+            if item[4] not in known:
+                rows_by_hash.setdefault(item[4], []).append(item)
+        unique = [group[0] for group in rows_by_hash.values()]
+        self.status[ws]["reused"] = len(todo) - sum(len(g) for g in rows_by_hash.values())
+        self.status[ws]["total"] = len(unique)
         sparse_ok = True
         # SIE Cloud: smaller batches, each retried once, so one slow call can't stall the build (rows already encoded
         # are stored per batch, so a failed build resumes where it stopped)
         batch = 64 if getattr(self.sie, "cloud", False) else DENSE_BATCH
-        for i in range(0, len(todo), batch):
-            chunk = todo[i:i + batch]
+        for i in range(0, len(unique), batch):
+            chunk = unique[i:i + batch]
             texts = [c[2] for c in chunk]
             try:
                 dense = self.sie.encode(texts, is_query=False)
@@ -126,17 +147,19 @@ class SearchIndex:
                 except Exception:  # no sparse model on this server: BM25 stands in
                     sparse_ok, sparse = False, [None] * len(chunk)
             with self.store.tx() as db:
-                db.executemany("INSERT OR REPLACE INTO vectors VALUES (?,?,?,?,?,?,?,?,?)", [
-                    (ws, t, k, h, text, json.dumps(ref, default=str), d.astype(np.float16).tobytes(),
-                     json.dumps(sp) if sp is not None else None, model)
+                db.executemany("INSERT OR REPLACE INTO embeddings VALUES (?,?,?,?,?)", [
+                    (h, model, text, d.astype(np.float16).tobytes(), json.dumps(sp) if sp is not None else None)
                     for (t, k, text, ref, h), d, sp in zip(chunk, dense, sparse)])
-            self.status[ws]["done"] = min(i + batch, len(todo))
+                db.executemany("INSERT OR REPLACE INTO vectors VALUES (?,?,?,?,?,?)", [
+                    (ws, t, k, h, json.dumps(ref, default=str), model)
+                    for c in chunk for t, k, text, ref, h in rows_by_hash[c[4]]])
+            self.status[ws]["done"] = min(i + batch, len(unique))
         if gone:
             with self.store.tx() as db:
                 db.executemany("DELETE FROM vectors WHERE ws=? AND tbl=? AND row_key=?", [(ws, t, k) for t, k in gone])
         with self._lock:
             self._cache.pop(ws, None)
-        self.status[ws] = {"state": "ready", "rows": len(rows), "encoded": len(todo), "removed": len(gone),
+        self.status[ws] = {"state": "ready", "rows": len(rows), "encoded": len(unique), "linked": len(todo) - len(unique), "removed": len(gone),
                            "seconds": round(time.perf_counter() - started, 1), "sparse": sparse_ok}
         return self.status[ws]
 
@@ -159,7 +182,8 @@ class SearchIndex:
         with self._lock:
             if ws in self._cache:
                 return self._cache[ws]
-        rows = self.store.all("SELECT text, ref, dense, sparse FROM vectors WHERE ws=?", (ws,))
+        rows = self.store.all("SELECT e.text, v.ref, e.dense, e.sparse FROM vectors v JOIN embeddings e "
+                              "ON e.text_hash=v.text_hash AND e.model=v.model WHERE v.ws=?", (ws,))
         if not rows:
             return None
         idx = {"texts": [r["text"] for r in rows], "refs": [json.loads(r["ref"]) for r in rows],
@@ -229,6 +253,11 @@ class SearchIndex:
 
     def forget(self, ws: str) -> None:
         with self.store.tx() as db:
+            gone = db.execute("SELECT DISTINCT text_hash, model FROM vectors WHERE ws=?", (ws,)).fetchall()
             db.execute("DELETE FROM vectors WHERE ws=?", (ws,))
+            # embeddings no other workspace links to go with it (a workspace's texts don't outlive it)
+            db.executemany("DELETE FROM embeddings WHERE text_hash=? AND model=? AND NOT EXISTS "
+                           "(SELECT 1 FROM vectors v WHERE v.text_hash=embeddings.text_hash AND v.model=embeddings.model)",
+                           [tuple(r) for r in gone])
         with self._lock:
             self._cache.pop(ws, None)
