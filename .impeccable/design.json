@@ -1,0 +1,405 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T11:41:38+00:00",
+  "title": "Design System: LinkIQ",
+  "extensions": {
+    "colorMeta": {
+      "page": {
+        "displayName": "Page",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0040 106.5)",
+          "oklch(26% 0.0040 106.5)",
+          "oklch(38% 0.0040 106.5)",
+          "oklch(49% 0.0040 106.5)",
+          "oklch(61% 0.0040 106.5)",
+          "oklch(72% 0.0040 106.5)",
+          "oklch(84% 0.0040 106.5)",
+          "oklch(95% 0.0040 106.5)"
+        ]
+      },
+      "page-ink": {
+        "displayName": "Page ink",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0087 137.8)",
+          "oklch(26% 0.0087 137.8)",
+          "oklch(38% 0.0087 137.8)",
+          "oklch(49% 0.0087 137.8)",
+          "oklch(61% 0.0087 137.8)",
+          "oklch(72% 0.0087 137.8)",
+          "oklch(84% 0.0087 137.8)",
+          "oklch(95% 0.0087 137.8)"
+        ]
+      },
+      "page-sub": {
+        "displayName": "Page sub",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0128 136.6)",
+          "oklch(26% 0.0128 136.6)",
+          "oklch(38% 0.0128 136.6)",
+          "oklch(49% 0.0128 136.6)",
+          "oklch(61% 0.0128 136.6)",
+          "oklch(72% 0.0128 136.6)",
+          "oklch(84% 0.0128 136.6)",
+          "oklch(95% 0.0128 136.6)"
+        ]
+      },
+      "page-line": {
+        "displayName": "Page line",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0095 113.2)",
+          "oklch(26% 0.0095 113.2)",
+          "oklch(38% 0.0095 113.2)",
+          "oklch(49% 0.0095 113.2)",
+          "oklch(61% 0.0095 113.2)",
+          "oklch(72% 0.0095 113.2)",
+          "oklch(84% 0.0095 113.2)",
+          "oklch(95% 0.0095 113.2)"
+        ]
+      },
+      "emphasis": {
+        "displayName": "Emphasis",
+        "role": "accent",
+        "tonalRamp": [
+          "oklch(15% 0.0483 144.7)",
+          "oklch(26% 0.0483 144.7)",
+          "oklch(38% 0.0483 144.7)",
+          "oklch(49% 0.0483 144.7)",
+          "oklch(61% 0.0483 144.7)",
+          "oklch(72% 0.0483 144.7)",
+          "oklch(84% 0.0483 144.7)",
+          "oklch(95% 0.0483 144.7)"
+        ]
+      },
+      "page-wash": {
+        "displayName": "Page wash",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0066 106.5)",
+          "oklch(26% 0.0066 106.5)",
+          "oklch(38% 0.0066 106.5)",
+          "oklch(49% 0.0066 106.5)",
+          "oklch(61% 0.0066 106.5)",
+          "oklch(72% 0.0066 106.5)",
+          "oklch(84% 0.0066 106.5)",
+          "oklch(95% 0.0066 106.5)"
+        ]
+      },
+      "plot": {
+        "displayName": "Plot",
+        "role": "accent",
+        "tonalRamp": [
+          "oklch(15% 0.0658 154.8)",
+          "oklch(26% 0.0658 154.8)",
+          "oklch(38% 0.0658 154.8)",
+          "oklch(49% 0.0658 154.8)",
+          "oklch(61% 0.0658 154.8)",
+          "oklch(72% 0.0658 154.8)",
+          "oklch(84% 0.0658 154.8)",
+          "oklch(95% 0.0658 154.8)"
+        ]
+      },
+      "sheet": {
+        "displayName": "Sheet",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0000 162.1)",
+          "oklch(26% 0.0000 162.1)",
+          "oklch(38% 0.0000 162.1)",
+          "oklch(49% 0.0000 162.1)",
+          "oklch(61% 0.0000 162.1)",
+          "oklch(72% 0.0000 162.1)",
+          "oklch(84% 0.0000 162.1)",
+          "oklch(95% 0.0000 162.1)"
+        ]
+      },
+      "action": {
+        "displayName": "Action",
+        "role": "accent",
+        "tonalRamp": [
+          "oklch(15% 0.0087 137.8)",
+          "oklch(26% 0.0087 137.8)",
+          "oklch(38% 0.0087 137.8)",
+          "oklch(49% 0.0087 137.8)",
+          "oklch(61% 0.0087 137.8)",
+          "oklch(72% 0.0087 137.8)",
+          "oklch(84% 0.0087 137.8)",
+          "oklch(95% 0.0087 137.8)"
+        ]
+      },
+      "action-hover": {
+        "displayName": "Action hover",
+        "role": "accent",
+        "tonalRamp": [
+          "oklch(15% 0.0483 144.7)",
+          "oklch(26% 0.0483 144.7)",
+          "oklch(38% 0.0483 144.7)",
+          "oklch(49% 0.0483 144.7)",
+          "oklch(61% 0.0483 144.7)",
+          "oklch(72% 0.0483 144.7)",
+          "oklch(84% 0.0483 144.7)",
+          "oklch(95% 0.0483 144.7)"
+        ]
+      },
+      "on-action": {
+        "displayName": "On action",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0040 106.5)",
+          "oklch(26% 0.0040 106.5)",
+          "oklch(38% 0.0040 106.5)",
+          "oklch(49% 0.0040 106.5)",
+          "oklch(61% 0.0040 106.5)",
+          "oklch(72% 0.0040 106.5)",
+          "oklch(84% 0.0040 106.5)",
+          "oklch(95% 0.0040 106.5)"
+        ]
+      },
+      "paper": {
+        "displayName": "Paper",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0040 106.5)",
+          "oklch(26% 0.0040 106.5)",
+          "oklch(38% 0.0040 106.5)",
+          "oklch(49% 0.0040 106.5)",
+          "oklch(61% 0.0040 106.5)",
+          "oklch(72% 0.0040 106.5)",
+          "oklch(84% 0.0040 106.5)",
+          "oklch(95% 0.0040 106.5)"
+        ]
+      },
+      "ink": {
+        "displayName": "Ink",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0087 137.8)",
+          "oklch(26% 0.0087 137.8)",
+          "oklch(38% 0.0087 137.8)",
+          "oklch(49% 0.0087 137.8)",
+          "oklch(61% 0.0087 137.8)",
+          "oklch(72% 0.0087 137.8)",
+          "oklch(84% 0.0087 137.8)",
+          "oklch(95% 0.0087 137.8)"
+        ]
+      },
+      "accent": {
+        "displayName": "Accent",
+        "role": "accent",
+        "tonalRamp": [
+          "oklch(15% 0.0279 152.8)",
+          "oklch(26% 0.0279 152.8)",
+          "oklch(38% 0.0279 152.8)",
+          "oklch(49% 0.0279 152.8)",
+          "oklch(61% 0.0279 152.8)",
+          "oklch(72% 0.0279 152.8)",
+          "oklch(84% 0.0279 152.8)",
+          "oklch(95% 0.0279 152.8)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Centered headline with a sage italic phrase."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Public reading text."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Primary and secondary actions."
+      },
+      "sample-sql": {
+        "displayName": "Sample Sql",
+        "purpose": "Equivalent query for sample results."
+      },
+      "workspace": {
+        "displayName": "Workspace",
+        "purpose": "Workspace interface."
+      }
+    },
+    "shadows": [
+      {
+        "name": "account",
+        "value": "0 25px 80px #12160c27",
+        "purpose": "Account dialog."
+      },
+      {
+        "name": "shadow",
+        "value": "0 1px 2px var(--shade), 0 8px 23px var(--shade)",
+        "purpose": "Workspace answers."
+      },
+      {
+        "name": "shadow-up",
+        "value": "0 2px 6px var(--shade), 0 23px 64px var(--shade-up)",
+        "purpose": "Workspace dialogs."
+      }
+    ],
+    "motion": [
+      {
+        "name": "calculation",
+        "value": "4680ms",
+        "purpose": "Connect the question to both matching sales and count up to their sum on entry or replay."
+      },
+      {
+        "name": "channel-filter",
+        "value": "680ms ease-out cubic",
+        "purpose": "Update the product shares, amounts and total together."
+      },
+      {
+        "name": "ink-mask",
+        "value": "560ms cubic-bezier(.24,.76,.24,1)",
+        "purpose": "Cover the fictional personal columns in the team view."
+      },
+      {
+        "name": "trace-sales",
+        "value": "850ms cubic-bezier(.2,.85,.28,1)",
+        "purpose": "Reveal weekly sales."
+      },
+      {
+        "name": "plot",
+        "value": "450ms cubic-bezier(.16,1,.3,1)",
+        "purpose": "Left-anchored answer bars."
+      },
+      {
+        "name": "account-arrive",
+        "value": "220ms cubic-bezier(.16,1,.3,1)",
+        "purpose": "Account dialog entry."
+      },
+      {
+        "name": "arrive",
+        "value": "200ms cubic-bezier(.2,.8,.2,1)",
+        "purpose": "Workspace answer entry."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact-frame",
+        "value": "1120px"
+      },
+      {
+        "name": "overview",
+        "value": "1100px"
+      },
+      {
+        "name": "workspace-grid",
+        "value": "960px"
+      },
+      {
+        "name": "source-grid",
+        "value": "940px"
+      },
+      {
+        "name": "workspace-menu",
+        "value": "820px"
+      },
+      {
+        "name": "public-menu",
+        "value": "800px"
+      },
+      {
+        "name": "phone",
+        "value": "620px"
+      },
+      {
+        "name": "small-phone",
+        "value": "374px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Get started free",
+      "kind": "button",
+      "refersTo": "action-primary",
+      "description": "Opens account creation.",
+      "html": "<button class=\"ds-action-primary\">Get started free <svg width=\"19\" height=\"19\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14\" /> <path d=\"m12 5 7 7-7 7\" /></svg></button>",
+      "css": ".ds-action-primary{display:inline-flex;align-items:center;gap:10px;padding:0 20px;height:48px;border-radius:9px;font:535 15px Inter,sans-serif;background:#1d201c;color:#fafaf7;border:none}"
+    },
+    {
+      "name": "View on GitHub",
+      "kind": "button",
+      "refersTo": "action-secondary",
+      "description": "Opens the project repository.",
+      "html": "<button class=\"ds-action-secondary\">View on GitHub</button>",
+      "css": ".ds-action-secondary{display:inline-flex;align-items:center;gap:10px;padding:0 20px;height:48px;border-radius:9px;font:535 15px Inter,sans-serif;background:#fafaf7;color:#1d201c;border:1px solid #cdcec6}"
+    },
+    {
+      "name": "Source selector",
+      "kind": "button",
+      "refersTo": "source-expanded",
+      "description": "An expanded integration uses a green name and monochrome mark.",
+      "html": "<button class=\"ds-source-expanded\" aria-expanded=\"true\"><svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" xmlns=\"http://www.w3.org/2000/svg\"><title>DuckDB</title><circle cx=\"12\" cy=\"12\" r=\"11\" fill=\"#ffed00\"/><path fill=\"#12151d\" d=\"M12 0C5.363 0 0 5.363 0 12s5.363 12 12 12 12-5.363 12-12S18.637 0 12 0zM9.502 7.03a4.974 4.974 0 0 1 4.97 4.97 4.974 4.974 0 0 1-4.97 4.97A4.974 4.974 0 0 1 4.532 12a4.974 4.974 0 0 1 4.97-4.97zm6.563 3.183h2.351c.98 0 1.787.782 1.787 1.762s-.807 1.789-1.787 1.789h-2.351v-3.551z\"/></svg>DuckDB</button>",
+      "css": ".ds-source-expanded{display:flex;gap:10px;align-items:center;color:#455d45;background:none;border:none;font:610 19px Inter,sans-serif;filter:grayscale(1)}"
+    },
+    {
+      "name": "Account email",
+      "kind": "input",
+      "refersTo": "account-field",
+      "description": "The first field in Log in.",
+      "html": "<label class=\"ds-field-label\">Email<input class=\"ds-account-field\" type=\"email\" autocomplete=\"email\"></label>",
+      "css": ".ds-field-label{display:block;color:var(--text,#141925);font:560 14px Inter,Plex,sans-serif}.ds-account-field{display:block;width:90%;font:450 16px Inter,Plex,sans-serif;height:44px;margin-top:6px;padding:0 12px;border:1px solid var(--line-2,#c6cbd3);border-radius:8px;color:var(--text,#141925);background:var(--page,#fff)}.ds-account-field:hover{border-color:var(--faint,#676d77)}.ds-account-field:focus{border-color:var(--focus,#455d45);box-shadow:var(--ring,0 0 0 3px #455d4533)}.ds-field-label .ds-account-field:focus-visible{outline:none}.ds-account-field:focus-visible{outline:3px solid var(--emphasis,#455d45);outline-offset:4px}"
+    },
+    {
+      "name": "Theme switch",
+      "kind": "nav",
+      "refersTo": "theme-switch",
+      "description": "Shared by the public footer and workspace rail.",
+      "html": "<div class=\"ds-theme\" role=\"group\" aria-label=\"Theme\"><button aria-pressed=\"true\" aria-label=\"Match the system theme\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"20\" height=\"14\" x=\"2\" y=\"3\" rx=\"2\" /> <line x1=\"8\" x2=\"16\" y1=\"21\" y2=\"21\" /> <line x1=\"12\" x2=\"12\" y1=\"17\" y2=\"21\" /></svg></button><button aria-pressed=\"false\" aria-label=\"Light theme\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"4\" /> <path d=\"M12 2v2\" /> <path d=\"M12 20v2\" /> <path d=\"m4.93 4.93 1.41 1.41\" /> <path d=\"m17.66 17.66 1.41 1.41\" /> <path d=\"M2 12h2\" /> <path d=\"M20 12h2\" /> <path d=\"m6.34 17.66-1.41 1.41\" /> <path d=\"m19.07 4.93-1.41 1.41\" /></svg></button><button aria-pressed=\"false\" aria-label=\"Dark theme\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\" /></svg></button></div>",
+      "css": ".ds-theme{display:inline-flex;padding:2px;border-radius:6px;border:1px solid var(--line-2,#c6cbd3);background:var(--sunk,#f4f3ee)}.ds-theme button{display:grid;place-items:center;width:26px;height:24px;padding:0;border:0;border-radius:6px;background:none;color:var(--muted,#495872);cursor:pointer}.ds-theme button:hover{color:var(--text,#141925)}.ds-theme button[aria-pressed=true]{color:var(--ink,#09142c);background:var(--seg-on,#fff);box-shadow:0 1px 2px #13213a12,0 0 0 1px var(--line,#e2e5eb)}.ds-theme button:active{transform:translateY(.5px)}.ds-theme button:focus-visible{outline:3px solid var(--emphasis,#455d45);outline-offset:4px}"
+    },
+    {
+      "name": "Evidence views",
+      "kind": "nav",
+      "refersTo": "sheet-view",
+      "description": "The active control is raised against the pale surface.",
+      "html": "<div class=\"ds-views\"><button aria-pressed=\"true\">Chart</button><button>SQL</button><button>Data</button></div>",
+      "css": ".ds-views{display:inline-flex;background:#f5f5f0;padding:3px;border-radius:8px}.ds-views button{border:none;border-radius:6px;padding:6px 10px;font:500 13px Inter,sans-serif;background:none}.ds-views [aria-pressed=true]{background:white}"
+    },
+    {
+      "name": "Sample SQL",
+      "kind": "card",
+      "refersTo": "worksheet",
+      "description": "The grouped sales query uses the eight local rows.",
+      "html": "<section class=\"ds-sheet\">Demo · Weekly revenue<pre>SELECT week, SUM(revenue) AS total_revenue\nFROM sales\nGROUP BY week\nORDER BY week;</pre></section>",
+      "css": ".ds-sheet{background:#fff;color:#1d201c;padding:24px;border-radius:16px;font:500 16px Inter,sans-serif}.ds-sheet pre{font:15px/1.9 Plex Mono,monospace;white-space:pre-wrap}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The evidence ledger",
+    "overview": "The worksheet keeps a sales question, its answer and the source rows together. Charcoal text and sage controls sit on warm paper.",
+    "keyCharacteristics": [
+      "A working sample workspace on the first screen.",
+      "Tabular figures beside the evidence that explains them.",
+      "Light and dark themes shared across the public page and workspace."
+    ],
+    "rules": [
+      {
+        "name": "The Evidence Rule",
+        "body": "Keep the Demo label visible across Chart, SQL and Data.",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "Do keep source names accessible by touch and keyboard.",
+      "Do separate dense workspace sections with space and a hairline.",
+      "Do pair each chart value with a readable number."
+    ],
+    "donts": [
+      "Don't present sample results as a query against a visitor’s account.",
+      "Don't use a grey chip or strikethrough to represent withheld data.",
+      "Don't nest cards, add decorative glass to workspace controls or use gradient text.",
+      "Don't add all-caps labels, eyebrows, emoji icons, side stripes or repetitive feature cards.",
+      "Don't use a modal for a task that can stay in context."
+    ]
+  }
+}

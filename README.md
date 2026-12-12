@@ -64,21 +64,25 @@ The landing page and the app were redesigned and reviewed with [Impeccable](http
 guidance and its deterministic detector. The product brief is [PRODUCT.md](PRODUCT.md) and the visual system is
 [DESIGN.md](DESIGN.md).
 
-- **Two surfaces, two jobs.** The signed-out page persuades: sign-up sits in the hero, and the proof is a real answer
-  with its SQL. The signed-in app is for getting work done: a dark navigation rail, standard controls, tabular numerals,
-  no decoration that doesn't carry state.
+- **Public homepage.** Visitors can select a sample question, explore weekly sales and compare
+  the answer with its SQL and source rows. Trace the West total back to two orders, compare online
+  and retail revenue, or see how a team view can withhold personal details. The signed-out examples
+  run in the browser. Open `/#signup`
+  or `/#login` to start a session. New users can bring those eight sales rows into a workspace with
+  **Use sample data**. The app then answers questions through its normal database connection.
 - **The evidence ledger.** Every answer ends in an evidence line: tables read (they open on the Data page), which
   step planned it, the time it took, and what was withheld.
 - **One signature move: redaction marks.** Withheld columns and masked spans (`[email]`, `[phone number]`) are drawn
-  as ink redaction bars, the same mark on the Data page, inside answers, in tool results and on the landing page.
+  as ink redaction bars, the same mark on the Data page, inside answers and in tool results.
 - **Connected.** The Overview lists every source with Ask and Data actions, a first-run checklist, and recent
   conversations. Sources in an answer open their table; search hits open their table; saved tools open in Ask; tables
   have "Ask about it". <kbd>⌘K</kbd>/<kbd>Ctrl K</kbd> jumps to any page, source or conversation, and <kbd>/</kbd>
   focuses the question box.
-- **Self-hosted assets.** IBM Plex Sans and Mono (SIL OFL 1.1) and Lucide icons (ISC) ship in `web/`, so the app makes
-  no third-party requests.
-- **Checked.** `npx impeccable detect` finds 0 issues on the rendered landing page. On 13 signed-in pages it finds only
-  four advisories, all about tables that run edge to edge in their card on purpose. Contrast is WCAG AA throughout.
+- **Self-hosted assets.** Newsreader, Inter, IBM Plex Sans and Mono, Lucide icons and the integration marks ship with the site.
+- **Browser checks.** Run `node tests/product.cjs` against a disposable local instance on port 8356 with
+  Playwright and Chrome installed. The test covers layout, source selection, the sample answers,
+  account creation, login, logout, sample import and a real query. Rebuild both sample files from the
+  same example rows with `python scripts/build_sample.py` on Python 3.11 or newer.
 
 ## What it does
 
@@ -440,8 +444,11 @@ web/              vanilla JS modules, no build step: app.js (signed-in app), lan
 [Apache License 2.0](LICENSE). It matches Superlinked SIE's licence, and its explicit patent grant suits a tool that
 companies run on their own data.
 
-Bundled assets keep their own licences: IBM Plex fonts under the SIL Open Font License 1.1
-(`web/fonts/LICENSE-IBM-Plex-OFL.txt`) and Lucide icons under the ISC licence (`web/icons/LICENSE-lucide.txt`).
+Newsreader, Inter and IBM Plex use the SIL Open Font License 1.1. Their license files ship in `web/fonts/`.
+Lucide icons use the ISC licence (`web/icons/LICENSE-lucide.txt`). The PostgreSQL mark comes from
+[Devicon 2.16.0](https://github.com/devicons/devicon/tree/v2.16.0/icons/postgresql) under MIT.
+The remaining third-party marks use paths from [Simple Icons 15.22.0](https://github.com/simple-icons/simple-icons/tree/15.22.0)
+with local fills. The accompanying licenses are in `web/icons/sources/`. Each trademark belongs to its owner.
 
 Third-party data used in the demo and evals keeps its own terms: OurAirports (public domain), OpenFlights (Open
 Database License), Inside Airbnb (CC BY 4.0), World Bank indicators (CC BY 4.0), and the public ECB (Frankfurter),

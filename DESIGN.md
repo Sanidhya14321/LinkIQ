@@ -16,7 +16,8 @@ theme, paper on ink in the dark theme.
 
 ## Modes
 
-- Landing: Persuade. Display type, one committed composition, real evidence.
+- The [public homepage](docs/product-page.md) uses Newsreader and Inter on warm paper with sage accents.
+  Its animated sales examples are scoped to the signed-out page in `web/product.css`.
 - App: Operate. One family, fixed rem scale, standard controls, density where data lives.
 
 ## Themes
@@ -27,7 +28,7 @@ never name a theme and never hold a raw colour.
 - **System** (default): follows `prefers-color-scheme`.
 - **Light / Dark**: pinned with `<html data-theme="light|dark">`, stored in `localStorage["linkiq:theme"]`.
 - `web/theme-init.js` is a blocking script in `<head>` that applies the stored choice before first paint (no flash).
-  `web/theme.js` owns the System / Light / Dark switch (in the rail footer and the landing header) and the
+  `web/theme.js` owns the System / Light / Dark switch (in the rail footer and the public footer) and the
   `theme-color` meta. The command palette (⌘K) has "Theme: …" commands.
 - Dark is designed, not inverted: surfaces get lighter as they rise (paper 16.5% → surface 20.5% → dialog 24% L),
   the rail sits darker than the page, shadows are deeper but borders carry the edges, state colours are lighter and
@@ -67,14 +68,11 @@ focus and links only. State colours appear only where they carry meaning, always
 Ratios are used where they set a real relationship, not as decoration.
 
 - **Type (φ):** 16px × √φ per step, so every second step is ×φ: 12 / 13 / 14 (UI) / **16** (body) / 20.4 / 25.9 /
-  32.9 / 41.9 / 67.8. Page titles 25.9, the empty Ask title 32.9, the landing display clamps 41.9 to 67.8.
+  32.9 / 41.9 / 67.8. Page titles 25.9, the empty Ask title 32.9.
 - **Line height (φ):** reading text (answers, landing copy, steps) 1.618; UI 1.5; headings 1.236 (2/φ).
 - **Space (φ):** Fibonacci steps `--s-1…--s-8` = 3, 5, 8, 13, 21, 34, 55, 89px; each ≈ the previous × φ.
-- **Layout (φ):** Overview's sources : checklist and the landing hero's copy : sign-up are 1.618 : 1 (`.grid2.golden`,
-  `.hero`).
-- **Layout (silver):** the landing evidence section's argument : specimen is 1 : √2 (`.two.silver`); ledger rows'
-  heading : text is 1 : 2.414 (δs = 1 + √2).
-- **Shape (√2):** radii 4 / 6 / 8 / 11 / 16px, each about ×√2 (controls 6, surfaces 11, dialogs and the sign-up card 16).
+- The overview uses a 1.618 to 1 ratio for sources and the checklist (`.grid2.golden`).
+- **Shape (√2):** radii 4 / 6 / 8 / 11 / 16px, each about ×√2 (controls 6, surfaces 11, dialogs 16).
 - Controls: 28 / 34 / 42px heights (small, default, large).
 
 ## Type
@@ -200,8 +198,9 @@ the content on a phone). Elsewhere the right measure is pass/fail, and the floor
 
 ## Motion
 
-150–200ms ease-out on state changes only. Answer arrival fades and lifts 4px once. `prefers-reduced-motion` turns it
-all off. Switching theme is instant.
+The workspace uses 150–200ms ease-out for state changes. Answer arrival fades and lifts 4px once. `prefers-reduced-motion` turns it
+all off. Switching theme is instant. The public page also offers a pause control and plays the calculation
+when it comes into view. See [Interactive walkthrough](docs/product-page.md#interactive-walkthrough).
 
 ## Bans (from Impeccable's craft floor and Anthropic's frontend-design skill)
 

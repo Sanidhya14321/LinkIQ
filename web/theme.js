@@ -5,6 +5,7 @@ import { icon } from "./icons.js";
 const KEY = "linkiq:theme";
 const MODES = [["system", "monitor", "Match the system"], ["light", "sun", "Light"], ["dark", "moon", "Dark"]];
 const META = {light: "#faf7f1", dark: "#0d1518"};
+const PRODUCT_META = {light: "#fafaf7", dark: "#151715"};
 const media = matchMedia("(prefers-color-scheme: dark)");
 
 export const theme = () => { const t = localStorage.getItem(KEY); return t === "light" || t === "dark" ? t : "system"; };
@@ -18,7 +19,7 @@ export function setTheme(mode) {
 function apply() {
   const t = theme();
   if (t === "system") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", META[resolved()]);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", (document.body?.classList.contains("land") ? PRODUCT_META : META)[resolved()]);
   document.querySelectorAll(".themesw button").forEach(b => {
     const on = b.dataset.themeSet === t; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
 }
