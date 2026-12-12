@@ -68,6 +68,10 @@ STOP = {"the", "a", "an", "of", "in", "for", "by", "per", "and", "or", "to", "wh
 SYN = {w: {"total", "amount", "revenue", "sale", "sales"} for w in ("revenue", "sale", "spend", "income", "turnover", "earning", "billing", "money")}
 SYN.update({"payout": {"payout", "paid", "amount"}, "paid": {"payout", "paid", "amount"}, "cost": {"cost", "price", "amount"},
             "price": {"price", "unit_price"}, "gdp": {"gdp"}, "population": {"population", "pop"}})
+# A negation right before a stored value: "not in Rock", "except for Brazil", "other than the USA", "non-Rock"
+NEGATED = re.compile(r"(?:\b(?:not|except(?:\s+for)?|excluding|other\s+than|besides|apart\s+from|aside\s+from)\s+"
+                     r"(?:(?:in|from|of|the|including|for)\s+)*|\bnon-?\s*)$")
+NEGATION_WORDS = {"not", "except", "excluding", "other", "besides", "apart", "aside", "non"}
 VERB_MEASURE = {"spent": "spend", "spends": "spend", "spending": "spend", "earned": "earning", "earns": "earning", "earn": "earning",
                 "brings": "revenue", "generates": "revenue", "generated": "revenue", "paid": "spend", "pays": "spend"}
 MONEY_STEMS = {"revenue", "sale", "spend", "spent", "income", "turnover", "earning", "money", "amount", "billing", "value", "cost", "paid"}
@@ -337,6 +341,10 @@ class Planner:
             newest = {(f["table"], f["column"]) for f in found if str(f["value"]).lower() in latest.lower()}
             replaced = [str(f["value"]) for f in found if (f["table"], f["column"]) in newest and str(f["value"]).lower() not in latest.lower()]
             found = [f for f in found if (f["table"], f["column"]) not in newest or str(f["value"]).lower() in latest.lower()]
+        for f in found:  # "not in Rock", "except Brazil", "other than Germany", "non-Rock": the value is excluded
+            m = isinstance(f["value"], str) and re.search(rf"(?<![a-z0-9]){re.escape(f['value'].lower())}(?![a-z0-9])", q)
+            if m and NEGATED.search(q[:m.start()]):
+                f["negated"] = True
         merged: dict[tuple, dict] = {}
         for f in found:  # "Brazil and Germany" on one column -> IN
             k = (f["table"], f["column"])
@@ -346,6 +354,9 @@ class Planner:
             else:
                 merged[k] = dict(f)
         found = list(merged.values())
+        for f in found:
+            if f.pop("negated", False) and f["op"] == "=":
+                f["op"] = "!="  # several excluded values on one column stay unplaced ("not" is asked back)
         for y in YEAR.findall(question):
             found.append({"table": None, "column": None, "op": "year", "value": int(y)})
         if found:
@@ -904,12 +915,18 @@ class Planner:
                 except Denied:
                     pass
         vocab = {root(x) for t in tables for x in t.split(".", 1)[-1].split("_") if x}
+        entities = set()  # what a row of the base table is: in class_data, keyed by student_name, a row is a student
+        for c in sch.tables.get(base, {}):
+            bits = c.lower().split("_")
+            if len(bits) == 2 and bits[1] in ("name", "id", "key", "code", "no", "number") and bits[0]:
+                entities.add(root(bits[0]))
         if any(m.get("op") == "count" for m in plan.get("metrics") or []):
-            # Counting rows counts what a row is: in class_data, keyed by student_name, a row is a student.
-            for c in sch.tables.get(base, {}):
-                bits = c.lower().split("_")
-                if len(bits) == 2 and bits[1] in ("name", "id", "key", "code", "no", "number") and bits[0]:
-                    vocab.add(root(bits[0]))
+            vocab |= entities  # counting rows counts what a row is
+        elif plan.get("metrics") and entities:
+            # a total over the rows says whose: "the population in 2020 of the countries", "revenue across all customers"
+            for m in re.finditer(r"\b(?:of|for|across|among)\s+(?:the\s+|all\s+(?:the\s+)?|these\s+|those\s+)([a-z]+)", question.lower()):
+                if root(m.group(1)) in entities:
+                    vocab.add(root(m.group(1)))
         types = meta.get("types", {})
         for t, c in cols:
             vocab |= {root(x) for x in c.lower().split("_") if x}
@@ -948,6 +965,8 @@ class Planner:
         summed = any(m.get("op") in ("sum", "avg", "min", "max") and m.get("column") not in (None, "*")
                      for m in plan.get("metrics") or [])
         said_roots = {root(w) for p in said for w in tokens(p)}
+        if any(f.get("op") == "!=" for f in plan.get("filters") or []):
+            said_roots |= NEGATION_WORDS  # "not", "except": placed by the excluded value's filter
         abbrevs = {x.lower() for _, c in cols for x in c.split("_") if x}
         out = []
         for w in tokens(question):
@@ -977,6 +996,13 @@ class Planner:
                 if not any(_like(root(x), v) for x in w.split() for v in vocab) and w not in out:
                     out.append(w)
         return out
+
+    @staticmethod
+    def _names_filter(words_: list[str], plan: dict | None) -> bool:
+        """Does an unplaced word name a column the plan filters on ("countries" -> country_name)? Then the model was
+        close (a retry can group instead of inventing values); otherwise ("long" -> milliseconds) retrying can't help."""
+        cols = {root(p) for f in (plan or {}).get("filters") or [] for p in str(f.get("column") or "").split(".")[-1].split("_") if p}
+        return any(_like(root(w), c) for w in words_ for c in cols)
 
     @staticmethod
     def define_ask(meta: dict, question: str, words_: list[str], table: str | None) -> tuple[str, dict]:
@@ -1231,6 +1257,8 @@ class Planner:
                 problem = exc.message
                 res.trace.append({"step": "plan rejected", "how": f"small LLM attempt {attempt + 1}", "result": exc.message[:200],
                                   "ms": round((time.perf_counter() - started) * 1000)})
+                if exc.code == "ungrounded" and flagged and not self._names_filter(flagged, plan):
+                    break  # it invented a value for a word nothing places ("long" -> 300000): asked back either way
         if flagged:  # F27: a qualifier nothing could place: ask what it means, never answer without it
             return self._ask_define(meta, text, flagged, home or (tables[0] if tables else None), res)
         res.clarify = "I couldn't work out how to answer that from this data, so I won't guess. Name what to measure and how to break it down (for example “revenue by country”), or try one of these:"
@@ -1364,6 +1392,8 @@ class Planner:
                 problem = exc.message
                 res.trace.append({"step": "plan rejected", "how": f"small LLM attempt {attempt + 1}", "result": exc.message[:200],
                                   "ms": round((time.perf_counter() - started) * 1000)})
+                if exc.code == "ungrounded" and flagged and not self._names_filter(flagged, plan):
+                    break  # it invented a value for a word nothing places ("long" -> 300000): asked back either way
         if flagged:
             return self._ask_define(meta, text, flagged, home or (tables[0] if tables else None), res)
         names = ", ".join(f"“{p}”" for _, p, _ in terms)

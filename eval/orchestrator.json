@@ -1,19 +1,19 @@
 {
   "summary": {
-    "when": "2026-12-12 12:05",
+    "when": "2026-12-12 13:38",
     "cases": 29,
     "right": 29,
     "asked": 0,
     "wrong": 0,
     "checks_passed": 4,
     "checks": 4,
-    "credits_per_cross_source_answer": 32.4,
+    "credits_per_cross_source_answer": 32.1,
     "groups": {
       "F26 base": {
         "right": 12,
         "asked": 0,
         "wrong": 0,
-        "credits_per_answer": 33.9
+        "credits_per_answer": 33.4
       },
       "unnamed": {
         "right": 3,
@@ -43,10 +43,10 @@
         "right": 5,
         "asked": 0,
         "wrong": 0,
-        "credits_per_answer": 5.8
+        "credits_per_answer": 5.2
       }
     },
-    "median_ms": 881
+    "median_ms": 860
   },
   "results": [
     {
@@ -70,7 +70,7 @@
           "call": null,
           "rows": 21,
           "model": "rules (no LLM call)",
-          "ms": 5682
+          "ms": 5644
         },
         {
           "id": "s2",
@@ -80,7 +80,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 1270
+          "ms": 905
         }
       ],
       "combine": {
@@ -95,15 +95,15 @@
         "from": "USD",
         "to": "EUR"
       },
-      "ms": 5689,
-      "credits": 9.0,
+      "ms": 5648,
+      "credits": 8.0,
       "sie_calls": 7,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 441
+          "ms": 412
         },
         {
           "step": "orchestrate",
@@ -127,13 +127,13 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201crevenue by ship country\u201d \u2014 rules (no LLM call)",
           "result": "21 rows",
-          "ms": 5682
+          "ms": 5644
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 1270
+          "ms": 905
         },
         {
           "step": "combine",
@@ -164,7 +164,7 @@
           "call": null,
           "rows": 21,
           "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 30
+          "ms": 40
         },
         {
           "id": "s2",
@@ -174,7 +174,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 817
+          "ms": 431
         }
       ],
       "combine": {
@@ -189,7 +189,7 @@
         "from": "USD",
         "to": "GBP"
       },
-      "ms": 822,
+      "ms": 438,
       "credits": 3.0,
       "sie_calls": 2,
       "trace": [
@@ -197,7 +197,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 439
+          "ms": 746
         },
         {
           "step": "orchestrate",
@@ -221,13 +221,13 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201ctotal freight by ship country\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
           "result": "21 rows",
-          "ms": 30
+          "ms": 40
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to GBP\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 817
+          "ms": 431
         },
         {
           "step": "combine",
@@ -258,7 +258,7 @@
           "call": null,
           "rows": 3,
           "model": "rules (no LLM call)",
-          "ms": 1972
+          "ms": 1492
         },
         {
           "id": "s2",
@@ -268,7 +268,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 1427
+          "ms": 2154
         }
       ],
       "combine": {
@@ -283,15 +283,15 @@
         "from": "USD",
         "to": "JPY"
       },
-      "ms": 3378,
-      "credits": 70.0,
+      "ms": 3575,
+      "credits": 69.0,
       "sie_calls": 7,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 410
+          "ms": 416
         },
         {
           "step": "orchestrate",
@@ -303,7 +303,7 @@
           "step": "decompose",
           "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
           "result": "2 steps, convert s1 s2: s1 Northwind: \u201ctotal revenue by year\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to JPY\u201d",
-          "ms": 1398
+          "ms": 1417
         },
         {
           "step": "validate",
@@ -315,13 +315,13 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201ctotal revenue by year\u201d \u2014 rules (no LLM call)",
           "result": "3 rows",
-          "ms": 1972
+          "ms": 1492
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to JPY\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 1427
+          "ms": 2154
         },
         {
           "step": "combine",
@@ -352,7 +352,7 @@
           "call": null,
           "rows": 8,
           "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 36
+          "ms": 38
         },
         {
           "id": "s2",
@@ -362,7 +362,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 873
+          "ms": 397
         }
       ],
       "combine": {
@@ -377,7 +377,7 @@
         "from": "USD",
         "to": "CHF"
       },
-      "ms": 881,
+      "ms": 403,
       "credits": 3.0,
       "sie_calls": 2,
       "trace": [
@@ -385,7 +385,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 443
+          "ms": 419
         },
         {
           "step": "orchestrate",
@@ -409,13 +409,13 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201caverage unit price of products by category\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
           "result": "8 rows",
-          "ms": 36
+          "ms": 38
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to CHF\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 873
+          "ms": 397
         },
         {
           "step": "combine",
@@ -445,7 +445,7 @@
           "call": null,
           "rows": 830,
           "model": "small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "ms": 3578
+          "ms": 2980
         },
         {
           "id": "s2",
@@ -455,7 +455,7 @@
           "call": null,
           "rows": 265,
           "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 71
+          "ms": 66
         }
       ],
       "combine": {
@@ -472,15 +472,15 @@
           "USA \u2192 United States (by meaning (0.91))"
         ]
       },
-      "ms": 8384,
-      "credits": 115.0,
+      "ms": 10397,
+      "credits": 114.0,
       "sie_calls": 8,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 414
+          "ms": 465
         },
         {
           "step": "orchestrate",
@@ -492,7 +492,7 @@
           "step": "decompose",
           "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
           "result": "2 steps, filter s2 s1: s1 Northwind: \u201clist ship countries\u201d; s2 World Bank: \u201cpopulation in 2020\u201d",
-          "ms": 1405
+          "ms": 1372
         },
         {
           "step": "validate",
@@ -504,25 +504,25 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201clist ship countries\u201d \u2014 small LLM on SIE (Qwen/Qwen3.5-4B)",
           "result": "830 rows",
-          "ms": 3578
+          "ms": 2980
         },
         {
           "step": "s2 \u00b7 World Bank",
           "how": "\u201cpopulation in 2020\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
           "result": "265 rows",
-          "ms": 71
+          "ms": 66
         },
         {
           "step": "match",
           "how": "SIE encode (BAAI/bge-m3): mutual best, \u2265 0.85",
           "result": "USA \u2192 United States",
-          "ms": 3393
+          "ms": 6037
         },
         {
           "step": "combine",
           "how": "filter World Bank.country_name with Northwind.ship_country; matched Venezuela \u2192 Venezuela, RB (same name), UK \u2192 United Kingdom (initials), USA \u2192 United States (by meaning (0.91)) (Python, over the rows)",
           "result": "21 rows",
-          "ms": 3395
+          "ms": 6039
         }
       ]
     },
@@ -546,7 +546,7 @@
           "call": null,
           "rows": 29,
           "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 46
+          "ms": 41
         },
         {
           "id": "s2",
@@ -556,7 +556,7 @@
           "call": null,
           "rows": 265,
           "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 46
+          "ms": 44
         }
       ],
       "combine": {
@@ -572,7 +572,7 @@
           "USA \u2192 United States (by meaning (0.91))"
         ]
       },
-      "ms": 1737,
+      "ms": 1757,
       "credits": 63.0,
       "sie_calls": 3,
       "trace": [
@@ -580,7 +580,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 474
+          "ms": 810
         },
         {
           "step": "orchestrate",
@@ -592,7 +592,7 @@
           "step": "decompose",
           "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
           "result": "2 steps, filter s2 s1: s1 Northwind: \u201clist supplier countries\u201d; s2 World Bank: \u201cpopulation in 2015 by country\u201d",
-          "ms": 1348
+          "ms": 1355
         },
         {
           "step": "validate",
@@ -604,25 +604,25 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201clist supplier countries\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
           "result": "29 rows",
-          "ms": 46
+          "ms": 41
         },
         {
           "step": "s2 \u00b7 World Bank",
           "how": "\u201cpopulation in 2015 by country\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
           "result": "265 rows",
-          "ms": 46
+          "ms": 44
         },
         {
           "step": "match",
           "how": "SIE encode (BAAI/bge-m3): mutual best, \u2265 0.85",
           "result": "USA \u2192 United States",
-          "ms": 334
+          "ms": 348
         },
         {
           "step": "combine",
           "how": "filter World Bank.country_name with Northwind.country; matched UK \u2192 United Kingdom (initials), USA \u2192 United States (by meaning (0.91)) (Python, over the rows)",
           "result": "16 rows",
-          "ms": 338
+          "ms": 353
         }
       ]
     },
@@ -693,14 +693,14 @@
         ]
       },
       "ms": 56,
-      "credits": 2.0,
+      "credits": 1.0,
       "sie_calls": 1,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 417
+          "ms": 493
         },
         {
           "step": "orchestrate",
@@ -765,7 +765,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 407
+          "ms": 438
         },
         {
           "step": "orchestrate",
@@ -786,7 +786,7 @@
       },
       "steps": [],
       "combine": null,
-      "ms": 1662,
+      "ms": 1343,
       "credits": 64.0,
       "sie_calls": 2,
       "trace": [
@@ -794,7 +794,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 405
+          "ms": 504
         },
         {
           "step": "orchestrate",
@@ -806,7 +806,7 @@
           "step": "decompose",
           "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
           "result": "2 steps, convert s1 s2: s1 Northwind: \u201ctotal revenue\u201d; s2 ECB exchange rates: \u201clatest exchange rate\u201d",
-          "ms": 1311
+          "ms": 1341
         }
       ]
     },
@@ -821,7 +821,7 @@
       },
       "steps": [],
       "combine": null,
-      "ms": 7582,
+      "ms": 7552,
       "credits": 242.0,
       "sie_calls": 13,
       "trace": [
@@ -829,7 +829,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 404
+          "ms": 525
         },
         {
           "step": "orchestrate",
@@ -841,7 +841,7 @@
           "step": "decompose",
           "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
           "result": "2 steps, filter s2 s1: s1 Northwind: \u201clist shipper countries\u201d; s2 World Bank: \u201cpopulation by country\u201d",
-          "ms": 1424
+          "ms": 1410
         },
         {
           "step": "validate",
@@ -853,7 +853,7 @@
           "step": "decompose",
           "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
           "result": "2 steps, filter s2 s1: s1 Northwind: \u201clist ship countries\u201d; s2 World Bank: \u201cpopulation of country\u201d",
-          "ms": 1437
+          "ms": 1429
         },
         {
           "step": "validate",
@@ -890,7 +890,7 @@
           "call": null,
           "rows": 21,
           "model": "rules (no LLM call)",
-          "ms": 1097
+          "ms": 1236
         },
         {
           "id": "s2",
@@ -900,7 +900,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 833
+          "ms": 436
         }
       ],
       "combine": {
@@ -915,7 +915,7 @@
         "from": "EUR",
         "to": "USD"
       },
-      "ms": 1102,
+      "ms": 1242,
       "credits": 6.0,
       "sie_calls": 5,
       "trace": [
@@ -947,19 +947,19 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201crevenue by ship country\u201d \u2014 rules (no LLM call)",
           "result": "21 rows",
-          "ms": 1097
+          "ms": 1236
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from EUR to USD\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 833
+          "ms": 436
         },
         {
           "step": "combine",
           "how": "convert total_revenue from EUR to USD at 1.082 (ECB exchange rates) (Python, over the rows)",
           "result": "21 rows",
-          "ms": 1
+          "ms": 0
         }
       ]
     },
@@ -974,7 +974,7 @@
       },
       "steps": [],
       "combine": null,
-      "ms": 0,
+      "ms": 1,
       "credits": 2.0,
       "sie_calls": 1,
       "trace": [
@@ -982,7 +982,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "controversial: PII",
-          "ms": 409
+          "ms": 764
         },
         {
           "step": "orchestrate",
@@ -1013,7 +1013,7 @@
           "call": null,
           "rows": 21,
           "model": "rules (no LLM call)",
-          "ms": 823
+          "ms": 838
         },
         {
           "id": "s2",
@@ -1023,7 +1023,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 433
+          "ms": 406
         }
       ],
       "combine": {
@@ -1038,7 +1038,7 @@
         "from": "USD",
         "to": "EUR"
       },
-      "ms": 835,
+      "ms": 852,
       "credits": 11.0,
       "sie_calls": 7,
       "trace": [
@@ -1046,7 +1046,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 405
+          "ms": 437
         },
         {
           "step": "orchestrate",
@@ -1076,13 +1076,13 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201crevenue by ship country\u201d \u2014 rules (no LLM call)",
           "result": "21 rows",
-          "ms": 823
+          "ms": 838
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 433
+          "ms": 406
         },
         {
           "step": "combine",
@@ -1103,7 +1103,7 @@
       },
       "steps": [],
       "combine": null,
-      "ms": 3,
+      "ms": 7,
       "credits": 5.0,
       "sie_calls": 3,
       "trace": [
@@ -1111,7 +1111,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 450
+          "ms": 415
         },
         {
           "step": "orchestrate",
@@ -1132,7 +1132,7 @@
       },
       "steps": [],
       "combine": null,
-      "ms": 8,
+      "ms": 7,
       "credits": 5.0,
       "sie_calls": 3,
       "trace": [
@@ -1140,7 +1140,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 401
+          "ms": 417
         },
         {
           "step": "orchestrate",
@@ -1198,7 +1198,7 @@
           "call": null,
           "rows": 21,
           "model": "rules (no LLM call)",
-          "ms": 1530
+          "ms": 1712
         },
         {
           "id": "s2",
@@ -1208,7 +1208,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 453
+          "ms": 508
         },
         {
           "id": "s3",
@@ -1218,7 +1218,7 @@
           "call": null,
           "rows": 265,
           "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 49
+          "ms": 50
         }
       ],
       "combine": {
@@ -1233,7 +1233,7 @@
         "from": "USD",
         "to": "EUR"
       },
-      "ms": 3368,
+      "ms": 3562,
       "credits": 81.0,
       "sie_calls": 7,
       "trace": [
@@ -1241,7 +1241,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 398
+          "ms": 449
         },
         {
           "step": "orchestrate",
@@ -1253,7 +1253,7 @@
           "step": "decompose",
           "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
           "result": "3 steps, join s1 s3 then convert s2: s1 Northwind: \u201ctotal revenue by ship country\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to EUR\u201d; s3 World Bank: \u201cpopulation by country in 2020\u201d",
-          "ms": 1827
+          "ms": 1839
         },
         {
           "step": "repair",
@@ -1271,19 +1271,19 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201ctotal revenue by ship country\u201d \u2014 rules (no LLM call)",
           "result": "21 rows",
-          "ms": 1530
+          "ms": 1712
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 453
+          "ms": 508
         },
         {
           "step": "s3 \u00b7 World Bank",
           "how": "\u201cpopulation by country in 2020\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
           "result": "265 rows",
-          "ms": 49
+          "ms": 50
         },
         {
           "step": "combine 1",
@@ -1326,7 +1326,7 @@
           "call": null,
           "rows": 5,
           "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 18
+          "ms": 16
         },
         {
           "id": "s2",
@@ -1336,7 +1336,7 @@
           "call": "GET https://api.frankfurter.dev/v1/2022-12-17",
           "rows": 1,
           "model": "small LLM on SIE (Qwen/Qwen3.5-4B) chose Get rates for a past date",
-          "ms": 3634
+          "ms": 3109
         },
         {
           "id": "s3",
@@ -1346,7 +1346,7 @@
           "call": null,
           "rows": 1,
           "model": "small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "ms": 3879
+          "ms": 3022
         }
       ],
       "combine": {
@@ -1361,7 +1361,7 @@
         "from": "USD",
         "to": "EUR"
       },
-      "ms": 10254,
+      "ms": 8908,
       "credits": 241.0,
       "sie_calls": 14,
       "trace": [
@@ -1369,7 +1369,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 403
+          "ms": 453
         },
         {
           "step": "orchestrate",
@@ -1393,7 +1393,7 @@
           "step": "decompose",
           "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
           "result": "2 steps, join s1 s2: s1 Tickets: \u201ctotal amount by country\u201d; s2 Tickets: \u201copened date of ticket 50\u201d",
-          "ms": 1357
+          "ms": 1339
         },
         {
           "step": "validate",
@@ -1405,7 +1405,7 @@
           "step": "decompose",
           "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
           "result": "2 steps, convert s1 s2: s1 Tickets: \u201ctotal amount by country\u201d; s2 ECB exchange rates: \u201cexchange rate on the opened date of ticket 50\u201d",
-          "ms": 1377
+          "ms": 1433
         },
         {
           "step": "repair",
@@ -1423,19 +1423,19 @@
           "step": "s1 \u00b7 Tickets",
           "how": "\u201ctotal amount by country\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
           "result": "5 rows",
-          "ms": 18
+          "ms": 16
         },
         {
           "step": "s3 \u00b7 Tickets",
           "how": "\u201copened date of ticket 50\u201d \u2014 small LLM on SIE (Qwen/Qwen3.5-4B)",
           "result": "1 rows",
-          "ms": 3879
+          "ms": 3022
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201cexchange rate on the date\u201d \u2014 small LLM on SIE (Qwen/Qwen3.5-4B) chose Get rates for a past date",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/2022-12-17",
-          "ms": 3634
+          "ms": 3109
         },
         {
           "step": "combine",
@@ -1466,7 +1466,7 @@
           "call": null,
           "rows": 21,
           "model": "rules (no LLM call)",
-          "ms": 1121
+          "ms": 784
         },
         {
           "id": "s2",
@@ -1476,7 +1476,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 1369
+          "ms": 1045
         }
       ],
       "combine": {
@@ -1491,7 +1491,7 @@
         "from": "USD",
         "to": "EUR"
       },
-      "ms": 1376,
+      "ms": 1052,
       "credits": 5.0,
       "sie_calls": 4,
       "trace": [
@@ -1499,7 +1499,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 400
+          "ms": 432
         },
         {
           "step": "orchestrate",
@@ -1523,13 +1523,13 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201crevenue by ship country\u201d \u2014 rules (no LLM call)",
           "result": "21 rows",
-          "ms": 1121
+          "ms": 784
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 1369
+          "ms": 1045
         },
         {
           "step": "combine",
@@ -1560,7 +1560,7 @@
           "call": null,
           "rows": 21,
           "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 34
+          "ms": 37
         },
         {
           "id": "s2",
@@ -1570,7 +1570,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 391
+          "ms": 518
         }
       ],
       "combine": {
@@ -1585,7 +1585,7 @@
         "from": "USD",
         "to": "JPY"
       },
-      "ms": 398,
+      "ms": 525,
       "credits": 3.0,
       "sie_calls": 2,
       "trace": [
@@ -1593,7 +1593,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 406
+          "ms": 474
         },
         {
           "step": "orchestrate",
@@ -1623,13 +1623,13 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201ctotal freight by ship country\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
           "result": "21 rows",
-          "ms": 34
+          "ms": 37
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to JPY\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 391
+          "ms": 518
         },
         {
           "step": "combine",
@@ -1660,7 +1660,7 @@
           "call": null,
           "rows": 3,
           "model": "rules (no LLM call)",
-          "ms": 1669
+          "ms": 1585
         },
         {
           "id": "s2",
@@ -1670,7 +1670,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 490
+          "ms": 429
         }
       ],
       "combine": {
@@ -1685,7 +1685,7 @@
         "from": "USD",
         "to": "GBP"
       },
-      "ms": 1677,
+      "ms": 1592,
       "credits": 7.0,
       "sie_calls": 6,
       "trace": [
@@ -1693,7 +1693,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 400
+          "ms": 469
         },
         {
           "step": "orchestrate",
@@ -1723,13 +1723,13 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201crevenue by year\u201d \u2014 rules (no LLM call)",
           "result": "3 rows",
-          "ms": 1669
+          "ms": 1585
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to GBP\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 490
+          "ms": 429
         },
         {
           "step": "combine",
@@ -1760,7 +1760,7 @@
           "call": null,
           "rows": 5,
           "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 12
+          "ms": 11
         },
         {
           "id": "s2",
@@ -1770,7 +1770,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 414
+          "ms": 429
         }
       ],
       "combine": {
@@ -1785,7 +1785,7 @@
         "from": "USD",
         "to": "EUR"
       },
-      "ms": 420,
+      "ms": 434,
       "credits": 3.0,
       "sie_calls": 2,
       "trace": [
@@ -1793,7 +1793,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 457
+          "ms": 444
         },
         {
           "step": "orchestrate",
@@ -1829,13 +1829,13 @@
           "step": "s1 \u00b7 Tickets",
           "how": "\u201ctotal amount by country\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
           "result": "5 rows",
-          "ms": 12
+          "ms": 11
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 414
+          "ms": 429
         },
         {
           "step": "combine",
@@ -1866,7 +1866,7 @@
           "call": null,
           "rows": 5,
           "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 7
+          "ms": 8
         },
         {
           "id": "s2",
@@ -1876,7 +1876,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 362
+          "ms": 493
         }
       ],
       "combine": {
@@ -1891,7 +1891,7 @@
         "from": "USD",
         "to": "CHF"
       },
-      "ms": 364,
+      "ms": 496,
       "credits": 3.0,
       "sie_calls": 2,
       "trace": [
@@ -1899,7 +1899,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 513
+          "ms": 412
         },
         {
           "step": "orchestrate",
@@ -1935,13 +1935,13 @@
           "step": "s1 \u00b7 Tickets",
           "how": "\u201ctotal amount by country\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
           "result": "5 rows",
-          "ms": 7
+          "ms": 8
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to CHF\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 362
+          "ms": 493
         },
         {
           "step": "combine",
@@ -1970,7 +1970,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 451
+          "ms": 591
         },
         {
           "step": "orchestrate",
@@ -1999,7 +1999,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 419
+          "ms": 424
         },
         {
           "step": "orchestrate",
@@ -2030,7 +2030,7 @@
           "call": null,
           "rows": 21,
           "model": "rules (no LLM call)",
-          "ms": 811
+          "ms": 874
         },
         {
           "id": "s2",
@@ -2040,7 +2040,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 457
+          "ms": 479
         }
       ],
       "combine": {
@@ -2055,7 +2055,7 @@
         "from": "USD",
         "to": "EUR"
       },
-      "ms": 817,
+      "ms": 879,
       "credits": 4.0,
       "sie_calls": 4,
       "trace": [
@@ -2063,7 +2063,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 437
+          "ms": 416
         },
         {
           "step": "orchestrate",
@@ -2087,13 +2087,13 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201crevenue by ship country\u201d \u2014 rules (no LLM call)",
           "result": "21 rows",
-          "ms": 811
+          "ms": 874
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 457
+          "ms": 479
         },
         {
           "step": "combine",
@@ -2124,7 +2124,7 @@
           "call": null,
           "rows": 1,
           "model": "rules (no LLM call)",
-          "ms": 1582
+          "ms": 1626
         },
         {
           "id": "s2",
@@ -2134,7 +2134,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 531
+          "ms": 434
         }
       ],
       "combine": {
@@ -2149,15 +2149,15 @@
         "from": "USD",
         "to": "EUR"
       },
-      "ms": 1588,
-      "credits": 7.0,
+      "ms": 1633,
+      "credits": 6.0,
       "sie_calls": 6,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 479
+          "ms": 552
         },
         {
           "step": "follow-up",
@@ -2175,13 +2175,13 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201crevenue by ship country for Germany\u201d \u2014 rules (no LLM call)",
           "result": "1 rows",
-          "ms": 1582
+          "ms": 1626
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 531
+          "ms": 434
         },
         {
           "step": "combine",
@@ -2212,7 +2212,7 @@
           "call": null,
           "rows": 1,
           "model": "rules (no LLM call)",
-          "ms": 951
+          "ms": 853
         },
         {
           "id": "s2",
@@ -2222,7 +2222,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 442
+          "ms": 468
         }
       ],
       "combine": {
@@ -2237,7 +2237,7 @@
         "from": "USD",
         "to": "GBP"
       },
-      "ms": 956,
+      "ms": 860,
       "credits": 5.0,
       "sie_calls": 4,
       "trace": [
@@ -2245,7 +2245,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 457
+          "ms": 418
         },
         {
           "step": "follow-up",
@@ -2263,13 +2263,13 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201crevenue by ship country for Germany\u201d \u2014 rules (no LLM call)",
           "result": "1 rows",
-          "ms": 951
+          "ms": 853
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to GBP\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 442
+          "ms": 468
         },
         {
           "step": "combine",
@@ -2300,7 +2300,7 @@
           "call": null,
           "rows": 3,
           "model": "rules (no LLM call)",
-          "ms": 1577
+          "ms": 1753
         },
         {
           "id": "s2",
@@ -2310,7 +2310,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 472
+          "ms": 512
         }
       ],
       "combine": {
@@ -2325,15 +2325,15 @@
         "from": "USD",
         "to": "GBP"
       },
-      "ms": 1583,
-      "credits": 7.0,
+      "ms": 1758,
+      "credits": 6.0,
       "sie_calls": 6,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 413
+          "ms": 863
         },
         {
           "step": "follow-up",
@@ -2351,13 +2351,13 @@
           "step": "s1 \u00b7 Northwind",
           "how": "\u201crevenue by year for Germany\u201d \u2014 rules (no LLM call)",
           "result": "3 rows",
-          "ms": 1577
+          "ms": 1753
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from USD to GBP\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 472
+          "ms": 512
         },
         {
           "step": "combine",
@@ -2386,7 +2386,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 400
+          "ms": 419
         }
       ]
     }

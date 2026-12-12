@@ -238,7 +238,6 @@ def test_comparison_on_a_three_word_column():
     ("how many big customers per country", "big"),
     ("total revenue by billing country since 2023", "since"),
     ("median invoice total by billing country", "median"),
-    ("how many tracks not in Rock", "not"),
 ])
 def test_an_unplaced_qualifier_asks_back(question, word):
     res = Planner(NoSIE()).plan("w", META, question, [], [])
@@ -505,3 +504,50 @@ def test_a_word_after_a_value_describes_it():
     assert [f["value"] for f in found] == ["Heavy Metal"] and trace[-1]["described"] == ["music"]
     assert [f["value"] for f in p.filters(_music_meta(), ["public.track"], "tracks in the Music playlist", [], use_sie=False)] == ["Music"]
     assert not p.filters(_music_meta(), ["public.track"], "revenue by music style", [], use_sie=False)
+
+
+def _bare_planner():
+    from linkiq.planner import Planner
+
+    class Off:
+        def safe(self, *a, **k):
+            return k.get("default")
+    p = Planner.__new__(Planner)
+    p.sie, p._values, p._value_jobs = Off(), {}, {}
+    return p
+
+
+@pytest.mark.parametrize("q", ["how many tracks not in Rock", "how many tracks except Rock", "number of tracks other than Rock",
+                               "count of non-Rock tracks"])
+def test_a_negated_value_is_excluded(q):
+    filters = _bare_planner().filters(_music_meta(), ["public.track"], q, [], use_sie=False)
+    assert [(f["op"], f["value"]) for f in filters] == [("!=", "Rock")]
+
+
+def test_two_excluded_values_on_one_column_are_not_guessed():
+    meta = _music_meta()
+    meta["values"]["public.genre"]["name"].append("Jazz")
+    filters = _bare_planner().filters(meta, ["public.track"], "tracks not in Rock or Jazz", [], use_sie=False)
+    assert filters and all(f["op"] != "!=" for f in filters)
+    assert _bare_planner().filters(meta, ["public.track"], "tracks in Rock, not Jazz", [], use_sie=False)  # not merged
+
+
+def test_not_in_a_value_is_answered_with_the_value_excluded():
+    res = Planner(NoSIE()).plan("w", META, "how many tracks not in Rock", [], [])
+    assert res.plan and {"column": "public.genre.name", "op": "!=", "value": "Rock"} in res.plan["filters"], res.clarify
+    assert Planner(NoSIE()).plan("w", META, "how many tracks not bought by anyone", [], []).plan is None  # nothing to exclude
+
+
+def test_a_retry_is_skipped_only_when_the_invented_filter_has_nothing_to_do_with_the_word():
+    long_ = {"filters": [{"column": "milliseconds", "op": ">=", "value": 300000}]}
+    countries = {"filters": [{"column": "country_name", "op": "in", "value": ["Brazil"]}]}
+    assert not Planner._names_filter(["long"], long_) and Planner._names_filter(["countries"], countries)
+
+
+def test_a_total_of_the_rows_entity_places_the_entity_word():
+    meta = {"tables": {"public.population": COLS(("country_name", "text"), ("year", "integer"), ("population", "bigint"))},
+            "pii": {}, "fks": [], "values": {}, "rows": {}, "shared": ["public.population"]}
+    plan = {"table": "public.population", "metrics": [{"op": "sum", "column": "population", "as": "population"}],
+            "group_by": [], "filters": [{"column": "year", "op": "=", "value": 2020}]}
+    assert Planner.loose_words(meta, "population in 2020 of the countries", plan) == []
+    assert Planner.loose_words(meta, "population in 2020 of big countries", plan) == ["big", "countries"]

@@ -69,7 +69,10 @@ CASES = {
         ("how many recent invoices per billing country", None, "ask"),
         ("total revenue by billing country since 2023", None, "ask"),
         ("median invoice total by billing country", None, "ask"),
-        ("how many tracks not in Rock", None, "ask"),
+        # a value after "not", "except", "other than" is excluded; a negation with no value to exclude is still asked
+        ("how many tracks not in Rock", "select count(*) from track t join genre g using(genre_id) where g.name <> 'Rock'", "rows"),
+        ("revenue by billing country except USA", "select billing_country, sum(total) from invoice where billing_country <> 'USA' group by 1 order by 2 desc", "rows"),
+        ("how many tracks not bought by anyone", None, "ask"),
     ],
     "worldbank": [
         ("top 5 countries by population in 2020", "select country_name, sum(population) from population where year=2020 group by 1 order by 2 desc limit 5", "rows"),
