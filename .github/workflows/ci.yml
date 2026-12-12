@@ -1,4 +1,4 @@
-name: ci
+name: LinkIQ CI
 
 on:
   push:
@@ -11,17 +11,30 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - name: Install (locked)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
         run: uv sync --locked --extra dev --python 3.12
       - name: Lint
-        run: uv run --no-sync ruff check linkiq scripts tests
-      - name: Unit tests (no database, SIE or network)
+        run: uv run --no-sync ruff check linkiq scripts tests deploy
+      - name: Unit tests including chat commands and deployment checks
         run: uv run --no-sync pytest -q tests
-      - name: Web app parses
-        run: node --check web/app.js && node --check web/narrate.js
+      - name: Check all browser modules
+        run: |
+          for file in web/*.js tests/product.cjs; do node --check "$file"; done
+      - name: Exercise signup, sample queries and workspace navigation
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.52.0
+          export LINKIQ_STATE="$(mktemp -d)"
+          .venv/bin/python -m uvicorn linkiq.app:app --host 127.0.0.1 --port 8356 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl -fsS --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:8356/ -o /dev/null
+          PLAYWRIGHT=playwright-core node tests/product.cjs

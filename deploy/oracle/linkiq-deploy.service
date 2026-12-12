@@ -1,0 +1,16 @@
+[Unit]
+Description=Install the latest successful LinkIQ main release
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/
+ExecStart=/opt/linkiq/.venv/bin/python -I /usr/local/libexec/linkiq-deliver.py
+StateDirectory=linkiq-delivery
+StateDirectoryMode=0700
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes
+Nice=10
+TimeoutStartSec=12min

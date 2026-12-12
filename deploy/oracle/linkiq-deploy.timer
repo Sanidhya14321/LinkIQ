@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for tested LinkIQ releases every three minutes
+
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=3min
+AccuracySec=10s
+Unit=linkiq-deploy.service
+
+[Install]
+WantedBy=timers.target

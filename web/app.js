@@ -10,6 +10,7 @@ import { $, $$, api, esc, human, plural, toast, modal, confirmDialog, promptDial
 
 const S = { me: null, ws: localStorage.getItem("linkiq:ws"), view: localStorage.getItem("linkiq:view") || "home", conv: null, thread: [], convs: [],
             busy: false, askSeq: 0, threadVersion: 0, askFocus: false, announce: "", style: localStorage.getItem("linkiq:answerStyle") || "text", suggestions: [], wsInfo: null, prefill: "" };
+const hostedDemo = !!$("meta[name=linkiq-demo]");
 const KIND = { database: ["database", "Database"], dataset: ["layers", "Dataset"], system: ["plug-zap", "System"] };
 
 /** Run an action; on failure show why, run `onError` (to undo a spinner) and send a signed-out person to sign in. */
@@ -20,7 +21,7 @@ async function boot() {
   const invite = (location.hash.match(/^#invite=(liq_(?:inv|org|ally|key)_[\w-]+)/) || [])[1];
   if (invite) sessionStorage.setItem("linkiq:invite", invite);
   try { S.me = await api("GET", "/api/me"); } catch { S.me = null; }
-  if (!S.me) return renderLanding(location.hash === "#login" ? "login" : "signup", () => { S.view = "home"; boot(); });
+  if (!S.me) return renderLanding(() => { clearThread(); S.view = "home"; S.prefill = ""; boot(); });
   document.body.classList.remove("land");
   const code = sessionStorage.getItem("linkiq:invite");
   if (code) {
@@ -50,7 +51,7 @@ async function loadWorkspace() {
     api("GET", `/api/workspaces/${ws}/suggestions`).then(s => {
       if (S.ws !== ws) return;
       S.suggestions = s;
-      if (S.view === "ask" && !S.thread.length && document.activeElement?.id !== "qi") viewAsk();
+      if (S.view === "ask" && !S.thread.length && document.activeElement?.id !== "qi" && !$("#qi")?.value) viewAsk();
     }).catch(() => {});
   } else S.convs = [];
 }
@@ -72,9 +73,7 @@ function go(view, {push = true} = {}) {
 }
 function focusPage() { if (S.view !== "ask") requestAnimationFrame(() => $("#view h1")?.focus({preventScroll: true})); window.scrollTo(0, 0); }
 window.addEventListener("popstate", () => { const v = routeView(); if (S.me && v && TITLES[v] && v !== S.view) go(v, {push: false}); });
-// Signed-out deep links and Back/Forward between #login and #signup should show the matching form, not leave the
-// previous mode mounted. In-app auth links still switch locally without a reload.
-window.addEventListener("hashchange", () => { if (!S.me && /^#(login|signup)$/.test(location.hash)) boot(); });
+// The signed-out page handles login, signup and history changes in its own account dialog.
 async function switchTo(ws, view) { S.ws = ws; clearThread();
   if (ws) { S.space = spaceOf(S.me.workspaces.find(w => w.id === ws)).id; localStorage.setItem("linkiq:space", S.space); } await loadWorkspace(); if (view) { S.view = view; if (view === "ask") S.askFocus = true; } render();
   requestAnimationFrame(() => { if (view) { if (view !== "ask") $("#view h1")?.focus({preventScroll: true}); } else $("#ws")?.focus({preventScroll: true}); }); }
@@ -261,6 +260,12 @@ function cardPager(selector, {size = 12, label = "items", singular = label.repla
 // ---------------------------------------------------------------- overview and onboarding
 function welcome() {
   $("#view").innerHTML = `${head("Connect your first source", "LinkIQ answers from what you connect. Start with a database or with a system your company already runs.")}
+    <div class="card" style="margin-bottom:16px">
+      <h2>${icon("table",18)} Try the sample sales data</h2>
+      <p class="muted" style="margin:6px 0 14px">Add the eight example rows from the homepage to your own workspace. Ask about products, revenue and regions.</p>
+      <button id="loadsample" class="primary">${icon("plus",16)} Use sample data</button>
+      <span id="sample-status" role="status"></span>
+    </div>
     <div class="grid2">
       <div class="card"><h2>${icon("database", 18)} A PostgreSQL database</h2>
         <p class="muted" style="margin:6px 0 14px">Paste a read-only URL. LinkIQ lists the tables the login can read, withholds personal columns and profiles values so “Brazil” finds <code>billing_country</code>.</p>
@@ -269,11 +274,27 @@ function welcome() {
         <p class="muted" style="margin:6px 0 14px">An MCP server, a REST API with an OpenAPI spec or a GraphQL service. Read-only tools switch on; tools that change data wait for your review.</p>
         <button id="gosys">Connect a system</button></div>
     </div>
-    <p class="muted small">Or start from a file: <button class="link small" id="gofile">import a CSV, Excel or JSON file, a link or a Google Sheet</button>, or <button class="link small" id="golite">connect a SQLite, DuckDB or Parquet file</button>.</p>
-    <div class="note small">${icon("info", 16)}<span>Trying it locally? <code>make travel-data</code> loads Wayfare's real data, then connect <code>postgresql://flights_reader@127.0.0.1:55432/flights</code>.</span></div>`;
+    <p class="muted small">Or start from a file: ${S.me.datasets_enabled ? '<button class="link small" id="gofile">import a CSV, Excel or JSON file, a link or a Google Sheet</button>, or ' : ''}<button class="link small" id="golite">connect a SQLite, DuckDB or Parquet file</button>.</p>
+    <div class="note small">${icon("info", 16)}<span>${hostedDemo ? "This public demo uses Superlinked SIE Cloud. Use sample or non-sensitive data only." : 'Trying it locally? <code>make travel-data</code> loads Wayfare’s real data, then connect <code>postgresql://flights_reader@127.0.0.1:55432/flights</code>.'}</span></div>`;
   $("#go").onclick = () => connectDialog("db");
   $("#gosys").onclick = () => connectDialog("sys");
-  $("#gofile").onclick = () => connectDialog("file");
+  if ($("#gofile")) $("#gofile").onclick = () => connectDialog("file");
+  $("#loadsample").onclick = async ({currentTarget: button}) => {
+    const status = $("#sample-status");
+    button.disabled = true;
+    status.innerHTML = spinner("Preparing your sample workspace…");
+    await guard(async () => {
+      const file = await fetch("/static/sample-sales.sqlite");
+      if (!file.ok) throw new Error("Could not load the sample. Please try again.");
+      const r = await api("POST", "/api/sqlite", {
+        label: "Sample sales", filename: "sample-sales.sqlite", content: await fileB64(await file.blob())
+      });
+      if (!button.isConnected) return;
+      S.me = await api("GET", "/api/me");
+      S.prefill = "Total revenue by region";
+      await switchTo(r.id, "ask");
+    }, () => { button.disabled = false; status.textContent = ""; });
+  };
   $("#golite").onclick = () => connectDialog("lite");
 }
 
@@ -344,7 +365,7 @@ function connectDialog(tab = "db") {
     <div data-pane="lite" role="tabpanel" id="pane-lite" aria-labelledby="tab-lite" ${tab === "lite" ? "" : "hidden"}><h2>Connect a database file</h2>
       <p>A <b>SQLite</b> or <b>DuckDB</b> file, or <b>Parquet</b> files (one table each, joined by their <code>…_id</code> columns). LinkIQ keeps its own copy, opens it read-only and withholds personal columns, like any database. Views are read as tables.</p>
       <form id="qf"><label for="ql">Name</label><input id="ql" name="label" placeholder="Flights" required autocomplete="off">
-      <label for="qfile">File <span class="faint">(.sqlite, .db, .duckdb, or several .parquet; up to 200 MB)</span></label><input type="file" id="qfile" multiple accept=".sqlite,.sqlite3,.db,.duckdb,.parquet,application/vnd.sqlite3,application/x-sqlite3">
+      <label for="qfile">File <span class="faint">(.sqlite, .db, .duckdb, or several .parquet; up to ${hostedDemo ? 10 : 200} MB)</span></label><input type="file" id="qfile" multiple accept=".sqlite,.sqlite3,.db,.duckdb,.parquet,application/vnd.sqlite3,application/x-sqlite3">
       <label for="qu">Or a public URL</label><input id="qu" name="url" placeholder="https://example.com/data.sqlite" autocomplete="off" spellcheck="false">
       <p class="hint">${icon("lock", 13)} The copy is removed with the source. Upload a new version, or refresh one from a URL, on its Data page: members and row rules stay.</p>
       <div class="foot"><button class="primary" type="submit">Connect</button><button type="button" data-close>Cancel</button><span id="qs" class="row"></span></div></form></div>
@@ -358,6 +379,7 @@ function connectDialog(tab = "db") {
       <p class="hint">${icon("lock", 13)} Use a login that can only read. The URL is encrypted at rest and never shown again.</p>
       <div class="foot"><button class="primary" type="submit">Connect</button><button type="button" data-close>Cancel</button><span id="cs" class="row"></span></div></form></div>`,
     bg => {
+      if (!S.me.datasets_enabled) $("#tab-file", bg).hidden = true;
       bg.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
         bg.querySelectorAll("[data-tab]").forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-selected", String(x === b)); });
         bg.querySelectorAll("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== b.dataset.tab);

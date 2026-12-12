@@ -123,15 +123,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .answer-viz .chart-head p { font-size: var(--t-xs); }
 .answer-viz .chart-empty { min-height: 110px; }
 
-/* Landing and guide use the same surfaces and measures. */
-.land { --lmax: 1200px; }
-.land .wrap { padding-left: 32px; padding-right: 32px; }
-.hero { gap: 55px; }
-.hero h1 { max-width: 15ch; }
-.authcard { border-radius: 14px; box-shadow: 0 1px 2px var(--shade), 0 12px 32px var(--shade); }
-.results-wrap { margin-top: var(--s-6); border: 0; border-radius: 0; background: transparent; max-height: none; }
-.results { min-width: 620px; margin-top: 0; }
-.land section.band { padding-top: 72px; padding-bottom: 72px; }
+/* Guide */
 .guidewrap { grid-template-columns: 210px minmax(0, 1fr); }
 .card.guide { line-height: var(--lh-body); }
 
@@ -157,8 +149,6 @@ tbody tr:last-child td { border-bottom: 0; }
   .analytics-secondary .card { margin-bottom: 16px; }
   .cardhead { padding: 16px 16px 12px; }
   .cardpad { padding-left: 16px; padding-right: 16px; }
-  .land .wrap { padding-left: 24px; padding-right: 24px; }
-  .land section.band { padding-top: 55px; padding-bottom: 55px; }
   .chart-card { padding: 16px; }
   .donut-wrap { grid-template-columns: minmax(130px, 0.85fr) minmax(130px, 1.15fr); gap: 12px; }
   .threadbar { justify-content: flex-start; }
@@ -204,18 +194,6 @@ tbody tr:last-child td { border-bottom: 0; }
   .pager .pgnav button { min-width: 28px; padding: 0 8px; }
   .pager .pgnav > span { font-size: var(--t-xs); }
   .pager .pgsize { gap: 6px; }
-  .land .wrap { padding-left: 20px; padding-right: 20px; }
-  .land header.bar { height: 60px; gap: 12px; }
-  .land header.bar nav { gap: 12px; }
-  .hero { padding-top: 34px; gap: 34px; }
-  .hero h1 { font-size: clamp(2.55rem, 12vw, 3.25rem); line-height: 1.03; }
-  .hero .lede { font-size: 1.0625rem; }
-  .hero .promises { gap: 14px; font-size: var(--t-ui); }
-  .authcard { padding: 20px; }
-  .results { min-width: 560px; }
-  .pipeline { grid-template-columns: 1fr; }
-  .pipeline > div { border-left: 0; border-top: 1px solid var(--rail-3); min-height: 0; }
-  .land footer .row { align-items: flex-start; flex-direction: column; }
   .guidepage { padding: 16px; }
   .guidetop { padding: 12px 16px; flex-wrap: wrap; }
 }
