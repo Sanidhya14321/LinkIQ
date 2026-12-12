@@ -28,7 +28,7 @@ from .auth import Denied, Who, require
 log = logging.getLogger("linkiq.mcp_tools")
 
 FIXED = {"workspaces", "describe", "ask", "ask_anything", "export_answer", "search", "find_columns", "match_values", "suggest_questions", "saved_tools",
-         "run_saved_tool", "system_tools", "call_system_tool", "refresh_tools"}
+         "run_saved_tool", "system_tools", "call_system_tool", "refresh_tools", "report_wrong"}
 FILTER_OPS = ["=", "!=", ">", ">=", "<", "<=", "in", "contains", "year", "between"]
 MAX_ROWS = 200
 MAX_TOOLS = 120  # per person: keeps an AI client's tool list usable; the generic tools cover the rest
@@ -127,8 +127,10 @@ class McpTools:
             if not isinstance(schema, dict) or schema.get("type") not in (None, "object"):
                 schema = {"type": "object", "properties": {}}
             desc = (t.get("description") or t.get("title") or t["name"]).strip()
+            fix = t.get("fix") or {}
+            fixed = f" Corrected (version {fix['version']}): {fix.get('note') or 'tested defaults'}." if fix.get("version") else ""
             out.append({"name": f"{prefix}_{slug(t['name'], 40)}", "title": f"{info['label']}: {t.get('title') or t['name']}",
-                        "description": f"{desc[:400]} (from {info['label']}, read-only; personal data withheld or masked)",
+                        "description": f"{desc[:400]} (from {info['label']}, read-only; personal data withheld or masked){fixed}",
                         "input_schema": schema, "read_only": True, "workspace": w, "source": "system",
                         "target": {"kind": "system", "ws": w, "tool": t["name"]}})
         return out
@@ -188,6 +190,34 @@ class McpTools:
         if target["kind"] == "system":
             return self.service.call_tool(who, ws, target["tool"], args)
         return self.service.run_plan(who, ws, table_plan(target, args))
+
+    def wrong(self, who: Who, name: str, args: dict | None, reason: str, expected: str | None = None,
+              category: str | None = None) -> dict:
+        """F29: a generated tool gave a wrong result. LinkIQ re-runs it (the result is never taken from the caller),
+        then proposes a tested fix; an owner applies it from the web app and the tool is regenerated as a new version."""
+        target = self.manifest(who)["_targets"].get(name)
+        require(target, 404, "no_tool", f"No generated tool called {name!r} for you.")
+        args = args or {}
+        require(isinstance(args, dict), 422, "invalid_input", "Inputs must be an object.")
+        ws, fixes = target["ws"], self.service.corrections
+        if target["kind"] == "system" or (target["kind"] == "saved" and "system_tool" in self._saved_plan(who, ws, target["slug"])):
+            if target["kind"] == "saved":
+                plan = self._saved_plan(who, ws, target["slug"])
+                tool, args = plan["system_tool"], plan.get("arguments") or {}
+            else:
+                tool = target["tool"]
+            got = self.service.call_tool(who, ws, tool, args)
+            before = {"tool": tool, "arguments": got["tool"]["arguments"], "columns": got["columns"], "rows": got["rows"][:20]}
+            return fixes.propose_call(who, ws, None, before, reason, expected, category)
+        plan = self._saved_plan(who, ws, target["slug"]) if target["kind"] == "saved" else table_plan(target, args)
+        got = self.service.run_plan(who, ws, plan)
+        return fixes._propose_plan(who, ws, target.get("question") or name.replace("_", " "), plan, got, reason, expected,
+                                   category, False)
+
+    def _saved_plan(self, who: Who, ws: str, slug_: str) -> dict:
+        tool = next((t for t in self.service.saved_tools(who, ws) if t["slug"] == slug_), None)
+        require(tool, 404, "no_tool", "No saved tool with that name here.")
+        return tool["plan"]
 
 
 def table_plan(target: dict, args: dict) -> dict:

@@ -7,14 +7,14 @@
       "check": "warm-up loads every model",
       "ok": true,
       "evidence": {
-        "embed": 356,
-        "sparse": 338,
-        "rerank": 514,
-        "entities": 428,
-        "classify": 337,
-        "pii": 373,
-        "slots": 405,
-        "guard": 402
+        "embed": 339,
+        "sparse": 325,
+        "rerank": 416,
+        "entities": 363,
+        "classify": 325,
+        "pii": 362,
+        "slots": 357,
+        "guard": 470
       }
     },
     {
@@ -26,7 +26,7 @@
         "rows": 5259,
         "encoded": 5259,
         "removed": 0,
-        "seconds": 232.3,
+        "seconds": 88.5,
         "sparse": true
       }
     },
@@ -39,7 +39,7 @@
         "rows": 5259,
         "encoded": 0,
         "removed": 0,
-        "seconds": 0.1,
+        "seconds": 0.0,
         "sparse": true
       }
     },
@@ -51,7 +51,7 @@
         "top": "artist: AC/DC",
         "matched_by": "both",
         "lexical": "sparse (SIE)",
-        "ms": 1192
+        "ms": 1005
       }
     },
     {
@@ -62,7 +62,7 @@
         "top": "track: Love Don't Mean a Thing \u00b7 D.Coverdale/G.Hughes/Glenn ",
         "matched_by": "meaning",
         "lexical": "sparse (SIE)",
-        "ms": 1214
+        "ms": 1135
       }
     },
     {
@@ -95,8 +95,8 @@
       "check": "same question reuses the plan",
       "ok": true,
       "evidence": {
-        "first": "rules 59423ms",
-        "again": "memory 1212ms"
+        "first": "rules 2968ms",
+        "again": "memory 1313ms"
       }
     },
     {
@@ -112,7 +112,7 @@
       "evidence": {
         "planner": "slots",
         "plan": [
-          "GLiNER2 slots on SIE heard a breakdown: \u201chow many tracks by genre\u201d, then rules"
+          "GLiNER2 slots on SIE, read as \u201chow many tracks by genre\u201d, then rules"
         ]
       }
     },
@@ -246,8 +246,8 @@
       "ok": true,
       "evidence": {
         "understood_as": "What are the top 5 music genres by income?",
-        "same_rows_as_english": true,
-        "kind": "answer"
+        "same_rows_as_english": false,
+        "kind": "clarify"
       }
     },
     {
@@ -304,7 +304,7 @@
       "feature": "F13",
       "check": "multilingual: answers equal the English ones",
       "ok": true,
-      "evidence": "9/10"
+      "evidence": "8/10"
     },
     {
       "feature": "F11",
@@ -430,10 +430,10 @@
         "available": 55,
         "latency_keys": [
           "extract",
+          "chat",
           "encode",
           "sparse",
-          "score",
-          "guard"
+          "score"
         ]
       }
     }

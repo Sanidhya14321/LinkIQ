@@ -450,6 +450,7 @@ function turnHtml(t, i) {
           : `<button class="small" data-csv="${i}">${icon("download", 14)}Download CSV</button>`}
         ${t.tool || t.steps ? "" : `<button class="small" data-good="${i}" title="Mark as right: reused for this question and given to the small LLM as an example">${icon(t.helpful ? "circle-check" : "thumbs-up", 14)}${t.helpful ? "Marked helpful" : "Helpful"}</button>
         <button class="small" data-insight="${i}" title="One sentence from the small LLM, shown only if every number in it is in these rows">${icon("sparkle", 14)}Takeaway</button>`}
+        ${t.turn && !t.steps ? `<button class="small" data-wrong="${i}" title="Say what is wrong: LinkIQ proposes a fix with one small-LLM call on Superlinked SIE, tests it, and an owner applies it">${icon("flag", 14)}Wrong?</button>` : ""}
       </div>
       ${t.insight ? `<div class="insight">${icon("circle-check", 16)}<span>${esc(t.insight)} <span class="small">· every number checked against the rows</span></span></div>` : ""}`;
   } else if (kind === "confirm") {
@@ -526,6 +527,7 @@ function viewAsk() {
     await api("POST", `/api/workspaces/${t.workspace || S.ws}/feedback`, {question: t.interpreted || t.question, plan: t.plan, helpful: true});
     t.helpful = true; toast("Thanks. LinkIQ will reuse this plan and learn from it."); viewAsk();
   }));
+  $$("[data-wrong]").forEach(b => b.onclick = () => reportWrong(S.thread[+b.dataset.wrong]));
   $$("[data-insight]").forEach(b => b.onclick = () => guard(async () => {
     const t = S.thread[+b.dataset.insight]; b.disabled = true; b.innerHTML = spinner("Checking numbers");
     const r = await api("POST", `/api/workspaces/${t.workspace || S.ws}/insight`, {question: t.interpreted || t.question, plan: t.plan});
@@ -598,6 +600,60 @@ function saveTool(t) {
       const plan = t.plan || {system_tool: t.tool.name, arguments: t.tool.arguments || {}};
       const r = await api("POST", `/api/workspaces/${t.workspace || S.ws}/tools`, {name: $("#sn", bg).value, question: t.interpreted || t.question, plan});
       bg.remove(); toast(`Saved “${r.name}”. It's in Saved tools and available over MCP.`); }); });
+}
+
+const FIX_KINDS = [["", "Choose one (optional)"], ["tool", "Wrong tool or endpoint"], ["input", "An input had the wrong value"],
+  ["filter", "A filter is missing or wrong"], ["measure", "Wrong number or measure"], ["field", "Wrong fields came back"], ["other", "Something else"]];
+
+/** F29: "this is wrong, because ..." -> a proposed fix, its tests and the result before and after; owners apply it. */
+function reportWrong(t) {
+  const owner = roleIn(t.workspace) === "owner";
+  modal(`<h2>What's wrong with this answer?</h2>
+    <p>Tell LinkIQ what's off. It proposes a fix with one small-LLM call on Superlinked SIE, then tests it: the fix must use only
+      values from the question or your words, must change the result, and must keep passing the ${t.tool ? "calls recorded when this system was connected" : "checks this source already passes"}.
+      ${owner ? "You can apply a fix that passes." : "An owner of this source decides whether to apply it."} Nothing changes until then.</p>
+    <form id="wf"><label for="wk">Kind of mistake</label><select id="wk" name="category">${FIX_KINDS.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
+      <label for="wr">Why is it wrong?</label><textarea id="wr" name="reason" rows="3" maxlength="500" required placeholder="${t.tool ? "e.g. it should convert from USD, not from EUR" : "e.g. revenue should only count 2013, not every year"}"></textarea>
+      <label for="we">The value you expected <span class="faint">(optional: a number or a word that should appear)</span></label><input id="we" name="expected" autocomplete="off">
+      <div class="foot"><button class="primary" type="submit">${icon("sparkle", 14)}Propose a fix</button><button type="button" data-close>Cancel</button></div></form>
+    <div id="wout" aria-live="polite"></div>`,
+    (bg, close) => $("#wf", bg).onsubmit = e => { e.preventDefault(); guard(async () => {
+      const f = Object.fromEntries(new FormData(e.target)), btn = $("button.primary", e.target);
+      btn.disabled = true; btn.innerHTML = spinner("Proposing and testing");
+      try {
+        const c = await api("POST", `/api/turns/${t.turn}/wrong`, {reason: f.reason, expected: f.expected || null, category: f.category || null});
+        $("#wout", bg).innerHTML = correctionHtml(c); wireCorrection(bg, c, close);
+      } finally { btn.disabled = false; btn.innerHTML = `${icon("sparkle", 14)}Propose again`; }
+    }); }, "wide");
+}
+
+const FIX_STATUS = {proposed: ["ok", "passed every test"], failed: ["bad", "didn't pass"], active: ["ok", "in use"],
+  superseded: ["", "replaced by a newer version"], rejected: ["", "rejected"], rolled_back: ["warn", "rolled back"]};
+
+function correctionHtml(c) {
+  const p = c.proposal, st = FIX_STATUS[c.status] || ["", c.status];
+  const change = !p ? "No fix was proposed." : p.plan ? "A corrected plan."
+    : `${esc(p.tool)} with ${esc(JSON.stringify(p.arguments))}${Object.keys(p.defaults || {}).length ? `; used by default from now on: ${esc(JSON.stringify(p.defaults))}` : ""}${p.columns?.length ? `; keeps ${p.columns.map(esc).join(", ")}` : ""}`;
+  const table = (r, label) => r?.columns?.length ? `<div><h4>${label}</h4>${tableHtml(r.columns, (r.rows || []).slice(0, 6))}</div>` : "";
+  return `<div class="well" style="margin-top:14px">
+    <div class="row"><h4 class="grow">${esc(c.reason)}${c.version ? ` · version ${c.version}` : ""}</h4><span class="pill ${st[0]}">${st[1]}</span></div>
+    <p>${change}${p?.note ? ` <span class="muted">(${esc(p.note)})</span>` : ""}</p>
+    ${p?.after?.sql ? codeBlock(p.after.sql, {label: "Copy SQL"}) : ""}
+    <ul class="checks">${(c.tests || []).map(x => `<li class="${x.ok ? "ok" : "bad"}">${icon(x.ok ? "circle-check" : "x", 14)} ${esc(x.test)}${x.detail != null ? ` <span class="faint">(${esc(Array.isArray(x.detail) ? x.detail.join(", ") : x.detail)})</span>` : ""}</li>`).join("")}</ul>
+    ${p?.after ? `<div class="grid2">${table(c.before, "Before")}${table(p.after, "After")}</div>` : ""}
+    <div class="actions">${c.can_apply ? `<button class="primary small" data-fix="apply">${icon("circle-check", 14)}Apply as the new version</button><button class="small" data-fix="reject">Reject</button>` : ""}
+      ${c.status === "active" && roleIn(c.ws) === "owner" ? `<button class="small" data-fix="rollback">${icon("refresh-cw", 14)}Roll back</button>` : ""}
+      ${c.status === "proposed" && !c.can_apply ? `<span class="small muted">Sent to the owners of this source.</span>` : ""}
+      ${c.status === "failed" ? `<span class="small muted">Nothing changed. Say more precisely what's wrong, or give the value you expected.</span>` : ""}</div></div>`;
+}
+
+function wireCorrection(root, c, done) {
+  $$("[data-fix]", root).forEach(b => b.onclick = () => guard(async () => {
+    const r = await api("POST", `/api/corrections/${c.id}/${b.dataset.fix}`);
+    toast({apply: `Applied as version ${r.version}. The tool and its MCP tool use it from now on.`, reject: "Rejected. Nothing changed.",
+      rollback: "Rolled back to the previous version."}[b.dataset.fix]);
+    done?.(r);
+  }));
 }
 
 function snapshot(t) {
@@ -729,7 +785,7 @@ function viewData() {
 }
 
 // ---------------------------------------------------------------- quality (F27: self-test, glossary, learned)
-const LEARNED_FROM = {selftest: "Self-test", choice: "Clarification choice", helpful: "Marked helpful", "saved tool": "Saved tool", answer: "Reused answer"};
+const LEARNED_FROM = {selftest: "Self-test", choice: "Clarification choice", helpful: "Marked helpful", "saved tool": "Saved tool", answer: "Reused answer", correction: "Applied correction"};
 const OUTCOME = {wrong: ["bad", "Wrong"], asked: ["warn", "Asked back"], error: ["warn", "Couldn't run"], right: ["ok", "Right"]};
 async function viewQuality() {
   const w = S.wsInfo; if (!w) return;
@@ -781,7 +837,9 @@ async function viewQuality() {
       ${learned.map(r => `<tr><td>${esc(r.question)}</td><td class="small">${esc(LEARNED_FROM[r.source] || r.source)}${r.learned_by ? ` · ${esc(r.learned_by)}` : ""}</td>
         <td class="num">${r.reused}</td><td class="small muted">${r.last_used ? when(r.last_used) : "–"}</td>
         <td style="text-align:right"><button class="small ghost danger" data-lrm="${r.id}" aria-label="Forget ${esc(r.question)}">${icon("trash-2", 14)}</button></td></tr>`).join("")
-        || `<tr><td colspan="5" class="muted">Nothing yet. Pick a reading when LinkIQ asks, or mark an answer helpful.</td></tr>`}</tbody></table></div>` : ""}`;
+        || `<tr><td colspan="5" class="muted">Nothing yet. Pick a reading when LinkIQ asks, mark an answer helpful, or apply a correction.</td></tr>`}</tbody></table></div>` : ""}
+    <div id="fixes"></div>`;
+  loadFixes(S.ws, viewQuality);
   $$("[data-askq]").forEach(b => b.onclick = () => { S.prefill = b.dataset.askq; go("ask"); });
   $("#rerun")?.addEventListener("click", () => guard(async () => { await api("POST", `/api/workspaces/${S.ws}/selftest`); toast("Self-test started."); viewQuality(); }));
   const putTerm = body => guard(async () => { await api("PUT", `/api/workspaces/${S.ws}/glossary`, body); viewQuality(); });
@@ -847,12 +905,14 @@ function viewSystem() {
     ${w.share ? `<div class="note">${icon("boxes", 16)}<span><b>Shared by ${esc(w.share.from)}</b> under a sharing agreement: only these read-only tools.${fixedText(w.share.fixed) ? ` LinkIQ always sends ${fixedText(w.share.fixed)}, whatever you ask for.` : ""}</span></div>` : ""}
     <div class="section"><h2>Tools</h2></div>
     ${w.tools.map((t, i) => `<div class="card toolcard"><div class="row"><h2 class="grow">${esc(t.title)} <span class="name">${esc(t.name)}</span></h2>
-      <span class="pill ${t.read_only ? "ok" : "warn"}">${t.read_only ? "read-only" : "may change data"}</span>
+      <span class="pill ${t.read_only ? "ok" : "warn"}">${t.read_only ? "read-only" : "may change data"}</span>${t.fix?.version ? ` <span class="pill ok" title="${esc(t.fix.note || "")}">corrected · version ${t.fix.version}</span>` : ""}
       ${owner ? `<label class="switch" title="${t.enabled ? "On: the team can use it" : "Off"}"><input type="checkbox" data-en="${i}" ${t.enabled ? "checked" : ""} aria-label="Enable ${esc(t.title)}">${t.enabled ? "On" : "Off"}</label>` : `<span class="pill">${t.enabled ? "on" : "off"}</span>`}
       ${t.enabled ? `<button class="small" data-try="${i}">${icon("play", 13)}Try</button>` : ""}</div>
       ${t.description ? `<p class="small muted" style="margin-top:6px;max-width:90ch">${esc(t.description)}</p>` : ""}<div id="try-${i}"></div></div>`).join("")}
+    <div id="fixes"></div>
     ${owner ? `<div class="card"><h2>Remove ${esc(w.label)}</h2><p class="small muted" style="margin:4px 0 12px">Removes the connection and its stored credentials from LinkIQ. The system isn't touched.</p><button class="danger" id="rm">${icon("trash-2", 14)}Remove ${esc(w.label)}</button></div>` : ""}`;
   $$("[data-view2]").forEach(b => b.onclick = () => go(b.dataset.view2));
+  loadFixes(S.ws, viewSystem);
   $("#rf")?.addEventListener("click", () => guard(async () => { const r = await api("POST", `/api/workspaces/${S.ws}/system/refresh`);
     toast(`${plural(r.tools.length, "tool")} read again.`); await loadWorkspace(); render(); }));
   $$("[data-en]").forEach(b => b.onchange = () => guard(async () => {
@@ -880,6 +940,19 @@ function viewSystem() {
   $("#rm")?.addEventListener("click", async () => { if (await confirmDialog({title: `Remove ${w.label}?`, body: `It is removed from LinkIQ for everyone in the workspace. ${w.kind === "dataset" ? "The dataset's tables are deleted." : w.kind === "system" ? "Stored credentials are deleted; the system isn't touched." : "Your database isn't touched."}`, action: `Remove ${w.label}`, danger: true})) guard(async () => {
     await api("DELETE", `/api/workspaces/${S.ws}`); S.conv = null; S.thread = []; S.me = await api("GET", "/api/me");
     S.ws = S.me.workspaces[0]?.id || null; await loadWorkspace(); go("home"); }); });
+}
+
+/** F29: corrections people proposed for this source (theirs, or all of them for owners) and the recorded test cases. */
+async function loadFixes(ws, again) {
+  const box = $("#fixes"); if (!box) return;
+  let r; try { r = await api("GET", `/api/workspaces/${ws}/corrections`); } catch { return; }
+  if (!r.corrections.length && !r.test_cases.length) return;
+  box.innerHTML = `<div class="section"><h2>Corrections and test cases</h2></div>
+    <p class="small muted" style="max-width:90ch">When someone marks an answer wrong and says why, LinkIQ proposes a fix with one small-LLM call on
+      Superlinked SIE and tests it. An owner applies a passing fix as the tool's next version; every version can be rolled back.
+      ${plural(r.test_cases.length, "test case")} recorded (calls made when the system was connected, and every applied fix).</p>
+    ${r.corrections.map(c => `<div data-c="${esc(c.id)}">${correctionHtml(c)}</div>`).join("")}`;
+  r.corrections.forEach(c => wireCorrection($(`[data-c="${c.id}"]`, box), c, async () => { await loadWorkspace(); again(); }));
 }
 
 // ---------------------------------------------------------------- datasets

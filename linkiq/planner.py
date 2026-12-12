@@ -1023,6 +1023,8 @@ class Planner:
             from .glossary import match
             if match(self.glossary(ws), text):
                 return None
+        if ws and self.memory and self.memory.corrected(ws, text):
+            return None  # F29: an owner applied a correction for this question: plan memory answers it
         trace: list = []
         qstems = {stem(w) for w in re.findall(r"[a-z0-9]+", text.lower())}
         named = [t for t in meta["shared"] if all(stem(x) in qstems for x in t.split(".", 1)[1].lower().split("_") if x)]

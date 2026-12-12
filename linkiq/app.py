@@ -239,6 +239,31 @@ def mcp_call(name: str, data: dict = JSON, w: Who = Depends(who)):
     return mcp_tools.call(w, name, args)
 
 
+@app.post("/api/mcp/tools/{name}/wrong")
+def mcp_wrong(name: str, data: dict = JSON, w: Who = Depends(who)):
+    """F29: a generated MCP tool gave a wrong result: propose a tested fix (an owner applies it in the web app)."""
+    args, reason, expected, category = body_of(data, "arguments", "reason", "expected", "category")
+    return mcp_tools.wrong(w, name, args, reason or "", expected or None, category or None)
+
+
+@app.post("/api/turns/{turn}/wrong")
+def turn_wrong(turn: str, data: dict = JSON, w: Who = Depends(who)):
+    """F29: this answer is wrong, because …: one small-LLM call proposes a fix, LinkIQ tests it, an owner applies it."""
+    reason, expected, category, apply_ = body_of(data, "reason", "expected", "category", "apply")
+    return service.corrections.propose(w, turn, reason or "", expected or None, category or None, bool(apply_))
+
+
+@app.get("/api/workspaces/{ws}/corrections")
+def corrections(ws: str, w: Who = Depends(who)):
+    return {"corrections": service.corrections.list(w, ws), "test_cases": service.corrections.cases(w, ws)}
+
+
+@app.post("/api/corrections/{cid}/{action}")
+def correction_action(cid: str, action: str, w: Who = Depends(who)):
+    require(action in ("apply", "reject", "rollback"), 404, "no_action", "Apply, reject or roll back a correction.")
+    return getattr(service.corrections, action)(w, cid)
+
+
 @app.get("/api/tokens")
 def tokens(w: Who = Depends(who)):
     return auth.tokens(w)
@@ -299,7 +324,9 @@ def workspace(ws: str, w: Who = Depends(who)):
 def connect_system(data: dict = JSON, w: Who = Depends(who)):
     label, kind, url, base_url, auth_, schema = body_of(data, "label", "kind", "url", "base_url", "auth", "schema")
     require(schema is None or isinstance(schema, str), 422, "invalid_schema", "Paste the schema as text.")
-    return service.systems.connect(w, label or "", kind or "", url or "", auth_, base_url or None, schema or None)
+    out = service.systems.connect(w, label or "", kind or "", url or "", auth_, base_url or None, schema or None)
+    service.corrections.capture(w, out["id"])  # F29: test cases for later corrections, recorded in the background
+    return out
 
 
 @app.post("/api/workspaces/{ws}/system/refresh")

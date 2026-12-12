@@ -1034,7 +1034,7 @@ def check_arguments(tool: dict, args) -> list[str]:
 
 
 def public(tool: dict) -> dict:
-    return {k: tool.get(k) for k in ("name", "title", "description", "input_schema", "read_only", "enabled")}
+    return {k: tool.get(k) for k in ("name", "title", "description", "input_schema", "read_only", "enabled", "fix")}
 
 
 def card(tool: dict) -> str:
@@ -1144,13 +1144,18 @@ class Systems:
         return public(tool)
 
     # --- calling ----------------------------------------------------------------------------------------------------
-    def call(self, who: Who, ws: str, name: str, args: dict | None, confirmed: bool = False) -> dict:
-        """Run one tool with checked arguments. Returns rows (personal data withheld or masked) and what ran."""
+    def call(self, who: Who, ws: str, name: str, args: dict | None, confirmed: bool = False, overlay: dict | None = None) -> dict:
+        """Run one tool with checked arguments. Returns rows (personal data withheld or masked) and what ran.
+        F29: the tool's applied correction (`tool["fix"]`: default inputs, fields to keep) is used on every call; a
+        correction being tested passes its own as `overlay` instead."""
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
         w, secret = self._system(ws)
         tool = next((t for t in w["meta"]["tools"] if t["name"] == name), None)
         require(tool and tool.get("enabled"), 404, "no_tool", "That tool isn't enabled for this system.")
         args = args if args is not None else {}
+        fix = overlay if overlay is not None else (tool.get("fix") or {})
+        if fix.get("defaults") and isinstance(args, dict):
+            args = {**{k: v for k, v in fix["defaults"].items() if k not in args}, **args}
         fixed: dict = {}
         from .query import Policy
         if isinstance(policy := who.scopes.get(ws), Policy):  # F25: another org's system, under its sharing agreement
@@ -1192,13 +1197,16 @@ class Systems:
             self.store.audit(ws, who.id, "system.call", "failed", tool=name, code=exc.code, via=who.via)
             raise
         columns, rows, capped = tabulate(data)
+        if fix.get("columns") and (keep := [c for c in columns if c in set(fix["columns"])]):
+            columns, rows = keep, [{c: r.get(c) for c in keep} for r in rows]
         columns, rows, withheld, masked = protect(self.sie, columns, rows)
         ms = round((time.perf_counter() - started) * 1000)
         self.store.audit(ws, who.id, "system.call", tool=name, read_only=tool["read_only"], inputs=sorted(args),
                          rows=len(rows), ms=ms, via=who.via, **({"fixed": sorted(fixed)} if fixed else {}))
         return {"columns": columns, "rows": rows, "capped": capped, "withheld_columns": withheld, "masked": masked,
                 "tool": {"name": name, "title": tool["title"], "arguments": args, "read_only": tool["read_only"],
-                         **({"fixed": fixed} if fixed else {})},
+                         **({"fixed": fixed} if fixed else {}),
+                         **({"version": fix["version"], "correction": fix.get("note")} if fix.get("version") else {})},
                 "call": ran, "call_ms": ms}
 
     # --- planning a question ------------------------------------------------------------------------------------------

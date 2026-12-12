@@ -9,7 +9,7 @@ export LINKIQ_SIE_API_KEY
 export DO_NOT_TRACK := 1
 export SIE_TELEMETRY_DISABLED := 1
 
-.PHONY: check-adapt check-alliance check-connectors check-orchestrator check-integration setup sie sie-gen dev test lint check-real check-features check-search check-mcp check-privacy check-systems check-northwind check-cloud check-mcp-tools check-real-world demo-db demo-system real-data northwind-db tour browser mcp clean
+.PHONY: demo check-adapt check-alliance check-connectors check-orchestrator check-integration setup sie sie-gen dev test lint check-real check-features check-search check-mcp check-privacy check-systems check-northwind check-cloud check-mcp-tools check-real-world demo-db demo-system real-data northwind-db tour browser mcp clean
 
 setup:            ## Python 3.12 venvs for the app (locked versions, uv.lock) and for the SIE server
 	uv sync -q --extra dev
@@ -26,6 +26,9 @@ dev:              ## the app on :$(PORT) (datasets in $(PG)/linkiq_datasets; sys
 
 check-alliance:   ## F25: three orgs on real data (Chinook + Northwind), sharing agreements on every path (needs make dev)
 	$(PY) -m scripts.check_alliance
+
+demo:             ## the demo account (demo@linkiq.local / linkiq-demo): real public data and live services, every feature proven (needs make dev)
+	$(PY) -m scripts.demo
 
 check-integration:  ## F23/F24: live HTTPS + plain-HTTP services through every feature (needs make dev with LINKIQ_SYSTEMS_HTTP_HOSTS=httpbin.org)
 	$(PY) -m scripts.check_integration

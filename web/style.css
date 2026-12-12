@@ -599,3 +599,8 @@ button.danger.solid:hover { background: color-mix(in oklch, var(--bad) 88%, var(
 .guidepage { max-width: 1120px; margin: 0 auto; padding: 24px; }
 @media (max-width: 860px) { .guidewrap { grid-template-columns: 1fr; } .guidetoc { position: static; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); } }
 
+/* F29 corrections: the tests a proposed fix ran */
+ul.checks { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 4px; font-size: 13px; }
+ul.checks li { display: flex; gap: 6px; align-items: baseline; }
+ul.checks li.ok svg { color: var(--ok, #2e7d32); }
+ul.checks li.bad svg { color: var(--bad, #c62828); }

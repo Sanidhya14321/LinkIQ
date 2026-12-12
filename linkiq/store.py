@@ -104,6 +104,16 @@ MIGRATIONS = [
          org TEXT, outcome TEXT NOT NULL, created REAL NOT NULL);
        CREATE TABLE IF NOT EXISTS org_domains (domain TEXT PRIMARY KEY, org TEXT NOT NULL, alliance TEXT,
          join_policy TEXT NOT NULL DEFAULT 'pending', managed INTEGER NOT NULL DEFAULT 0, added_by TEXT, created REAL NOT NULL);""",
+    # 7: corrections (F29). "Wrong, because …" -> a proposed fix (tool/inputs/defaults/fields, or a plan), its tests and
+    #    its decision; applied fixes are versions that can be rolled back (`previous` holds what they replaced).
+    #    test_cases: calls recorded when a system was connected, plus every applied fix; a new fix must keep passing them.
+    """CREATE TABLE IF NOT EXISTS corrections (id TEXT PRIMARY KEY, ws TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT,
+         question TEXT, reason TEXT NOT NULL, expected TEXT, before TEXT, proposal TEXT, tests TEXT, status TEXT NOT NULL,
+         version INTEGER, previous TEXT, created_by TEXT NOT NULL, created REAL NOT NULL, decided_by TEXT, decided REAL);
+       CREATE INDEX IF NOT EXISTS corrections_by_ws ON corrections (ws, created);
+       CREATE TABLE IF NOT EXISTS test_cases (id TEXT PRIMARY KEY, ws TEXT NOT NULL, tool TEXT, question TEXT,
+         arguments TEXT NOT NULL, expect TEXT NOT NULL, source TEXT NOT NULL, created REAL NOT NULL);
+       CREATE INDEX IF NOT EXISTS test_cases_by_ws ON test_cases (ws, tool);""",
 ]
 
 

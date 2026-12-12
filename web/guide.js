@@ -23,7 +23,8 @@ const SECTIONS = [
       <li><b>Ask.</b> Open <b>Ask</b> and type a question such as <q>revenue by country in 2023</q> or <q>top 5 genres
         by number of tracks</q>. Follow up with <q>only Germany</q>, <q>by year instead</q> or <q>top 3</q>.</li>
       <li><b>Check.</b> Open <b>Tool call that ran</b> (or <b>SQL that ran</b>) and <b>How LinkIQ answered</b> under any
-        answer. If it's right, press <b>Helpful</b> and LinkIQ reuses it for the same question.</li>
+        answer. If it's right, press <b>Helpful</b>. If it's wrong, press <b>Wrong?</b> and say why: LinkIQ proposes a
+        tested fix (see <a href="#corrections">Correct a wrong answer</a>).</li>
     </ol>`],
 
   ["connect", "Connect your data", "plug", `
@@ -40,7 +41,8 @@ const SECTIONS = [
     until an owner reviews them, and even then every call asks you to confirm first.</p>
     <p>Connect as many services as you like, from different teams or companies: LinkIQ keeps one list of every endpoint,
     routes each question to the right one, and can call several in one answer (see <a href="#everything">Ask every source
-    at once</a>).</p>
+    at once</a>). When it connects a service, LinkIQ also records a few read-only calls as <b>test cases</b>; corrections
+    must keep passing them.</p>
     <h3>Databases</h3>
     <ul>
       <li><b>PostgreSQL</b>: paste a URL such as <code>postgresql://reader@host:5432/sales</code>. Use a login that can
@@ -146,6 +148,24 @@ const SECTIONS = [
       <li><b>Learning</b>: answers marked <b>Helpful</b>, choices you make and saved tools become verified examples that
         guide later answers. The page shows who taught what.</li>
     </ul>`],
+
+  ["corrections", "Correct a wrong answer", "flag", `
+    <p>Under every answer, <b>Wrong?</b> opens a short form: what kind of mistake it is (wrong endpoint, wrong input, missing
+    filter, wrong number, wrong fields), why, and optionally the value you expected. Then:</p>
+    <ol class="steps">
+      <li><b>One small-LLM call</b> on ${SIE} proposes a fix. For a service: which endpoint, which inputs, inputs to use by
+        default from now on, which fields to keep. For a database: a corrected plan. The model never writes code or SQL.</li>
+      <li><b>LinkIQ tests it.</b> The tool must be read-only, inputs must fit its schema, and every value must come from
+        the question or your words. The fix must change the result (and contain the value you expected), and it must
+        keep passing the tool's test cases: calls recorded at connect, and every fix applied before.</li>
+      <li><b>You see before and after</b>, side by side, with every test that ran.</li>
+      <li><b>An owner applies it</b> as the tool's next version. The tool, the same question and the tool's generated MCP
+        tool for Claude and Cursor use it at once. Nothing changes until then, and nothing changes silently.</li>
+      <li><b>Roll back</b> any version from <b>Corrections and test cases</b> on the source's page (for a database, on
+        the Quality page).</li>
+    </ol>
+    <p>From Claude or Cursor, the <code>report_wrong</code> tool does the same: it re-runs the tool, proposes and tests a fix,
+    and leaves it for an owner to apply in the web app. A token can never apply a fix.</p>`],
 
   ["tools", "Saved tools", "bookmark", `
     <p>Press <b>Save as a tool</b> under an answer to keep it as a fixed, checked query the team can rerun with one click,

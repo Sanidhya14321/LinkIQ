@@ -36,6 +36,8 @@ class Service:
         self.glossary = Glossary(store)
         self.planner.glossary = self._terms
         self.selftest = SelfTest(store, workspaces, self.planner, self.memory, sie, self.glossary)
+        from .corrections import Corrections
+        self.corrections = Corrections(store, self)
 
     # --- ask ------------------------------------------------------------------------------------------------------
     @staticmethod
@@ -261,7 +263,14 @@ class Service:
             out |= {"kind": "refusal", "message": f"{m.group(1).capitalize()} is personal data, so LinkIQ withholds it from every answer."}
             out["trace"].append({"step": "guard", "how": "rule", "result": "personal data refused"})
         else:
-            p = self.systems.plan(w, question, out["trace"])
+            fixed = self.corrections.route(ws, question)
+            tool = next((t for t in w["meta"]["tools"] if fixed and t["name"] == fixed["tool"] and t.get("enabled") and t.get("read_only")), None)
+            if tool:  # F29: an owner applied a tested correction for this very question: its tool and inputs, no model call
+                out["trace"].append({"step": "plan", "how": "a correction an owner applied for this question (tested, no model call)",
+                                     "result": f"{tool['title']}: {fixed.get('note') or ''}"})
+                p = {"kind": "call", "tool": tool, "arguments": fixed["arguments"]}
+            else:
+                p = self.systems.plan(w, question, out["trace"])
             if p["kind"] == "call":
                 try:
                     out |= self._tool_answer(who, ws, w, p["tool"]["name"], p["arguments"], out["trace"])

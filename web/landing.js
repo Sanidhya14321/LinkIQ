@@ -66,6 +66,7 @@ export function renderLanding(mode, onAuthed) {
             <li>${icon("circle-check", 18)}<span><b>Every endpoint on one platform.</b> OpenAPI, MCP and GraphQL services next to Postgres, SQLite, Excel and Sheets.</span></li>
             <li>${icon("circle-check", 18)}<span><b>Inputs come from your question.</b> When LinkIQ would have to guess, it shows you the form instead.</span></li>
             <li>${icon("circle-check", 18)}<span><b>Read-only by design. Personal data <span class="redact">${icon("eye-off", 11)}withheld</span>.</b> Models never write SQL or calls; LinkIQ checks and builds them.</span></li>
+            <li>${icon("circle-check", 18)}<span><b>Wrong? Say why.</b> LinkIQ proposes a fix, tests it, and an owner applies it as a new version.</span></li>
           </ul>
         </div>
         <div id="authslot">${authForm(mode, invited)}</div>

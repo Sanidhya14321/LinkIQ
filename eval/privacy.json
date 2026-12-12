@@ -33,7 +33,7 @@
    "check": "masked values aren't stored in LinkIQ's own store",
    "ok": true,
    "evidence": {
-    "meta_bytes": 1189
+    "meta_bytes": 1184
    }
   },
   {
@@ -69,7 +69,7 @@
     "rows": 50,
     "encoded": 50,
     "removed": 0,
-    "seconds": 9.4,
+    "seconds": 3.9,
     "sparse": true
    }
   },
@@ -94,7 +94,7 @@
    "check": "link + invited email joins the workspace",
    "ok": true,
    "evidence": {
-    "workspace": "tickets_2",
+    "workspace": "tickets",
     "label": "Tickets",
     "role": "analyst"
    }
@@ -123,7 +123,7 @@
    "check": "health answers while a slow connect is running",
    "ok": true,
    "evidence": {
-    "health_ms": 282,
+    "health_ms": 6,
     "slow_connect_s": 8.0,
     "slow_status": 422
    }

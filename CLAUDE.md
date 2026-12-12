@@ -4,7 +4,7 @@ LinkIQ: ask PostgreSQL databases in plain English, merge datasets and prepare ML
 Superlinked SIE (local `sie-server`). Built for a hackathon sponsored by Superlinked. Licence: Apache-2.0. Public repo:
 https://github.com/Sanidhya14321/LinkIQ.
 
-**Features:** `docs/FEATURES.md` lists the 28 Superlinked features. All are done, and each has its evidence on its
+**Features:** `docs/FEATURES.md` lists the 29 Superlinked features. All are done, and each has its evidence on its
 status line. For new work, add a feature there first, then implement, prove it in `scripts/check_features.py`, and
 update its status line.
 
@@ -25,6 +25,7 @@ make check-integration          # F23/F24: ECB (HTTPS) + httpbin (plain HTTP, LI
 make check-alliance            # F25: three companies on Chinook + Northwind, sharing agreements on every path; eval/alliance.json
 make check-orchestrator        # F26: cross-source questions (World Bank + Northwind + live ECB) vs SQL and the API, 0 wrong
 make check-connectors          # F28: Chinook SQLite file vs Postgres truth (0 wrong), xlsx/JSON/Sheets by URL, GraphQL
+make demo                       # demo account demo@linkiq.local / linkiq-demo: real public data + live services, every feature proven (needs make dev); eval/demo.json
 make check-adapt               # F27: self-test on Chinook/World Bank/Northwind, glossary fixes, Northwind after; eval/adapt.json
 make check-mcp-tools           # F18: generated MCP tools over stdio (needs make dev + make demo-system), 15 checks
 make check-search / check-mcp   # search recall per mode; MCP over stdio with a fresh token
@@ -101,6 +102,11 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
   planner's plan vs a constructed plan; only matching pairs stored as `source='selftest'` verified examples) and a
   per-workspace glossary of validated plan fragments the planner places first (`Planner._with_terms`, `honours`).
   Never store a self-test pair whose rows didn't match; never answer a question naming a term without the term.
+- `linkiq/corrections.py` (F29): "wrong, because …" -> one LLM call proposes a fix (tool/inputs/defaults/fields, or a plan),
+  checked (read-only, schema, `grounded`/`ungrounded`), tested (changes the result, expected value, recorded `test_cases`),
+  applied only by an owner in a session as a versioned `tool["fix"]` or a `source='correction'` plan, rollback-able.
+  Never apply a fix whose tests failed, or let a token apply one. `Planner.fast` defers to corrected questions.
+- `linkiq/places.py`: fixed place-name <-> code tables (TX = Texas) used by `systems.grounded`.
 - `linkiq/store.py`: schema changes go in `MIGRATIONS` (numbered, `PRAGMA user_version`); never edit an old one.
 - `linkiq/mcp_server.py`: MCP over stdio (mcp 2.x: `MCPServer`, not FastMCP), with a read-only personal token.
   It has 12 fixed tools (`system_tools`, `call_system_tool` for systems, `refresh_tools`) plus tools generated per person

@@ -135,6 +135,11 @@ class Memory:
             top = [r for _, r in sorted(zip(scores, top), key=lambda x: -x[0])]
         return [{"question": r["question"], "plan": json.loads(r["plan"])} for r in top[:k]]
 
+    def corrected(self, ws: str, question: str) -> bool:
+        """F29: an owner applied a correction for this very question (its plan is remembered as source 'correction')."""
+        return bool(self.store.one("SELECT 1 FROM plan_memory WHERE ws=? AND source='correction' AND lower(trim(question))=?",
+                                   (ws, question.strip().lower())))
+
     def all_questions(self, ws: str) -> list[dict]:
         return self.store.all("SELECT question, plan, verified, uses, source FROM plan_memory WHERE ws=?", (ws,))
 

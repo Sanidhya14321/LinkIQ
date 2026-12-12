@@ -208,6 +208,16 @@ def call_system_tool(workspace: str, tool: str, arguments: dict | None = None) -
 
 
 @mcp.tool()
+def report_wrong(tool: str, reason: str, arguments: dict | None = None, expected: str | None = None) -> dict:
+    """Say that a generated tool (`<workspace>_<table>`, `<system>_<tool>`, ...) gave a wrong result, and why. LinkIQ
+    re-runs it, proposes a fix with one small-LLM call on Superlinked SIE, and tests it against the tool's recorded test
+    cases. An owner applies a passing fix in the web app; the tool is then regenerated as a new version (call
+    `refresh_tools`). Nothing changes until then."""
+    out = _call("POST", f"/api/mcp/tools/{tool}/wrong", json={"arguments": arguments or {}, "reason": reason, "expected": expected})
+    return {k: out.get(k) for k in ("id", "status", "proposal", "tests", "reason")}
+
+
+@mcp.tool()
 async def refresh_tools(ctx: Context) -> dict:
     """Rebuild the generated tools now (after a connect, unlock, refresh or a new saved tool) and tell the client."""
     await asyncio.to_thread(mcp.load_manifest)

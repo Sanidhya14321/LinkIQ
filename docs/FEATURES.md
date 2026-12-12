@@ -474,6 +474,30 @@ Gaps closed (2026-12-11, same check): 59/59 checks. Chinook as a DuckDB file and
 - **Prove:** `make check-adapt` (`eval/adapt.json`): scores on Chinook, World Bank and Northwind, every stored pair
   re-run, a glossary term fixing an answer, and held-out Northwind accuracy not dropping after the self-test.
 
+### F29. Corrections: "wrong, because …" becomes a tested new version of the tool
+**Status:** done (2026-12-12): `make demo` (`eval/demo.json`, 29/29 right, 0 wrong, 28/28 checks). On the live ECB
+service, "show the latest exchange rates" was marked wrong ("should be quoted from USD"). The proposed fix passed its tests
+(51 credits), the owner applied it as version 1, and the same question then gave the USD -> EUR rate equal to Frankfurter's
+own answer with no model call (2 credits). A token's attempt to apply it was refused (403), and rollback restored the EUR
+answer. On the Chinook SQLite file, "total revenue" corrected to "only 2021" matched SQL (449.46), was used for the same
+question and rolled back (2,328.60 again). 7 unit tests in `tests/test_corrections.py`.
+- **What:** a person marks an answer (or a generated MCP tool's result) wrong and says why, optionally with the value
+  they expected. One small-LLM call proposes a fix: for a company service, the endpoint, its inputs, inputs to use by
+  default from now on and the fields to keep; for a database, a corrected plan. The model never writes code or SQL.
+- **Checks:** read-only enabled tools only; the tool's JSON schema; every input value from the question or the person's
+  words (`systems.grounded`, `Planner.ungrounded`); plans compiled by `query.py` under the person's access.
+- **Tests:** the fix must run, change the result and contain the expected value, and keep passing the tool's test
+  cases: read-only calls recorded when the system was connected (`Corrections.capture`) plus every applied fix.
+- **Versions:** only an owner, in the web app, applies a passing fix. A service fix is stored on the tool
+  (`tool["fix"]`: version, defaults, fields) and used by every call, the same question (routed with no model call) and
+  the generated MCP tool (regenerated with "Corrected (version n)"); a plan fix is a verified plan-memory example that
+  the zero-call path defers to. Every version can be rolled back to what it replaced. Nothing changes silently.
+- **API:** `POST /api/turns/{turn}/wrong`, `POST /api/mcp/tools/{name}/wrong` (MCP `report_wrong`),
+  `GET /api/workspaces/{ws}/corrections`, `POST /api/corrections/{id}/apply|reject|rollback`. UI: **Wrong?** under
+  each answer; **Corrections and test cases** on a system's page and on the Quality page.
+- **SIE:** one chat call (tool-call JSON) per proposal.
+- **Prove:** `make demo` (corrections section, live ECB rates and the Chinook file vs SQL); `tests/test_corrections.py`.
+
 ---
 
 ## Order and rough size
