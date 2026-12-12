@@ -115,7 +115,16 @@ def named(question: str, sources: dict[str, dict]) -> list[str]:
         others = {t for w2, i2 in sources.items() if w2 != ws for t in re.findall(r"[A-Za-z0-9]+", i2["label"])}
         acronym = any(t.isupper() and 2 <= len(t) <= 6 and t not in others and re.search(rf"(?<![A-Za-z0-9]){t}(?![A-Za-z0-9])", question)
                       for t in toks)
-        if any(f" {p} " in ql or f" {p}s " in ql for p in phrases) or acronym:
+        hit = any(f" {p} " in ql or f" {p}s " in ql for p in phrases)
+        if hit and len(core) == 1 and core[0][:1].isupper() and not acronym:
+            # A one-word name that is also a word other sources use ("Countries" next to ship_country, country_name)
+            # names that source only when written as a name: "the countries Northwind ships to" doesn't name it
+            word = core[0].lower()
+            word = word[:-3] + "y" if word.endswith("ies") else word.rstrip("s")
+            elsewhere = any(word in w.lower() for w2, i2 in sources.items() if w2 != ws for w in schema_words(i2))
+            if elsewhere and not re.search(rf"(?<![A-Za-z0-9]){re.escape(core[0])}s?(?![A-Za-z0-9])", question):
+                hit = False
+        if hit or acronym:
             out.append(ws)
     return out
 
@@ -148,6 +157,24 @@ def rate_capable(info: dict) -> bool:
         if t.get("enabled") and t.get("read_only", True) and any(FROM_ARG.match(k) for k in props) and any(TO_ARG.match(k) for k in props):
             return True
     return False
+
+
+def latest_rate_tool(info: dict) -> dict | None:
+    """The one tool for "the latest rate from A to B" (cost: chosen by rule, not by the LLM): enabled, read-only, takes a
+    from- and a to-currency, needs nothing else, and is the only such tool or the only one named latest/current."""
+    fits = []
+    for t in info["meta"].get("tools", []):
+        schema = t.get("input_schema") or {}
+        props = schema.get("properties") or {}
+        if not (t.get("enabled") and t.get("read_only", True) and any(FROM_ARG.match(k) for k in props)
+                and any(TO_ARG.match(k) for k in props)):
+            continue
+        if any(not (FROM_ARG.match(k) or TO_ARG.match(k)) for k in schema.get("required") or []):
+            continue  # a date or an amount is required: not the latest-rate tool
+        fits.append(t)
+    named = [t for t in fits if re.search(r"latest|current|today|now", f"{t.get('name')} {t.get('title')} {t.get('description')}", re.I)]
+    pick = named if len(named) == 1 else fits if len(fits) == 1 else []
+    return pick[0] if pick else None
 
 
 def converts(text: str) -> bool:
@@ -434,6 +461,63 @@ def proposal_of(dag: dict) -> dict:
     return {"steps": [{"id": s["id"], "source": s["label"], "question": s["question"], "after": s.get("after")} for s in dag["steps"]],
             "combine": cs[0]["op"], "target": cs[0]["target"], "using": cs[0]["using"],
             "then": [{"combine": c["op"], "using": c["using"]} for c in cs[1:]]}
+
+
+CONVERSION = re.compile(r"\s*,?\s*\b(?:converted|convert(?:ed)?\s+it|expressed|shown)?\s*(?:(?:from\s+)?[A-Z]{3}\s+)?(?:to|into|in)\s+"
+                        r"[A-Z]{3}\b(?:\s+at\s+(?:the\s+)?(?:latest|current|today'?s)\s+(?:[A-Za-z]{2,10}\s+)?(?:exchange\s+)?"
+                        r"(?:fx\s+)?rates?)?\s*$", re.I)
+ALONGSIDE = re.compile(r"\s*,?\s*\b(?:alongside|together with|along with|next to|side by side with|compared (?:with|to))\b\s*", re.I)
+DATED = re.compile(r"\b(?:on|as of|at the date|dated?)\b.*\b(?:\d{4}|date|day)\b", re.I)
+
+
+def _without_labels(text: str, sources: dict[str, dict]) -> str:
+    """A step's question without the source names ("Northwind revenue by ship country" -> "revenue by ship country")."""
+    for info in sorted(sources.values(), key=lambda i: -len(i["label"])):
+        text = re.sub(rf"(?<![\w]){re.escape(info['label'])}(?:'s)?(?![\w])", " ", text, flags=re.I)
+    text = re.sub(r"^\s*(?:the|of|in|from)\s+", "", re.sub(r"\s+", " ", text).strip(), flags=re.I)
+    return text.strip(" ,.?")
+
+
+def split(cq: str, cands: list[str], sources: dict[str, dict], rate: dict | None) -> dict | None:
+    """The two common shapes, split by fixed rules (cost: no model call). The result goes through the same `repair`,
+    `counted` and `validate` as the LLM's, so a rule can't loosen anything; any other shape returns None (the LLM).
+    - "<question> converted from USD to EUR at the latest rate": one database step and one exchange-rate step, convert.
+    - "<question for A> alongside <question for B>": one step per source, join on the shared key."""
+    from .router import card
+    from .router import words as rwords
+    if len(cands) != 2 or DATED.search(cq):
+        return None
+    dbs = [w for w in cands if sources[w]["kind"] != "system"]
+    rates = [w for w in cands if rate_capable(sources[w])]
+    if rate and len(dbs) == 1 and len(rates) == 1 and (m := CONVERSION.search(cq)):
+        q1 = re.sub(r"^\s*(?:please\s+)?(?:convert|converting|express|show)\s+", "", _without_labels(cq[:m.start()], sources), flags=re.I)
+        if len(q1.split()) < 2:
+            return None
+        return {"steps": [{"id": "s1", "source": sources[dbs[0]]["label"], "question": q1},
+                          {"id": "s2", "source": sources[rates[0]]["label"],
+                           "question": f"latest exchange rate from {rate['from']} to {rate['to']}"}],
+                "combine": "convert", "target": "s1", "using": "s2", "_how": "fixed rules: question, then conversion"}
+    if len(dbs) == 2 and not rate:
+        parts = ALONGSIDE.split(cq, maxsplit=1)
+        if len(parts) != 2:
+            return None
+        qs = [_without_labels(p, sources) for p in parts]
+        if any(len(q.split()) < 2 for q in qs):
+            return None
+        vocab = {w: rwords(card(sources[w])) | rwords(sources[w]["label"]) for w in dbs}
+        owner = []
+        for raw in parts:
+            got = {w: len(rwords(raw) & vocab[w]) for w in dbs}
+            best = sorted(dbs, key=lambda w: -got[w])
+            if got[best[0]] == got[best[1]]:
+                return None  # both sources know this part's words as well: the LLM decides
+            owner.append(best[0])
+        if owner[0] == owner[1]:
+            return None
+        return {"steps": [{"id": "s1", "source": sources[owner[0]]["label"], "question": qs[0]},
+                          {"id": "s2", "source": sources[owner[1]]["label"], "question": qs[1]}],
+                "combine": "join", "target": "s1", "using": "s2", "_how": "fixed rules: one part per source, joined"}
+    return None
 
 
 def counted(dag, question: str):
@@ -996,8 +1080,17 @@ class Orchestrator:
             if rate["inferred"]:
                 note = f"The amounts are in {rate['from']} (column {', '.join(rate['inferred'])}); convert to {rate['to']}."
         allow = {c.lower() for c in currency.found(cq)} | ({rate["from"].lower(), rate["to"].lower()} if rate else set())
-        proposal = repair(self.decompose(cq, cands, sources, trace, note=note), sources, rate, trace)
-        dag, problems = validate(counted(proposal, cq), cq, sources, allow) if proposal else (None, ["no plan"])
+        dag, proposal = None, None
+        if fixed := split(cq, cands, sources, rate):  # cost: the common shapes need no model call to split
+            how = fixed.pop("_how")
+            fixed = repair(fixed, sources, rate, trace)
+            dag, problems = validate(counted(fixed, cq), cq, sources, allow) if fixed else (None, ["no plan"])
+            trace.append({"step": "decompose", "how": how + " (no model call)", "result": ("ok: " if dag else "rejected: ")
+                          + ("; ".join(f"{s.get('id')} {s.get('source')}: “{s.get('question')}”" for s in (fixed or {}).get("steps", []))
+                             if dag else "; ".join(problems)[:300])})
+        if not dag:
+            proposal = repair(self.decompose(cq, cands, sources, trace, note=note), sources, rate, trace)
+            dag, problems = validate(counted(proposal, cq), cq, sources, allow) if proposal else (None, ["no plan"])
         if proposal and not dag:  # one more try, told what was wrong (as the planner does with its LLM)
             trace.append({"step": "validate", "how": "sources, grounding, coverage", "result": "; ".join(problems)[:400]})
             again = repair(self.decompose(cq, cands, sources, trace, problems, note=note), sources, rate, trace)
@@ -1335,7 +1428,12 @@ class Orchestrator:
             sub = s["question"]
             if frm and not (re.search(rf"\b{frm}\b", sub) and re.search(rf"\b{to}\b", sub)):
                 sub += f" from {frm} to {to}"
-            p = self.svc.systems.plan(w, sub + (f" (values: {values})" if values else ""), inner)
+            tool = latest_rate_tool(w) if frm and dep is None and re.search(r"\blatest\b", sub, re.I) else None
+            if tool:  # cost: "latest exchange rate from USD to EUR" needs no model to pick the tool
+                p = {"kind": "call", "tool": tool, "arguments": {}}
+                inner.append({"step": "plan", "how": "rule: the one latest-rate tool (no model call)", "result": tool["name"]})
+            else:
+                p = self.svc.systems.plan(w, sub + (f" (values: {values})" if values else ""), inner)
             if p["kind"] != "call":
                 raise Stop("clarify", f"for “{s['question']}”: {p.get('message') or 'no tool fits'}")
             name, args = p["tool"]["name"], dict(p["arguments"])

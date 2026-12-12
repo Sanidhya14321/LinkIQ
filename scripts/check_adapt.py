@@ -182,13 +182,13 @@ def main() -> int:
         ws = ids["chinook"]
         plan = {"table": "invoice", "metrics": [{"op": "sum", "column": "total"}], "group_by": ["billing_country"], "filters": [], "limit": 100}
         svc.ask(who, ws, "money per billing place", choice=plan)
-        svc.feedback(who, ws, "what each billing country paid", plan, True)
-        again = svc.ask(who, ws, "what each billing country paid")
+        svc.feedback(who, ws, "what each billing place handed over", plan, True)
+        again = svc.ask(who, ws, "what each billing place handed over")
         items = {r["question"]: r for r in svc.learned(who, ws)}
         check("a clarification choice is learned, with who chose it", items.get("money per billing place", {}).get("source") == "choice"
               and items["money per billing place"]["learned_by"] == "Checker")
-        check("a helpful answer is learned", items.get("what each billing country paid", {}).get("source") == "helpful")
-        check("reusing it is recorded", again.get("planner") == "memory" and items["what each billing country paid"]["reused"] >= 1,
+        check("a helpful answer is learned", items.get("what each billing place handed over", {}).get("source") == "helpful")
+        check("reusing it is recorded", again.get("planner") == "memory" and items["what each billing place handed over"]["reused"] >= 1,
               again.get("planner"))
         svc.forget_learned(who, ws, items["money per billing place"]["id"])
         check("the owner removes a learned item", "money per billing place" not in {r["question"] for r in svc.learned(who, ws)})

@@ -306,7 +306,7 @@ def test_a_remembered_plan_is_not_reused_for_a_question_with_more_words(tmp_path
     plain = {"table": "public.track", "metrics": [{"op": "count", "column": "*"}], "group_by": ["public.genre.name"],
              "filters": [], "limit": 100}
     mem.remember("w", META, "how many tracks per genre", plain, verified=True, source="selftest")
-    assert p.plan("w", META, "how many tracks per genre", [], []).planner == "memory"
+    assert p.plan("w", META, "how many tracks per genre", [], []).planner in ("rules", "memory")  # the zero-call rules come first
     hit = mem.recall("w", META, "how many long tracks per genre")
     res = p.plan("w", META, "how many long tracks per genre", [], [])
     assert res.planner != "memory" and res.plan is None and res.define
@@ -452,3 +452,56 @@ def test_counting_rows_counts_what_a_row_names():
     assert "big" in Planner.loose_words(meta, "how many big students per major", plan)
     assert "students" in Planner.loose_words(meta, "average students per major",
                                              {**plan, "metrics": [{"op": "avg", "column": "major"}]})
+
+
+def test_a_filter_the_question_never_gave_is_ungrounded():
+    from linkiq.planner import Planner
+    plan = {"table": "invoice_line", "metrics": [{"op": "sum", "column": "unit_price*quantity"}], "group_by": ["genre.name"],
+            "filters": [{"column": "track.genre_id", "op": "=", "value": 1}]}
+    assert Planner.ungrounded("revenue by music style", plan)
+    ok = [("tracks longer than 5 minutes", {"column": "milliseconds", "op": ">", "value": 300000}),
+          ("sales in Germany", {"column": "billing_country", "op": "=", "value": "Germany"}),
+          ("orders in 1997", {"column": "order_date", "op": "year", "value": 1997}),
+          ("discontinued products", {"column": "discontinued", "op": "=", "value": 1}),
+          ("orders shipped to the united states", {"column": "ship_country", "op": "=", "value": "United States"})]
+    for q, f in ok:
+        assert not Planner.ungrounded(q, {"filters": [f]}), q
+    assert not Planner.ungrounded("rock revenue", {"filters": [{"column": "genre.name", "op": "=", "value": "Rock"}]})
+    assert Planner.ungrounded("revenue by country", {"filters": [{"column": "genre.name", "op": "=", "value": "Rock"}]})
+    assert not Planner.ungrounded("heavy metal tracks", {"filters": [{"column": "genre.name", "op": "=", "value": "Heavy Metal"}]},
+                                  [{"value": "Heavy Metal"}])
+
+
+def _music_meta():
+    return {"tables": {"public.track": COLS(("track_id", "integer"), ("name", "text"), ("genre_id", "integer"), ("milliseconds", "integer")),
+                       "public.genre": COLS(("genre_id", "integer"), ("name", "text")),
+                       "public.playlist": COLS(("playlist_id", "integer"), ("name", "text"))},
+            "pii": {}, "fks": [["public.track", "genre_id", "public.genre", "genre_id"]],
+            "values": {"public.genre": {"name": ["Heavy Metal", "Rock"]}, "public.playlist": {"name": ["Music"]}},
+            "rows": {}, "shared": ["public.track", "public.genre", "public.playlist"]}
+
+
+def test_listing_rule_lists_rows_with_the_named_value():
+    from linkiq.planner import Planner
+    meta = _music_meta()
+    f = [{"table": "public.genre", "column": "name", "op": "=", "value": "Heavy Metal"}]
+    plan = Planner._listing(meta, "tracks in heavy metal", f)
+    assert plan["table"] == "public.track" and not plan["metrics"] and plan["filters"][0]["column"] == "public.genre.name"
+    assert Planner._listing(meta, "the latest tracks", []) is None  # an order a listing can't honour
+    assert Planner._listing(meta, "track in heavy metal", f) is None  # singular, no list verb: not a request for rows
+    assert Planner._listing(meta, "list the track names", [])["table"] == "public.track"
+
+
+def test_a_word_after_a_value_describes_it():
+    from linkiq.planner import Planner
+
+    class Off:
+        def safe(self, *a, **k):
+            return k.get("default")
+    p = Planner.__new__(Planner)
+    p.sie, p._values, p._value_jobs = Off(), {}, {}
+    trace = []
+    found = p.filters(_music_meta(), ["public.track"], "tracks in heavy metal music", trace, use_sie=False)
+    assert [f["value"] for f in found] == ["Heavy Metal"] and trace[-1]["described"] == ["music"]
+    assert [f["value"] for f in p.filters(_music_meta(), ["public.track"], "tracks in the Music playlist", [], use_sie=False)] == ["Music"]
+    assert not p.filters(_music_meta(), ["public.track"], "revenue by music style", [], use_sie=False)

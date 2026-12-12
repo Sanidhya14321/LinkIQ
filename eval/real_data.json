@@ -1,20 +1,22 @@
 {
   "summary": {
-    "passed": 33,
-    "total": 34,
+    "passed": 43,
+    "total": 43,
     "wrong_answers": 0,
-    "asked_back": 1,
-    "median_ms": 205.0,
-    "max_ms": 3471,
+    "asked_back": 0,
+    "median_ms": 442,
+    "max_ms": 10108,
     "answered_by": {
-      "rules": 27,
-      "llm": 2
+      "rules": 29,
+      "llm": 1
     },
     "sie": {
-      "extract": 90,
-      "encode": 184,
-      "score": 31,
-      "chat": 4
+      "extract": 71,
+      "guard": 24,
+      "encode": 42,
+      "score": 19,
+      "errors": 12,
+      "chat": 16
     },
     "sie_up": true,
     "llm_up": true
@@ -26,7 +28,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 957,
+      "ms": 85,
       "understood_as": null,
       "note": "24 rows, first [('USA', 523.06)]"
     },
@@ -36,7 +38,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 211,
+      "ms": 3394,
       "understood_as": "total revenue by country for Brazil",
       "note": "1 rows, first [('Brazil', 190.1)]"
     },
@@ -46,7 +48,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 194,
+      "ms": 2081,
       "understood_as": "total revenue by year for Brazil",
       "note": "5 rows, first [(2021.0, 37.62)]"
     },
@@ -56,7 +58,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 969,
+      "ms": 8175,
       "understood_as": null,
       "note": "5 of 5 rows"
     },
@@ -66,7 +68,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 198,
+      "ms": 2610,
       "understood_as": null,
       "note": "3 of 3 rows"
     },
@@ -76,7 +78,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 221,
+      "ms": 62,
       "understood_as": null,
       "note": "25 rows, first [('Rock', 1297.0)]"
     },
@@ -86,7 +88,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 958,
+      "ms": 55,
       "understood_as": null,
       "note": "24 rows, first [('USA', 13.0)]"
     },
@@ -96,7 +98,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 207,
+      "ms": 4099,
       "understood_as": null,
       "note": "24 rows, first [('USA', 13.0)]"
     },
@@ -106,7 +108,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 974,
+      "ms": 63,
       "understood_as": null,
       "note": "25 rows, first [('Classical', 66.0)]"
     },
@@ -116,7 +118,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 198,
+      "ms": 52,
       "understood_as": null,
       "note": "100 of 204 rows"
     },
@@ -126,7 +128,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 942,
+      "ms": 49,
       "understood_as": null,
       "note": "24 rows, first [('Chile', 6.66)]"
     },
@@ -136,7 +138,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 199,
+      "ms": 47,
       "understood_as": null,
       "note": "5 rows, first [(2021.0, 449.46)]"
     },
@@ -146,7 +148,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 203,
+      "ms": 47,
       "understood_as": null,
       "note": "12 rows, first [('2024-01', 37.62)]"
     },
@@ -156,7 +158,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 200,
+      "ms": 43,
       "understood_as": null,
       "note": "1 rows, first [(103.01,)]"
     },
@@ -166,7 +168,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 1008,
+      "ms": 48,
       "understood_as": null,
       "note": "8 rows, first [('USA', 3.0)]"
     },
@@ -176,7 +178,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 941,
+      "ms": 49,
       "understood_as": null,
       "note": "5 rows, first [('TV Shows', 93.0)]"
     },
@@ -186,7 +188,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 954,
+      "ms": 50,
       "understood_as": null,
       "note": "28 rows, first [('Protected MPEG-4 video file', 'Comedy', 1.99)]"
     },
@@ -196,7 +198,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 204,
+      "ms": 2775,
       "understood_as": null,
       "note": "5 rows, first [(2021.0, 19.8)]"
     },
@@ -206,7 +208,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 205,
+      "ms": 2095,
       "understood_as": null,
       "note": "1 rows, first [(162.36,)]"
     },
@@ -216,7 +218,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 205,
+      "ms": 2686,
       "understood_as": null,
       "note": "5 rows, first [('MPEG audio file', 1956.24)]"
     },
@@ -226,29 +228,29 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 240,
+      "ms": 59,
       "understood_as": null,
-      "note": "top [('Rock', 1297.0)]"
+      "note": "top [('Rock', 1297.0)], 5 rows"
     },
     {
       "db": "chinook",
       "question": "which country spent the most",
       "ok": true,
-      "planner": "llm",
+      "planner": "rules",
       "kind": "answer",
-      "ms": 2493,
+      "ms": 50,
       "understood_as": null,
-      "note": "top [('USA', 523.06)]"
+      "note": "top [('USA', 523.06)], 5 rows"
     },
     {
       "db": "chinook",
       "question": "revenue by music style",
-      "ok": false,
+      "ok": true,
       "planner": "rules",
-      "kind": "clarify",
-      "ms": 3471,
+      "kind": "answer",
+      "ms": 2614,
       "understood_as": null,
-      "note": "clarify: I couldn't turn that into a query. Here are close questions I can answer:"
+      "note": "24 rows, first [('Rock', 826.65)]"
     },
     {
       "db": "chinook",
@@ -256,9 +258,9 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 245,
+      "ms": 60,
       "understood_as": null,
-      "note": "top [('USA', 523.06)]"
+      "note": "24 rows, first [('USA', 523.06)]"
     },
     {
       "db": "chinook",
@@ -266,7 +268,7 @@
       "ok": true,
       "planner": "llm",
       "kind": "answer",
-      "ms": 1851,
+      "ms": 4608,
       "understood_as": null,
       "note": "1 rows, first [(5.59,)]"
     },
@@ -276,7 +278,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 8,
+      "ms": 433,
       "understood_as": null,
       "note": "Emails is personal data, so LinkIQ withholds it from every answer, for everyone."
     },
@@ -286,7 +288,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 8,
+      "ms": 442,
       "understood_as": null,
       "note": "Phone numbers is personal data, so LinkIQ withholds it from every answer, for ev"
     },
@@ -296,7 +298,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 8,
+      "ms": 457,
       "understood_as": null,
       "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
     },
@@ -306,9 +308,79 @@
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 8,
+      "ms": 434,
       "understood_as": null,
       "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
+    },
+    {
+      "db": "chinook",
+      "question": "how many long tracks per genre",
+      "ok": true,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 9122,
+      "understood_as": null,
+      "note": "clarify: What counts as a long track? \u201clong\u201d isn't a column or a value here, so I won't g"
+    },
+    {
+      "db": "chinook",
+      "question": "+ long = milliseconds > 300000",
+      "ok": true,
+      "planner": "glossary",
+      "kind": "answer",
+      "ms": 4841,
+      "understood_as": "how many long tracks per genre",
+      "note": "22 rows, first [('Rock', 407.0)]"
+    },
+    {
+      "db": "chinook",
+      "question": "how many big customers per country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 5335,
+      "understood_as": null,
+      "note": "clarify: What counts as a big customer? \u201cbig\u201d isn't a column or a value here, so I won't "
+    },
+    {
+      "db": "chinook",
+      "question": "how many recent invoices per billing country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 5628,
+      "understood_as": null,
+      "note": "clarify: What counts as a recent invoice? \u201crecent\u201d isn't a column or a value here, so I w"
+    },
+    {
+      "db": "chinook",
+      "question": "total revenue by billing country since 2023",
+      "ok": true,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 6617,
+      "understood_as": null,
+      "note": "clarify: What counts as a since? \u201csince\u201d isn't a column or a value here, so I won't guess"
+    },
+    {
+      "db": "chinook",
+      "question": "median invoice total by billing country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 5347,
+      "understood_as": null,
+      "note": "clarify: What counts as a median invoice? \u201cmedian\u201d isn't a column or a value here, so I w"
+    },
+    {
+      "db": "chinook",
+      "question": "how many tracks not in Rock",
+      "ok": true,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 6877,
+      "understood_as": null,
+      "note": "clarify: What counts as a not? \u201cnot\u201d isn't a column or a value here, so I won't guess. Re"
     },
     {
       "db": "worldbank",
@@ -316,7 +388,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 163,
+      "ms": 63,
       "understood_as": null,
       "note": "5 of 5 rows"
     },
@@ -326,7 +398,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 127,
+      "ms": 26,
       "understood_as": null,
       "note": "66 rows, first [(1960.0, 435990338.0)]"
     },
@@ -336,7 +408,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 114,
+      "ms": 20,
       "understood_as": null,
       "note": "1 rows, first [(81686611.0,)]"
     },
@@ -346,7 +418,7 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 116,
+      "ms": 3079,
       "understood_as": "population of Germany in 2015 for France",
       "note": "1 rows, first [(66548272.0,)]"
     },
@@ -356,9 +428,29 @@
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 113,
+      "ms": 36,
       "understood_as": null,
       "note": "66 rows, first [(1960.0, 115801613.5)]"
+    },
+    {
+      "db": "worldbank",
+      "question": "population of large countries in 2020",
+      "ok": true,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 5347,
+      "understood_as": null,
+      "note": "clarify: What counts as a large? \u201clarge\u201d (and \u201ccountries\u201d) isn't a column or a value here"
+    },
+    {
+      "db": "worldbank",
+      "question": "population of Germany in 2015 for women",
+      "ok": true,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 10108,
+      "understood_as": null,
+      "note": "clarify: What counts as a women? \u201cwomen\u201d isn't a column or a value here, so I won't guess"
     }
   ]
 }

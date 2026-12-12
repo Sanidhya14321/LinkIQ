@@ -14,6 +14,7 @@ Each step is recorded in `trace`, shown under every answer.
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import os
@@ -67,6 +68,8 @@ STOP = {"the", "a", "an", "of", "in", "for", "by", "per", "and", "or", "to", "wh
 SYN = {w: {"total", "amount", "revenue", "sale", "sales"} for w in ("revenue", "sale", "spend", "income", "turnover", "earning", "billing", "money")}
 SYN.update({"payout": {"payout", "paid", "amount"}, "paid": {"payout", "paid", "amount"}, "cost": {"cost", "price", "amount"},
             "price": {"price", "unit_price"}, "gdp": {"gdp"}, "population": {"population", "pop"}})
+VERB_MEASURE = {"spent": "spend", "spends": "spend", "spending": "spend", "earned": "earning", "earns": "earning", "earn": "earning",
+                "brings": "revenue", "generates": "revenue", "generated": "revenue", "paid": "spend", "pays": "spend"}
 MONEY_STEMS = {"revenue", "sale", "spend", "spent", "income", "turnover", "earning", "money", "amount", "billing", "value", "cost", "paid"}
 TYPE_WORDS = {"nation": "country", "countri": "country", "town": "city", "kind": "category", "type": "category",
               "categori": "category", "segment": "category", "satisfaction": "rating"}
@@ -183,6 +186,7 @@ class Result:
 
 VALUE_WAIT = float(os.environ.get("LINKIQ_VALUE_WAIT", "3"))  # seconds a question waits for a source's value vectors
 VALUE_LOCK = threading.Lock()
+NO_SIE: contextvars.ContextVar[bool] = contextvars.ContextVar("linkiq_no_sie", default=False)  # Planner.fast
 
 class Planner:
     def __init__(self, sie, memory=None):
@@ -270,14 +274,23 @@ class Planner:
         return self._values.get(key)
 
     # --- step 4: filters ----------------------------------------------------------------------------------------
-    def filters(self, meta: dict, tables: list[str], question: str, trace: list, latest: str = "") -> list[dict]:
+    def filters(self, meta: dict, tables: list[str], question: str, trace: list, latest: str = "", use_sie: bool = True) -> list[dict]:
         found: list[dict] = []
         q = question.lower()
         pool: list[tuple[str, str, str]] = []  # (table, column, value)
         for t in tables + [x for x in meta["shared"] if x not in tables]:
             for c, values in meta.get("values", {}).get(t, {}).items():
                 pool.extend((t, c, v) for v in values)
+        # The words after "by"/"per" name a grouping ("revenue by music style"): a lowercase word there that happens to
+        # be a stored value (a playlist called "Music") is not a filter. Written as the value ("by Music"), it still is.
+        breakdown = [m.span(1) for m in re.finditer(
+            r"\b(?:by|per|for each|for every|across)\s+((?:(?!(?:in|for|from|of|with|during|since|after|before|where|and|"
+            r"over|under|above|below|between|than|on|at|to)\b)[a-z0-9'-]+\s*){1,3})", q)]
         for t, c, v in sorted(pool, key=lambda x: -len(x[2])):
+            if breakdown and v.lower() != v and (m := re.search(rf"(?<![a-z0-9]){re.escape(v.lower())}(?![a-z0-9])", q)) and \
+                    any(a <= m.start() < b for a, b in breakdown) and \
+                    not re.search(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])", question):
+                continue
             if len(v) >= 2 and re.search(rf"(?<![a-z0-9]){re.escape(v.lower())}(?![a-z0-9])", q) and \
                     (v.lower() not in SHORT_WORDS or re.search(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])", question)):
                 same = next((f for f in found if isinstance(f["value"], str) and f["value"].lower() == v.lower()), None)
@@ -287,8 +300,19 @@ class Planner:
                 if any(v.lower() in f["value"].lower() for f in found if isinstance(f["value"], str)):
                     continue  # "United States" already matched: don't also match "States"
                 found.append({"table": t, "column": c, "op": "=", "value": v})
-        spans = self.sie.safe(self.sie.entities, question, ["country", "city", "place", "person", "organization",
-                                                            "product", "category", "genre"], default=[]) or []
+        # "heavy metal music", "Jazz songs": a lowercase word right after another matched value describes it, even when
+        # it is also a stored value of another column (a playlist called "Music")
+        def follows_value(f: dict) -> bool:
+            v = str(f["value"])
+            if v.lower() == v or re.search(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])", question):
+                return False
+            m = re.search(rf"(?<![a-z0-9]){re.escape(v.lower())}(?![a-z0-9])", q)
+            return bool(m) and any(isinstance(g["value"], str) and g is not f and
+                                   re.search(rf"{re.escape(g['value'].lower())}\s+$", q[:m.start()]) for g in found)
+        described = [str(f["value"]).lower() for f in found if follows_value(f)]
+        found = [f for f in found if not follows_value(f)]
+        spans = (self.sie.safe(self.sie.entities, question, ["country", "city", "place", "person", "organization",
+                                                             "product", "category", "genre"], default=[]) or []) if use_sie else []
         loose = [s["text"] for s in spans if not any(s["text"].lower() in str(f["value"]).lower() or
                                                      str(f["value"]).lower() in s["text"].lower() for f in found)]
         if loose and pool:
@@ -325,11 +349,70 @@ class Planner:
         if found:
             trace.append({"step": "filters", "how": "profiled values + GLiNER (SIE extract)" if spans else "profiled values",
                           "filters": [f"{f.get('column') or 'date'} {f['op']} {f['value']}" for f in found]}
-                         | ({"replaced": replaced} if replaced else {}))
+                         | ({"replaced": replaced} if replaced else {}) | ({"described": described} if described else {}))
         return found
 
     # --- step 5: rules --------------------------------------------------------------------------------------------
     def rules(self, meta: dict, tables: list[str], question: str, filters: list[dict], pins: dict | None = None) -> dict | None:
+        plan = self._rules(meta, tables, question, filters, pins)
+        if plan is None and not pins and not AGGREGATE.search(question):
+            plan = self._listing(meta, question, filters)  # "tracks in heavy metal", "list the orders shipped to France"
+        return plan
+
+    @staticmethod
+    def _listing(meta: dict, question: str, filters: list[dict]) -> dict | None:
+        """Rows of one table, filtered by the values the question names. Only for a question that asks for rows: it
+        starts with list/show/... or names the table in the plural ("tracks", "orders"), and it has no measure, ranking,
+        comparison or time grain (those need the measuring rules or the LLM)."""
+        q = question.lower()
+        if COMPARE.search(q) or GRAIN.search(q) or ORDERING.search(q):
+            return None
+        sch = Schema(meta)
+        listing = LISTING.search(q)
+        toks = re.findall(r"[a-z0-9]+", LISTING.sub("", q, count=1))
+        best = None
+        for i in range(len(toks)):
+            for t in meta["shared"]:
+                parts = [x for x in t.split(".", 1)[1].lower().split("_") if x]
+                seg = toks[i:i + len(parts)]
+                if len(seg) == len(parts) and [stem(x) for x in seg] == [stem(x) for x in parts] and \
+                        (listing or seg[-1] != stem(seg[-1])):
+                    if best is None or (i, -len(parts)) < (best[0], -best[1]):
+                        best = (i, len(parts), [t])
+                    elif (i, len(parts)) == (best[0], best[1]) and t not in best[2]:
+                        best[2].append(t)
+            if best:
+                break
+        if not best or len(best[2]) != 1:
+            return None
+        base = best[2][0]
+        hidden = set(meta.get("pii", {}).get(base, [])) | set(meta.get("mask", {}).get(base, []))
+        cols = [c for c in sch.tables[base] if c not in hidden and not c.endswith("_id") and c != "id"][:8]
+        if not cols:
+            return None
+        placed = []
+        for f in filters:
+            if f["op"] == "year":
+                dates = [c for c, k in sch.tables[base].items() if "date" in k or "time" in k]
+                if len(dates) != 1:
+                    return None
+                placed.append({"column": dates[0], "op": "year", "value": f["value"]})
+                continue
+            spots = []
+            for t, c in [(f["table"], f["column"])] + list(f.get("alts") or []):
+                if t == base:
+                    spots.append((0, c))
+                else:
+                    try:
+                        spots.append((1 + len(sch.path(base, t)), f"{t}.{c}"))
+                    except Denied:
+                        pass
+            if not spots:
+                return None  # a value this table can't reach: never list as if it weren't asked
+            placed.append({"column": min(spots)[1], "op": f["op"], "value": f["value"]})
+        return {"table": base, "metrics": [], "group_by": [], "columns": cols, "filters": placed, "limit": 100}
+
+    def _rules(self, meta: dict, tables: list[str], question: str, filters: list[dict], pins: dict | None = None) -> dict | None:
         """`pins` (F27, from the workspace glossary): {"measure": {table, op, column} | None, "dims": {phrase: (table,
         column)}}. A pinned measure decides the measured table and column; a pinned dimension decides what its phrase
         groups by. Everything else is read by the same rules as any question."""
@@ -362,7 +445,7 @@ class Planner:
         which = (WHICH.search(question) or WHICH_MOST.search(question)) if not dims_text and not top else None
         if which:  # "which media format brings in the most money" ranks media formats
             dims_text = [which.group(1)]
-            measure_text_override = question[which.end():]
+            measure_text_override = question[which.end(1):]  # the verb is part of the measure: "spent", "sold", "earns"
         noun = []
         if top:  # "top 5 genres by revenue": the ranked thing is the grouping, "by ..." is the measure
             after = q[top.end():]
@@ -375,7 +458,7 @@ class Planner:
             measure_text = measure_text_override
         if op == "count" and not pin and (m := COUNT.search(q)):  # "how many tracks per genre": count rows of track
             noun = [stem(w) for w in words(re.split(r"\b(?:by|per|in|for|with|from|across)\b", q[m.end():])[0])]
-        mwords = [stem(w) for w in re.findall(r"[a-z0-9]+", measure_text.lower()) if w not in STOP or w == "total"]
+        mwords = [VERB_MEASURE.get(w, stem(w)) for w in re.findall(r"[a-z0-9]+", measure_text.lower()) if w not in STOP or w == "total"]
         if op == "sum" and not pin and RANKING.search(q) and not set(mwords) & MONEY_STEMS:
             # "which country has the most customers": rows of a table are counted, not summed
             tnames = {stem(x) for t in sch.tables for x in t.split(".", 1)[1].split("_")}
@@ -613,6 +696,8 @@ class Planner:
 
     def _semantic_dim(self, sch: Schema, base: str, text: str, tables: list[str]) -> str | None:
         """No column is named like the words ("media format"): match "table column" descriptions by meaning."""
+        if NO_SIE.get():
+            return None  # the zero-call path: a phrase that needs meaning goes the full way
         refs = [(t, c) for t in tables for c, k in sch.tables[t].items() if c not in sch.pii.get(t, set())
                 and (k not in NUMERIC or c.endswith("year")) and not c.endswith("_id")]
         if not refs:
@@ -742,6 +827,44 @@ class Planner:
                 if parts <= q and not parts <= placed:
                     missing.add(c)
         return sorted(missing)
+
+    @staticmethod
+    def ungrounded(question: str, plan: dict, hints: list[dict] | tuple = (), said: list[str] | tuple = ()) -> list[str]:
+        """Filters whose value the question never gave: a model that adds "genre_id = 1" to "revenue by music style"
+        answers for Rock alone. A value is grounded when the question states it (a number, a year, a word or phrase),
+        when it is one of the values matched from the question's words (`hints`), when it comes from a glossary
+        term (`said`), or, for a yes/no or 0/1 value, when the question names the column ("discontinued products")."""
+        q = question.lower()
+        qnums = {float(x) for x in re.findall(r"\d+(?:\.\d+)?", q.replace(",", ""))}
+        qstems = {stem(w) for w in re.findall(r"[a-z0-9]+", q)}
+        known = {str(h.get("value")).lower() for h in hints or [] if h.get("value") is not None}
+        said_text = " ".join(said).lower()
+        out = []
+        for f in plan.get("filters") or []:
+            col = str(f.get("column") or "").split(".")[-1].lower()
+            vals = f.get("value") if isinstance(f.get("value"), list) else [f.get("value")]
+            for v in vals:
+                if isinstance(v, bool) or (isinstance(v, (int, float)) and v in (0, 1)) or str(v).lower() in (
+                        "true", "false", "yes", "no", "t", "f", "y", "n"):
+                    if {stem(x) for x in col.split("_") if x} & qstems:
+                        continue
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    if float(v) in qnums or (f.get("op") in ("<", ">", "<=", ">=") and float(v) * 1000 in qnums | {
+                            n * 1000 for n in qnums}):
+                        continue
+                    if any(float(v) == n * k for n in qnums for k in (1000, 60000, 3600, 86400, 100, 0.01)):
+                        continue  # "over 5 minutes" -> 300000 ms, "above 50%" -> 0.5
+                    out.append(f"{f.get('column')} {f.get('op')} {v}")
+                    continue
+                text = str(v).strip().strip("%").strip().lower()
+                if not text or text in q or text in known or (said_text and text in said_text):
+                    continue
+                if re.fullmatch(r"\d{4}(-\d{2}(-\d{2})?)?", text) and float(text[:4]) in qnums:
+                    continue  # a date written from the year the question gives
+                if all(stem(w) in qstems for w in re.findall(r"[a-z0-9]+", text)):
+                    continue  # the same words, written differently ("united states" for "United States")
+                out.append(f"{f.get('column')} {f.get('op')} {v}")
+        return out
 
     @staticmethod
     def loose_words(meta: dict, question: str, plan: dict, said: list[str] | tuple = ()) -> list[str]:
@@ -884,6 +1007,57 @@ class Planner:
         return self.loose_words(meta, question, plan, said)
 
     # --- the whole thing ------------------------------------------------------------------------------------------
+    def fast(self, ws: str, meta: dict, question: str, history: list[dict], unlockable: list[str]) -> Result | None:
+        """The zero-call path (cost): the rules over every shared table with exact profiled values, no SIE call at all.
+        Used only when the plan compiles, is a single reading, and places every word of the question (F27's check),
+        so there is no free text left for a guard, a translation or a model to read. Anything else returns None and the
+        question takes the full path (guard model, routing, GLiNER, plan memory, the small LLM)."""
+        text = question.strip()
+        if WRITE.search(text) or PERSONAL_ASK.search(text) or not re.fullmatch(r"[A-Za-z0-9 ,.'?%&$€£/-]+", text):
+            return None
+        if history and expand(text, history):
+            return None  # a follow-up: the full path expands it
+        if any(t.split(".", 1)[1].replace("_", " ") in text.lower() for t in unlockable):
+            return None
+        if self.glossary and ws:
+            from .glossary import match
+            if match(self.glossary(ws), text):
+                return None
+        trace: list = []
+        qstems = {stem(w) for w in re.findall(r"[a-z0-9]+", text.lower())}
+        named = [t for t in meta["shared"] if all(stem(x) in qstems for x in t.split(".", 1)[1].lower().split("_") if x)]
+        token = NO_SIE.set(True)
+        try:  # routing (an SIE call) is replaced by the tables the question names, else every shared table
+            filters = self.filters(meta, list(meta["shared"]), text, trace, use_sie=False)
+            plan = self.rules(meta, named or list(meta["shared"]), text, filters)
+        finally:
+            NO_SIE.reset(token)
+        if not plan or plan.get("_choices") or plan.pop("_said", None):
+            return None  # a phrase resolved by meaning (an SIE call) or two readings: the full path decides
+        sch = Schema(meta)
+        try:
+            base = sch.table(str(plan.get("table")))
+        except Denied:
+            return None
+        if base not in named:
+            # Without routing, a measure column that several tables have ("unit_price" on products and on order lines)
+            # is a guess: only the full path, which ranks the tables by meaning, may choose.
+            for m in plan.get("metrics") or []:
+                for part in str(m.get("column") or "*").split("*"):
+                    c = part.strip().split(".")[-1]
+                    if c and c != "*" and sum(1 for t in meta["shared"] if c in sch.tables.get(t, {})) > 1:
+                        return None
+        try:
+            compile_plan(plan, meta)
+        except Denied:
+            return None
+        if self.unplaced(meta, text, plan) or self.loose_words(meta, text, plan):
+            return None
+        res = Result(question=question, plan=plan, planner="rules")
+        res.trace = trace + [{"step": "plan", "how": "rules only, no model call: every word of the question is a table, "
+                              "column, stored value or analysis word"}]
+        return res
+
     def plan(self, ws: str, meta: dict, question: str, history: list[dict], unlockable: list[str], recall: bool = True,
              extra_terms: list[dict] | None = None) -> Result:
         """`recall=False` skips plan memory (the self-test measures the planner itself, not what it remembers).
@@ -900,6 +1074,8 @@ class Planner:
                            "(for example customers by country or city).")
             res.trace.append({"step": "guard", "how": "rule", "result": "personal data refused"})
             return res
+        if quick := self.fast(ws, meta, text, history, unlockable):  # cost: no SIE call when the rules place every word
+            return quick
         intent = self.sie.safe(self.sie.classify, text, ["analytics question", "write or delete request", "personal information request"])
         if intent:
             res.trace.append({"step": "guard", "how": "GLiClass (SIE extract)", "result": f"{intent[0][0]} {intent[0][1]:.2f}"})
@@ -952,7 +1128,7 @@ class Planner:
         tables = self.route(ws, meta, text, res.trace)
         filters = self.filters(meta, tables, text, res.trace, question if res.interpreted else "")
         # a follow-up's new value replaces the old one ("what about France"): the old value's words are placed by it
-        old = [v for st in res.trace if st.get("step") == "filters" for v in st.get("replaced", [])]
+        old = [v for st in res.trace if st.get("step") == "filters" for v in st.get("replaced", []) + st.get("described", [])]
         if terms:
             return self._with_terms(ws, meta, tables, text, filters, terms, res, old)
         plan = self.rules(meta, tables, text, filters)
@@ -1030,6 +1206,9 @@ class Planner:
                     raise Denied(422, "unplaced", f"The plan ignores {', '.join(left)}, which the question names.")
                 if not plan.get("metrics") and (COUNT.search(text) or AVG.search(text) or re.search(r"\b(total|sum)\b", text, re.I)):
                     raise Denied(422, "unplaced", "The question asks for a count or a total, but the plan only lists rows.")
+                if bad := self.ungrounded(text, plan, filters, list(old)):
+                    raise Denied(422, "ungrounded", f"The plan filters on {'; '.join(bad)}, which the question doesn't ask for. "
+                                 "Use only values the question gives.")
                 if plan.get("group_by") and not plan.get("time_grain") and not self._breakdown_asked(text):
                     raise Denied(422, "unplaced", "The plan breaks the answer down by "
                                  f"{', '.join(map(str, plan['group_by']))}, which the question doesn't ask for.")
@@ -1046,9 +1225,11 @@ class Planner:
                     res.refusal = exc.message
                     return res
                 problem = exc.message
+                res.trace.append({"step": "plan rejected", "how": f"small LLM attempt {attempt + 1}", "result": exc.message[:200],
+                                  "ms": round((time.perf_counter() - started) * 1000)})
         if flagged:  # F27: a qualifier nothing could place: ask what it means, never answer without it
             return self._ask_define(meta, text, flagged, home or (tables[0] if tables else None), res)
-        res.clarify = "I couldn't turn that into a query. Here are close questions I can answer:"
+        res.clarify = "I couldn't work out how to answer that from this data, so I won't guess. Name what to measure and how to break it down (for example “revenue by country”), or try one of these:"
         options = self.suggest(meta, tables)
         scores = self.sie.safe(self.sie.rerank, text, options) if options else None
         if scores:  # F10: closest answerable questions first
@@ -1160,6 +1341,9 @@ class Planner:
                     raise Denied(422, "unplaced", f"The plan ignores {', '.join(left)}, which the question names.")
                 if not plan.get("metrics") and (COUNT.search(text) or AVG.search(text) or re.search(r"\b(total|sum)\b", text, re.I)):
                     raise Denied(422, "unplaced", "The question asks for a count or a total, but the plan only lists rows.")
+                if bad := self.ungrounded(text, plan, filters, said):
+                    raise Denied(422, "ungrounded", f"The plan filters on {'; '.join(bad)}, which the question doesn't ask for. "
+                                 "Use only values the question gives.")
                 if not self.honours(meta, plan, terms):
                     raise Denied(422, "unplaced", "The plan doesn't use the business terms as defined.")
                 if loose := self.loose_words(meta, text, plan, said):
@@ -1174,6 +1358,8 @@ class Planner:
                     res.refusal = exc.message
                     return res
                 problem = exc.message
+                res.trace.append({"step": "plan rejected", "how": f"small LLM attempt {attempt + 1}", "result": exc.message[:200],
+                                  "ms": round((time.perf_counter() - started) * 1000)})
         if flagged:
             return self._ask_define(meta, text, flagged, home or (tables[0] if tables else None), res)
         names = ", ".join(f"“{p}”" for _, p, _ in terms)

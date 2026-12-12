@@ -365,3 +365,51 @@ def test_follow_changes_apply_to_the_right_text():
     assert o.replace_to("revenue converted from USD to EUR at the rate", "EUR", "GBP") == "revenue converted from USD to GBP at the rate"
     assert o.replace_to("revenue from EUR to USD", "EUR", "GBP") is None  # EUR is the source there, not the target
     assert o.has_value(db("x", {"t": [("c", "text")]}, values={"t": {"c": ["Germany"]}}), "germany")
+
+
+RATE = {"from": "USD", "to": "EUR", "inferred": None}
+
+
+@pytest.mark.parametrize("q", [Q, "Northwind total freight by ship country USD to EUR at the latest ECB rate",
+                               "Convert Northwind total freight by ship country from USD to EUR at the latest ECB rate"])
+def test_fixed_split_of_a_conversion_matches_the_llms_shape_and_validates(q):
+    cq, _ = o.currency.canonical(q)
+    plan = o.split(cq, ["nw", "fx"], SOURCES, RATE)
+    assert plan.pop("_how").startswith("fixed rules")
+    assert plan["steps"][0]["question"] == "total freight by ship country" and plan["combine"] == "convert"
+    dag, problems = o.validate(plan, cq, SOURCES, {"usd", "eur"})
+    assert dag and not problems
+
+
+def test_fixed_split_of_alongside_and_what_it_leaves_to_the_llm():
+    q = "number of Northwind orders per ship country alongside the World Bank population of each country in 2020"
+    plan = o.split(q, ["nw", "wb"], SOURCES, None)
+    assert [s["source"] for s in plan["steps"]] == ["Northwind", "World Bank"] and plan["combine"] == "join"
+    assert "northwind" not in plan["steps"][0]["question"].lower()
+    assert o.split("World Bank population in 2020 of the countries Northwind ships to", ["nw", "wb"], SOURCES, None) is None
+    assert o.split(Q.replace("latest", "2020-01-02"), ["nw", "fx"], SOURCES, RATE) is None  # a dated rate: the LLM's job
+    assert o.split(Q, ["nw", "wb", "fx"], SOURCES, RATE) is None  # three sources
+
+
+def test_latest_rate_tool_is_chosen_only_when_unambiguous():
+    fx = SOURCES["fx"]
+    assert o.latest_rate_tool(fx)["name"] == "get_latest"
+    two = {"meta": {"tools": fx["meta"]["tools"] + [dict(fx["meta"]["tools"][0], name="get_rate", title="Rate", description="A rate")]}}
+    assert o.latest_rate_tool(two)["name"] == "get_latest"  # the only one named latest
+    dated = {"meta": {"tools": [dict(fx["meta"]["tools"][0], input_schema={"type": "object", "required": ["date"],
+                                                                             "properties": {"base": {}, "symbols": {}, "date": {}}})]}}
+    assert o.latest_rate_tool(dated) is None
+
+
+def test_a_one_word_source_name_that_is_also_a_schema_word_must_be_written_as_a_name():
+    srcs = dict(SOURCES, gq={"label": "Countries", "kind": "system", "meta": {"tools": [
+        {"name": "countries", "title": "Countries", "description": "List countries", "enabled": True, "read_only": True,
+         "input_schema": {"type": "object", "properties": {}}}]}})
+    assert "gq" not in o.named("World Bank population in 2020 of the countries Northwind ships to", srcs)
+    assert "gq" in o.named("list continents from Countries", srcs)
+
+
+def test_place_codes_are_grounded_by_their_names_and_back():
+    from linkiq.systems import grounded
+    assert grounded("TX", "active weather alerts for Texas") and grounded("Texas", "alerts in TX")
+    assert not grounded("CA", "alerts in Texas") and not grounded("TX", "active weather alerts")

@@ -15,10 +15,10 @@
         "accuracy": 0.98
       },
       "stored": 49,
-      "seconds": 41.1,
+      "seconds": 31.3,
       "cost": {
-        "calls": 222,
-        "credits": 339.0
+        "calls": 58,
+        "credits": 172.0
       },
       "glossary_terms": 0,
       "paraphrases": 0,
@@ -38,10 +38,10 @@
         "accuracy": 1.0
       },
       "stored": 31,
-      "seconds": 16.4,
+      "seconds": 14.2,
       "cost": {
-        "calls": 129,
-        "credits": 158.0
+        "calls": 32,
+        "credits": 61.0
       },
       "glossary_terms": 0,
       "paraphrases": 0,
@@ -59,10 +59,10 @@
         "accuracy": 1.0
       },
       "stored": 50,
-      "seconds": 37.1,
+      "seconds": 23.8,
       "cost": {
-        "calls": 214,
-        "credits": 242.0
+        "calls": 53,
+        "credits": 78.0
       },
       "glossary_terms": 1,
       "paraphrases": 0,
@@ -159,8 +159,8 @@
     },
     {
       "check": "reusing it is recorded",
-      "ok": true,
-      "detail": "memory"
+      "ok": false,
+      "detail": "rules"
     },
     {
       "check": "the owner removes a learned item",
@@ -296,8 +296,7 @@
       ],
       "by_planner": {
         "glossary": 1,
-        "rules": 39,
-        "llm": 3
+        "rules": 42
       },
       "results": [
         {
@@ -438,21 +437,21 @@
           "ok": true,
           "kind": "answer",
           "planner": "rules",
-          "note": "top [('USA', 13.0)]"
+          "note": "top [('USA', 13.0)], 5 rows"
         },
         {
           "question": "which category has the most products",
           "ok": true,
           "kind": "answer",
           "planner": "rules",
-          "note": "top [('Confections', 13.0)]"
+          "note": "top [('Confections', 13.0)], 5 rows"
         },
         {
           "question": "which supplier country supplies the most products",
           "ok": true,
           "kind": "answer",
           "planner": "rules",
-          "note": "top [('USA', 12.0)]"
+          "note": "top [('USA', 12.0)], 5 rows"
         },
         {
           "question": "how many orders with freight above 100 per ship country",
@@ -515,7 +514,7 @@
           "ok": true,
           "kind": "answer",
           "planner": "rules",
-          "note": "top [('Specialty Biscuits, Ltd.', 5.0)]"
+          "note": "top [('Specialty Biscuits, Ltd.', 5.0)], 3 rows"
         },
         {
           "question": "number of orders shipped to France by year",
@@ -536,7 +535,7 @@
           "ok": true,
           "kind": "answer",
           "planner": "rules",
-          "note": "top [('London', 6.0)]"
+          "note": "top [('London', 6.0)], 5 rows"
         },
         {
           "question": "total units in stock by category",
@@ -564,7 +563,7 @@
           "ok": true,
           "kind": "answer",
           "planner": "rules",
-          "note": "top [('Camembert Pierrot', 1577.0)]"
+          "note": "top [('Camembert Pierrot', 1577.0)], 5 rows"
         },
         {
           "question": "average unit price by supplier country",
@@ -591,21 +590,21 @@
           "question": "List the orders",
           "ok": true,
           "kind": "answer",
-          "planner": "llm",
+          "planner": "rules",
           "note": null
         },
         {
           "question": "show the products",
           "ok": true,
           "kind": "answer",
-          "planner": "llm",
+          "planner": "rules",
           "note": null
         },
         {
           "question": "list suppliers",
           "ok": true,
           "kind": "answer",
-          "planner": "llm",
+          "planner": "rules",
           "note": null
         }
       ]
@@ -618,17 +617,15 @@
         "revenue after discount by category"
       ],
       "by_planner": {
-        "memory": 6,
-        "rules": 33,
-        "llm": 3,
-        "glossary": 1
+        "glossary": 1,
+        "rules": 42
       },
       "results": [
         {
           "question": "how many customers per country",
           "ok": true,
           "kind": "answer",
-          "planner": "memory",
+          "planner": "rules",
           "note": "21 rows, first [('USA', 13.0)]"
         },
         {
@@ -656,21 +653,21 @@
           "question": "total freight by ship country",
           "ok": true,
           "kind": "answer",
-          "planner": "memory",
+          "planner": "rules",
           "note": "21 rows, first [('USA', 13771.29)]"
         },
         {
           "question": "average freight per ship country",
           "ok": true,
           "kind": "answer",
-          "planner": "memory",
+          "planner": "rules",
           "note": "21 rows, first [('Austria', 184.79)]"
         },
         {
           "question": "total freight in 1997",
           "ok": true,
           "kind": "answer",
-          "planner": "memory",
+          "planner": "rules",
           "note": "1 rows, first [(32468.77,)]"
         },
         {
@@ -684,7 +681,7 @@
           "question": "number of orders by year",
           "ok": true,
           "kind": "answer",
-          "planner": "memory",
+          "planner": "rules",
           "note": "3 rows, first [(1996.0, 152.0)]"
         },
         {
@@ -762,21 +759,21 @@
           "ok": true,
           "kind": "answer",
           "planner": "rules",
-          "note": "top [('USA', 13.0)]"
+          "note": "top [('USA', 13.0)], 5 rows"
         },
         {
           "question": "which category has the most products",
           "ok": true,
           "kind": "answer",
           "planner": "rules",
-          "note": "top [('Confections', 13.0)]"
+          "note": "top [('Confections', 13.0)], 5 rows"
         },
         {
           "question": "which supplier country supplies the most products",
           "ok": true,
           "kind": "answer",
           "planner": "rules",
-          "note": "top [('USA', 12.0)]"
+          "note": "top [('USA', 12.0)], 5 rows"
         },
         {
           "question": "how many orders with freight above 100 per ship country",
@@ -839,7 +836,7 @@
           "ok": true,
           "kind": "answer",
           "planner": "rules",
-          "note": "top [('Specialty Biscuits, Ltd.', 5.0)]"
+          "note": "top [('Specialty Biscuits, Ltd.', 5.0)], 3 rows"
         },
         {
           "question": "number of orders shipped to France by year",
@@ -860,13 +857,13 @@
           "ok": true,
           "kind": "answer",
           "planner": "rules",
-          "note": "top [('London', 6.0)]"
+          "note": "top [('London', 6.0)], 5 rows"
         },
         {
           "question": "total units in stock by category",
           "ok": true,
           "kind": "answer",
-          "planner": "memory",
+          "planner": "rules",
           "note": "8 rows, first [('Seafood', 701.0)]"
         },
         {
@@ -888,7 +885,7 @@
           "ok": true,
           "kind": "answer",
           "planner": "rules",
-          "note": "top [('Camembert Pierrot', 1577.0)]"
+          "note": "top [('Camembert Pierrot', 1577.0)], 5 rows"
         },
         {
           "question": "average unit price by supplier country",
@@ -915,21 +912,21 @@
           "question": "List the orders",
           "ok": true,
           "kind": "answer",
-          "planner": "llm",
+          "planner": "rules",
           "note": null
         },
         {
           "question": "show the products",
           "ok": true,
           "kind": "answer",
-          "planner": "llm",
+          "planner": "rules",
           "note": null
         },
         {
           "question": "list suppliers",
           "ok": true,
           "kind": "answer",
-          "planner": "llm",
+          "planner": "rules",
           "note": null
         }
       ]
@@ -944,7 +941,7 @@
       "asked": [
         "revenue after discount by category"
       ],
-      "median_ms": 2404.0,
+      "median_ms": 68.5,
       "withheld": {
         "public.customers": [
           "address",
@@ -975,10 +972,10 @@
         ]
       },
       "answered_by": {
-        "rules": 34,
+        "rules": 38,
         "slots": 0,
-        "llm": 3,
-        "memory": 1
+        "llm": 0,
+        "memory": 0
       },
       "sie_up": true,
       "llm_up": true,
@@ -1002,22 +999,24 @@
   "cost": {
     "total": {
       "mode": "cloud",
-      "calls": 1104,
-      "credits": 2599.0,
-      "usd": 0.02599
+      "calls": 450,
+      "credits": 1562.0,
+      "usd": 0.01562
     },
     "self_test": {
-      "calls": 635,
-      "credits": 1405.0,
-      "usd": 0.01405,
-      "usd_per_call": 2.21e-05,
-      "ms_per_call": 479
+      "calls": 216,
+      "credits": 982.0,
+      "usd": 0.00982,
+      "usd_per_call": 4.55e-05,
+      "ms_per_call": 498
     }
   },
   "summary": {
     "checks": 29,
-    "passed": 29,
-    "failed": [],
-    "when": "2026-12-12 04:15"
+    "passed": 28,
+    "failed": [
+      "reusing it is recorded"
+    ],
+    "when": "2026-12-12 11:14"
   }
 }

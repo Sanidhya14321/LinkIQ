@@ -1006,7 +1006,14 @@ def grounded(value, question: str, schema: dict | None = None) -> bool:
         if re.search(rf"(?<![a-z0-9]){re.escape(v)}(?![a-z0-9])", question.lower()):
             return True
         words = _words(v)
-        return bool(words) and words <= _words(question)  # "in-progress" for "in progress", "HIGH" for "high"
+        if words and words <= _words(question):  # "in-progress" for "in progress", "HIGH" for "high"
+            return True
+        from .places import codes_for, names_for
+        q = question.lower()
+        # a place written one way in the question and the other in the input: "Texas" -> area=TX (fixed tables)
+        if len(v) <= 3 and any(re.search(rf"(?<![a-z]){re.escape(n.lower())}(?![a-z])", q) for n in names_for(v)):
+            return True
+        return any(re.search(rf"(?<![A-Za-z]){c}(?![A-Za-z])", question) for c in codes_for(v))
     if isinstance(value, list):
         return bool(value) and all(grounded(x, question, schema.get("items")) for x in value)
     if isinstance(value, dict):
@@ -1214,6 +1221,25 @@ class Systems:
                       "ms": round((time.perf_counter() - started) * 1000)})
         return short[:4]
 
+    @staticmethod
+    def _unasked(question: str, tool: dict, args: dict, loose: list[str], label: str = "") -> list[str]:
+        """Ungrounded optional inputs the question doesn't mention at all. Only when every content word of the question
+        is explained by the tool itself (its name, title, description) or the system's name: a leftover word ("Germany") may be the value
+        the model mistranslated, so then LinkIQ asks back instead of widening the call."""
+        from .router import STOP
+        required = set((tool.get("input_schema") or {}).get("required") or [])
+        props = (tool.get("input_schema") or {}).get("properties") or {}
+        cands = [k for k in loose if k not in required]
+        if not cands:
+            return []
+        text = f"{label} {tool.get('title', '')} {tool.get('description', '')} {tool['name'].replace('_', ' ')}"
+        tool_words = _words(text)
+        q = _words(" ".join(w for w in re.findall(r"[a-z0-9]+", question.lower()) if w not in STOP | {"show", "list", "give", "get", "me", "all", "please"}))
+        if q - tool_words:
+            return []
+        del props
+        return [k for k in cands if not (_words(k.replace("_", " ")) & q)]  # "symbols" isn't in the question
+
     def plan(self, w: dict, question: str, trace: list) -> dict:
         """{"kind": "call" | "confirm" | "clarify", ...} for a question about a system."""
         tools = [t for t in w["meta"]["tools"] if t.get("enabled")]
@@ -1244,6 +1270,13 @@ class Systems:
         args = {k: v for k, v in args.items() if v is not None and v != ""}
         problems = check_arguments(tool, args)
         loose = [k for k, v in args.items() if not grounded(v, question, props.get(k))]
+        dropped = self._unasked(question, tool, args, loose, w["label"])
+        if dropped:  # inputs nobody asked for: leaving them out answers exactly the question as written
+            args = {k: v for k, v in args.items() if k not in dropped}
+            loose = [k for k in loose if k not in dropped]
+            problems = check_arguments(tool, args)
+            trace.append({"step": "check", "how": "optional inputs the question never mentions are left out",
+                          "result": ", ".join(dropped)})
         trace.append({"step": "check", "how": "JSON schema + every value must come from the question",
                       "result": "ok" if not problems and not loose else "; ".join(problems + [f"{k} isn't in the question" for k in loose])})
         reason = None

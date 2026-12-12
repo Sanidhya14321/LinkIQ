@@ -239,3 +239,17 @@ def test_results_become_rows():
     assert tabulate({"name": "x", "meta": {"k": 1}}) == (["name", "meta.k"], [{"name": "x", "meta.k": 1}], False)
     assert tabulate(["x", "y"])[1] == [{"value": "x"}, {"value": "y"}]
     assert tabulate("plain text") == (["value"], [{"value": "plain text"}], False)
+
+
+def test_an_optional_input_the_question_never_mentions_is_left_out_only_when_nothing_is_left_unexplained():
+    tool = {"name": "latest", "title": "Latest exchange rates", "description": "Latest exchange rates for a base currency",
+            "input_schema": {"type": "object", "properties": {"symbols": {"type": "string"}, "base": {"type": "string"}}}}
+    assert Systems._unasked("show the latest exchange rates", tool, {"symbols": "USD"}, ["symbols"]) == ["symbols"]
+    assert Systems._unasked("latest exchange rates in Germany", tool, {"symbols": "DE"}, ["symbols"]) == []  # "Germany" left over
+    assert Systems._unasked("latest exchange rates for these symbols", tool, {"symbols": "USD"}, ["symbols"]) == []
+    req = dict(tool, input_schema={**tool["input_schema"], "required": ["symbols"]})
+    assert Systems._unasked("show the latest exchange rates", req, {"symbols": "USD"}, ["symbols"]) == []
+    frank = {"name": "get_latest", "title": "Get the latest rates", "description": "Returns the last working day's rates",
+             "input_schema": {"type": "object", "properties": {"base": {"type": "string"}, "symbols": {"type": "string"}}}}
+    assert Systems._unasked("show the latest exchange rates", frank, {"symbols": "USD"}, ["symbols"]) == []
+    assert Systems._unasked("show the latest exchange rates", frank, {"symbols": "USD"}, ["symbols"], "ECB exchange rates") == ["symbols"]

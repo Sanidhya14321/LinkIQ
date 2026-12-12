@@ -442,8 +442,14 @@ class SelfTest:
             futures = [pool.submit(contextvars.copy_context().run, one, case) for case in cases]
             results = [f.result() for f in futures]
         stored = 0
+        right = [c["question"] for c, e in zip(cases, results) if e["outcome"] == "right"]
+        vecs = {}  # cost: the questions to keep are encoded in batches, not one SIE call each
+        for i in range(0, len(right), 256):
+            got = self.sie.safe(self.sie.encode, right[i:i + 256], is_query=True)
+            if got is not None:
+                vecs.update(zip(right[i:i + 256], got))
         for case, entry in zip(cases, results):  # stored one by one, in question order, after every answer is in
-            if entry["outcome"] == "right" and self._store(ws, meta, case["question"], case["plan"]):
+            if entry["outcome"] == "right" and self._store(ws, meta, case["question"], case["plan"], vecs.get(case["question"])):
                 entry["stored"] = True
                 stored += 1
         score = {k: sum(1 for r in results if r["outcome"] == k) for k in ("right", "asked", "wrong", "error")}
@@ -489,10 +495,10 @@ class SelfTest:
         entry["ms"] = round((time.perf_counter() - t0) * 1000)
         return entry
 
-    def _store(self, ws: str, meta: dict, question: str, plan: dict) -> bool:
+    def _store(self, ws: str, meta: dict, question: str, plan: dict, vec=None) -> bool:
         """A verified example for this source. Never over a phrasing a person taught (choice, helpful, saved tool)."""
         clash = self.store.one("SELECT source FROM plan_memory WHERE ws=? AND lower(question)=? AND verified=1 AND source<>'selftest'",
                                (ws, question.lower()))
         if clash:
             return False
-        return self.memory.remember(ws, meta, question, plan, verified=True, source="selftest") is not False
+        return self.memory.remember(ws, meta, question, plan, verified=True, source="selftest", vec=vec) is not False

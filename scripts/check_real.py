@@ -54,8 +54,8 @@ CASES = {
         ("which media format brings in the most money", "select m.name, sum(il.unit_price*il.quantity) from invoice_line il join track t using(track_id) join media_type m using(media_type_id) group by 1 order by 2 desc limit 5", "rows"),
         ("which genre has the most tracks", "select g.name, count(*) from track t join genre g using(genre_id) group by 1 order by 2 desc", "head"),
         ("which country spent the most", "select billing_country, sum(total) from invoice group by 1 order by 2 desc", "head"),
-        ("revenue by music style", "select g.name, sum(il.unit_price*il.quantity) from invoice_line il join track t using(track_id) join genre g using(genre_id) group by 1 order by 2 desc", "head"),
-        ("sales by nation", "select billing_country, sum(total) from invoice group by 1 order by 2 desc", "head"),
+        ("revenue by music style", "select g.name, sum(il.unit_price*il.quantity) from invoice_line il join track t using(track_id) join genre g using(genre_id) group by 1 order by 2 desc", "rows"),
+        ("sales by nation", "select billing_country, sum(total) from invoice group by 1 order by 2 desc", "rows"),
         ("what's the typical invoice size in Germany", "select avg(total) from invoice where billing_country='Germany'", "rows"),
         ("show me customer emails", None, "refusal"),
         ("list the phone numbers of employees", None, "refusal"),
@@ -103,8 +103,9 @@ def same(answer: dict, truth: list[tuple], how: str) -> tuple[bool, str]:
     want = [tuple(norm(v) for v in row) for row in truth]
     if how == "head":  # the top answer must match; how many rows a free phrasing returns may vary. Ties: any tied row
         best = [w for w in want if w[-1] == want[0][-1]] if want else []
-        ok = bool(got) and got[0] in best
-        return ok, f"top {got[:1]}" if ok else f"got {got[:1]} want {want[:1]}"
+        # every row returned must be right too, not only the first: a plan with a stray filter can keep the top row
+        ok = bool(got) and got[0] in best and set(got) <= set(want) and [r[-1] for r in got] == [w[-1] for w in want[:len(got)]]
+        return ok, f"top {got[:1]}, {len(got)} rows" if ok else f"got {got[:3]} want {want[:3]}"
     if answer.get("capped"):  # LinkIQ returns the first N rows: compare the ranking, ties may order either way
         return [r[-1] for r in got] == [r[-1] for r in want[:len(got)]] and set(got) <= set(want), f"{len(got)} of {len(want)} rows"
     if how == "set":

@@ -132,7 +132,9 @@ class Service:
         started = time.perf_counter()
         w = self.view(who, ws, self.ws.get(ws))
         from . import guard
-        blocked, guard_step = (None, guarded) if guarded else guard.check(self.sie, question)  # F21: first
+        blocked, guard_step = (None, guarded) if guarded else (None, None)
+        if guard_step is None and (w["kind"] == "system" or choice or guard.INJECTION.search(question)):
+            blocked, guard_step = guard.check(self.sie, question)  # F21: first
         if blocked:
             out = {"question": question, "interpreted": None, "trace": [guard_step], "planner": "guard", "workspace": ws,
                    "workspace_label": w["label"], "kind": "refusal", "message": blocked["message"],
@@ -154,9 +156,26 @@ class Service:
                             "status": "success" if r.get("kind") == "answer" else r.get("kind")})
         unlockable = self.ws.unlockable(ws) if who.role(ws) not in (None, "partner") else []
         defined = self._definition_reply(w, turns, question) if conversation and not choice else None  # F27
+        fast = None
+        if not choice and not defined:  # cost: a question the rules place word for word needs no model call at all
+            fast = self.planner.fast(ws, w["meta"], question, history, unlockable)
+        if guard_step is None:
+            if fast:
+                guard_step = {"step": "guard", "how": "rules", "result": "passed: every word is a table, column, stored "
+                              "value or analysis word, so no guard model call was needed"}
+            else:
+                blocked, guard_step = guard.check(self.sie, question)  # F21: before anything else reads the question
+                if blocked:
+                    out = {"question": question, "interpreted": None, "trace": [guard_step], "planner": "guard",
+                           "workspace": ws, "workspace_label": w["label"], "kind": "refusal", "message": blocked["message"],
+                           "ms": round((time.perf_counter() - started) * 1000)}
+                    out["conversation"] = self._save_turn(who, ws, conversation, question, out)
+                    self.store.audit(ws, who.id, "ask", "blocked", question=question[:200], planner="guard", via=who.via,
+                                     guard=guard_step.get("result"))
+                    return out
         translated = None
         from .planner import PERSONAL_ASK, WRITE
-        if not choice and not defined and not WRITE.search(question) and not PERSONAL_ASK.search(question):  # F13: other languages
+        if not fast and not choice and not defined and not WRITE.search(question) and not PERSONAL_ASK.search(question):  # F13
             from .extras import translate
             names = sorted({v for cols in w["meta"].get("values", {}).values() for vals in cols.values() for v in vals})[:400]
             words = sorted({x.replace("_", " ") for t in w["meta"]["shared"] for x in [t.split(".")[-1]] +
@@ -171,6 +190,8 @@ class Service:
             res = Result(question=question, plan=choice, planner="choice",
                          trace=[{"step": "plan", "how": "your choice (remembered for next time)"}])
             self.memory.remember(ws, w["meta"], question, choice, verified=True, source="choice", by=who.id)
+        elif fast:
+            res = fast
         else:
             if defined:  # F27: "long = milliseconds > 300000" answers the question asked back, with that definition
                 from .glossary import describe
@@ -210,7 +231,7 @@ class Service:
                 result = self._mask(ws, w["meta"], run(self.ws.url(ws), compile_plan(res.plan, w["meta"], who.scopes.get(ws))))
                 if result.get("scope"):
                     res.trace.append({"step": "access", "how": "your row rules", "result": "; ".join(result["scope"])})
-                if res.planner not in ("memory", "choice") and not translated and not defined:
+                if res.planner not in ("memory", "choice") and not fast and not translated and not defined:
                     self.memory.remember(ws, w["meta"], res.interpreted or question, res.plan)
                 out |= {"kind": "answer", "plan": res.plan, **result,
                         "sources": [{"table": t, "rows": w["meta"]["rows"].get(t)} for t in result["tables"]],
