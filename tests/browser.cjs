@@ -137,7 +137,9 @@ const ok = (cond, what) => { checks++; if (cond) console.log("  ✓", what); els
   await page.click('[data-view="ask"]'); await page.click("[data-newconv]");
   await ask("how many tracks per media type");
   t = await ask("How many tracks per media type?");
-  ok(/reused a plan/.test(t), "asking again reuses the plan (plan memory)");
+  // A question every word of which the rules place is answered free, with no model call (and no memory needed);
+  // anything else asked again reuses its remembered plan
+  ok(/reused a plan|no model call · free/.test(t), "asking again is free: rules only, or a reused plan");
   await lastAnswer().locator("[data-good]").click(); await page.waitForSelector("text=Marked helpful");
   ok(true, "answer marked helpful");
   await lastAnswer().locator("[data-insight]").click();
@@ -149,7 +151,7 @@ const ok = (cond, what) => { checks++; if (cond) console.log("  ✓", what); els
   await page.click('[data-view="models"]'); await page.waitForSelector("#view tbody tr");
   ok((await page.locator("#view tbody tr").count()) >= 8, "models page lists every SIE role"); await shot("11b-models");
 
-  console.log("Team, tokens, how it works");
+  console.log("Team, tokens, guide");
   await pickWs("Chinook");
   await page.click('[data-view="team"]'); await page.fill("#inv input[name=email]", `leo.${run}@example.com`);
   await page.click("#inv button"); await page.waitForSelector("text=Invited");
@@ -160,7 +162,9 @@ const ok = (cond, what) => { checks++; if (cond) console.log("  ✓", what); els
   ok((await page.locator("#cfg").innerText()).includes("liq_pat_"), "MCP token + config shown");  // no screenshot: it shows a live token
   await page.click('[data-view="activity"]'); await page.waitForSelector("table tbody tr");
   ok((await page.locator("tbody tr").count()) >= 8, "activity lists actions"); await shot("12-activity");
-  await page.click('[data-view="how"]'); await shot("13-how");
+  await page.click('[data-view="guide"]'); await page.waitForSelector("text=Correct a wrong answer");
+  ok((await page.locator("#view").innerText()).includes("Superlinked SIE"), "the guide covers every feature and names Superlinked SIE");
+  await shot("13-guide");
 
   console.log("Datasets");
   await page.click('[data-view="datasets"]'); await page.waitForSelector("#mf");

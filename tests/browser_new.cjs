@@ -408,7 +408,12 @@ async function connectDb(page, label, url) {
     await go(bp, "ask"); await bp.click("[data-newconv]");
     let t = await ask(bp, "How many orders per ship country");
     const counts = Object.fromEntries(sql("northwind", "select ship_country, count(*) from orders where ship_country in ('USA','Germany','Brazil','Norway') group by 1").split("\n").map(l => l.split("|")));
-    ok(/USA/.test(t) && /Germany/.test(t) && /Brazil/.test(t) && t.includes(counts.Brazil), `orders per ship country: only the allowed countries, equal to SQL (Brazil ${counts.Brazil})`);
+    // Totals only, groups of 10+: a group under 10 (Norway has 6) would be the overall total minus the groups shown,
+    // so LinkIQ refuses the breakdown in plain words; with no such group it answers with the SQL counts
+    const hidden = Object.values(counts).map(Number).filter(n => n < 10);
+    if (hidden.length) ok(/totals only/i.test(t) && /fewer than 10/.test(t) && !/Brazil/.test(t),
+      `orders per ship country: refused, since a group under 10 rows (${hidden.join(", ")}) could be worked out by subtraction`);
+    else ok(/USA/.test(t) && /Germany/.test(t) && /Brazil/.test(t) && t.includes(counts.Brazil), `orders per ship country: only the allowed countries, equal to SQL (Brazil ${counts.Brazil})`);
     ok(!/Norway/.test(t) && !/France/.test(t), `small groups are hidden (Norway has ${counts.Norway} orders, under 10) and other countries never appear`);
     t = await ask(bp, "List all products");
     const refusal = await lastAnswer(bp).evaluate(a => a.classList.contains("refusal"));

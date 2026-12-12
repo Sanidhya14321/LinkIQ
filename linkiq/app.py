@@ -137,9 +137,10 @@ async def meter(request: Request, call_next):
     bill = {"ws": m.group(1) if m else ""}  # F25: filled in by `who` (the org) and by ask everything (the source)
     BILL.set(bill)
     response = await call_next(request)
-    if spent[1]:
+    if path.startswith("/api/"):  # always, so an answer that called no model says so (0 credits: free)
         response.headers["x-linkiq-sie-calls"] = str(spent[1])
         response.headers["x-linkiq-sie-credits"] = f"{spent[0]:.3f}"
+    if spent[1]:
         if bill.get("org"):
             await run_in_threadpool(alliances.bill, bill["org"], bill["ws"], FEATURE.get(), spent[1], spent[0])
     return response
