@@ -194,6 +194,20 @@ def ensure_alliance(demo: Person, meseta: Person, orion: Person, ids: dict[str, 
           sorted(orion.spaces()))
 
 
+def ensure_org_sources(*people: Person) -> None:
+    """Every source a company's admin owns belongs to its organization, so the app opens on the company's workspace
+    (Wayfare) rather than Personal, and partners' sources stay under Shared with you. Run last: it covers the datasets
+    the run built."""
+    for p in people:
+        for w in p.api("GET", "/api/me")["workspaces"]:
+            if w.get("owner") and w.get("space", {}).get("id") == "personal":
+                p.api("POST", "/api/org/sources", json={"workspace": w["id"]})
+    spaces = {w["label"]: w.get("space", {}).get("label") for w in people[0].api("GET", "/api/me")["workspaces"]}
+    mine = sum(v == people[0].company for v in spaces.values())
+    check("organization", f"{people[0].company}'s {mine} sources are in the {people[0].company} workspace; partners' are under Shared with you",
+          mine and all(v in (people[0].company, "Shared with you") for v in spaces.values()), spaces)
+
+
 def ensure_team(demo: Person, pedro: Person, ids: dict[str, str]) -> None:
     stays = ids["Stays"]
     if "Stays" not in pedro.spaces():
@@ -570,6 +584,7 @@ def main() -> int:
     prove_cross(demo, orion, ids)
     prove_corrections(demo, ids)
     prove_platform(demo, ids)
+    ensure_org_sources(demo, meseta)
     spent = round(demo.api("GET", "/api/costs").get("credits", 0) - before, 1)
     qs = [r for r in results if r["status"] in ("right", "asked", "wrong")]
     cs = [r for r in results if r["status"] in ("ok", "failed")]

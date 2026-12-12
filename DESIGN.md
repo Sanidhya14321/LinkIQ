@@ -5,7 +5,7 @@ LinkIQ's visual system. Tokens live in `web/style.css` (`:root`). Read PRODUCT.m
 ## World
 
 **The evidence ledger.** LinkIQ's promise is that every answer can be checked, so the interface is built like a well-kept
-ledger: a calm paper canvas, an ink-dark navigation rail, figures set in tabular numerals, and a provenance line under
+ledger: warm archive paper, a deep petrol navigation rail with a petrol-teal accent, figures set in tabular numerals, and a provenance line under
 every answer. Personal data is the one thing it never shows, and that absence is drawn on purpose.
 
 **Signature move: redaction.** Wherever LinkIQ withholds or masks personal data, it is shown as a redaction mark, a
@@ -37,18 +37,18 @@ never name a theme and never hold a raw colour.
 
 | Role | Token | Light | Dark |
 |---|---|---|---|
-| Canvas | `--paper` | `98.6% 0.004 95` | `16.5% 0.012 262` |
-| Raised surface | `--surface` | `100% 0 0` | `20.5% 0.014 262` |
-| Dialogs, palette | `--raised` | `100% 0 0` | `24% 0.016 262` |
-| Sunk / table head | `--sunk` | `96.4% 0.006 95` | `18% 0.013 262` |
-| Rail (shell) | `--rail` | `23% 0.028 262` | `13.5% 0.012 262` |
-| Headings, figures | `--ink` | `23% 0.028 262` | `97% 0.005 262` |
-| Text | `--text` | `24% 0.02 262` | `92% 0.008 262` |
-| Secondary text | `--muted` | `47% 0.018 262` | `72% 0.015 262` |
-| Lines | `--line` / `--line-2` | `90%` / `84%` | `29%` / `40%` |
-| Action | `--accent` (white label) | `50% 0.17 258` | `55% 0.17 258` |
-| Accent as text | `--accent-text` | `42% 0.15 258` | `79% 0.1 258` |
-| Focus ring | `--focus` | `50% 0.17 258` | `72% 0.13 258` |
+| Canvas | `--paper` | `98.3% 0.008 85` (warm archive paper) | `15.5% 0.014 222` (petrol night) |
+| Raised surface | `--surface` | `99.8% 0.003 85` | `19.5% 0.016 222` |
+| Dialogs, palette | `--raised` | `100% 0 0` | `23% 0.018 222` |
+| Sunk / table head | `--sunk` | `96% 0.01 85` | `17.3% 0.015 222` |
+| Rail (shell) | `--rail` | `24% 0.038 220` (deep petrol) | `12.5% 0.014 222` |
+| Headings, figures | `--ink` | `22% 0.032 222` | `97% 0.007 200` |
+| Text | `--text` | `25% 0.024 222` | `91.5% 0.011 205` |
+| Secondary text | `--muted` | `45.5% 0.022 222` | `73% 0.017 210` |
+| Lines | `--line` / `--line-2` | `89.5%` / `83%` (warm) | `28.5%` / `39%` (petrol) |
+| Action | `--accent` / `--on-accent` | `45% 0.095 203`, white label | `77% 0.11 192`, ink label |
+| Accent as text | `--accent-text` | `39% 0.085 205` | `81% 0.1 192` |
+| Focus ring | `--focus` | `45% 0.095 203` | `79% 0.11 192` |
 | Success / warning / error | `--ok` `--warn` `--bad` (+ `-soft`, `-line`, `-text`) | | |
 | Redaction mark | `--redact-bg` / `--redact-text` | ink / `93%` | `88%` / `19%` |
 
@@ -133,6 +133,29 @@ primitives give Quality a self-test outcome view and Models latency/cost compari
 - **Containment** is part of the component contract: grid tracks use `minmax(0, …)`, text can break anywhere it needs to,
   tables and wide charts scroll inside their own region, dialogs and tab strips stay within the viewport, and `html` /
   `body` use `overflow-x: clip`. The page itself never scrolls sideways at 320px, 390px, 820px, 1024px or desktop widths.
+
+## Information architecture
+
+Three levels, named the same way everywhere:
+
+- **Workspace**: Personal (sources you own), an organization (sources it owns, `org_sources`), or Shared with you
+  (partner sources under a sharing agreement). `/api/me` gives every source a `space`. The switcher sits at the top
+  of the sidebar (`#wsp`); the overview, Sources, Conversations and the source picker show only that workspace.
+- **Source**: a database, dataset or system. The top bar reads *Workspace › Source ▾ › page*; the picker is `#ws`,
+  grouped by kind. Every database, dataset and system lives in one **Sources** tab: a list beside the selected
+  source's tables or tools (a horizontal strip below 1020px). Datasets has its own page only for building them.
+- **Page**: navigation groups are Overview / Ask / Conversations; Sources, Search, Analytics, Quality; Build (Tools,
+  Datasets, Knowledge base); Team (Members, Activity, Organization); Platform (Models, Claude & Cursor, Results,
+  Guide). Counts in the nav are real (sources in the workspace).
+
+Conversations: the sidebar shows pinned and recent conversations for the current source with relative times and a link
+to all; the Conversations page lists the workspace's conversations grouped Pinned / Today / Yesterday / Previous 7 days /
+Previous 30 days / Older, with a title filter, a source filter, paging, and pin, rename and delete on every row.
+
+Tools: one page, three tabs. **Saved** tools can be run, edited (name, question, system-tool inputs or the plan, with
+`PATCH /api/workspaces/{ws}/tools/{slug}` re-checking the plan exactly as on save; the slug, its MCP name, stays) and
+removed. **Suggested** lists plans people got answers from at least three times, saved in one click. **For Claude &
+Cursor** lists the tools generated for MCP from tables, saved tools and read-only system tools.
 
 ## Navigation and dialogs
 

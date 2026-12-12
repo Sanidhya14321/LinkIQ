@@ -31,7 +31,11 @@ async function boot() {
   if (location.hash && /^#(login|signup)$/.test(location.hash)) history.replaceState(null, "", location.pathname);
   const routed = routeView(); if (routed) S.view = routed;
   const ids = S.me.workspaces.map(w => w.id);
-  if (!ids.includes(S.ws)) S.ws = ids[0] || null;
+  if (!ids.includes(S.ws)) {
+    const inSpace = S.me.workspaces.find(w => spaceOf(w).id === localStorage.getItem("linkiq:space"));
+    S.ws = (inSpace || spaces()[0]?.sources[0])?.id || null;  // Personal first, then organizations, then shared
+  }
+  S.space = spaceOf(S.me.workspaces.find(w => w.id === S.ws)).id;
   await loadWorkspace();
   render();
 }
@@ -70,20 +74,39 @@ window.addEventListener("popstate", () => { const v = routeView(); if (S.me && v
 // Signed-out deep links and Back/Forward between #login and #signup should show the matching form, not leave the
 // previous mode mounted. In-app auth links still switch locally without a reload.
 window.addEventListener("hashchange", () => { if (!S.me && /^#(login|signup)$/.test(location.hash)) boot(); });
-async function switchTo(ws, view) { S.ws = ws; clearThread(); await loadWorkspace(); if (view) { S.view = view; if (view === "ask") S.askFocus = true; } render();
+async function switchTo(ws, view) { S.ws = ws; clearThread();
+  if (ws) { S.space = spaceOf(S.me.workspaces.find(w => w.id === ws)).id; localStorage.setItem("linkiq:space", S.space); } await loadWorkspace(); if (view) { S.view = view; if (view === "ask") S.askFocus = true; } render();
   requestAnimationFrame(() => { if (view) { if (view !== "ask") $("#view h1")?.focus({preventScroll: true}); } else $("#ws")?.focus({preventScroll: true}); }); }
 
 // ---------------------------------------------------------------- shell
+// Three levels, named consistently everywhere: a workspace (Personal, an organization, or what partners share with
+// you) holds sources (databases, datasets, systems); a source has pages. The sidebar picks the workspace, the top bar
+// the source, the navigation the page.
 const NAV = [
-  [null, [["home", "Overview", "layout-dashboard"]]],
-  ["Workspace", [["ask", "Ask", "message-square"], ["search", "Search", "search"], ["data", "Data", "database"], ["analytics", "Analytics", "chart-column"], ["quality", "Quality", "circle-check"], ["tools", "Saved tools", "bookmark"]]],
-  ["Build", [["datasets", "Datasets", "layers"]]],
-  ["Knowledge", [["knowledge", "Knowledge base", "link"], ["results", "Results", "circle-check"]]],
-  ["Team", [["team", "Team", "users"], ["activity", "Activity", "activity"], ["org", "Organization", "boxes"]]],
-  ["Platform", [["models", "Models", "cpu"], ["ai", "Use in Claude / Cursor", "plug"], ["guide", "Guide", "book-open"]]],
+  [null, [["home", "Overview", "layout-dashboard"], ["ask", "Ask", "message-square"], ["convs", "Conversations", "history"]]],
+  ["Sources", [["data", "Sources", "database"], ["search", "Search", "search"], ["analytics", "Analytics", "chart-column"], ["quality", "Quality", "circle-check"]]],
+  ["Build", [["tools", "Tools", "wrench"], ["datasets", "Datasets", "layers"], ["knowledge", "Knowledge base", "link"]]],
+  ["Team", [["team", "Members", "users"], ["activity", "Activity", "activity"], ["org", "Organization", "boxes"]]],
+  ["Platform", [["models", "Models", "cpu"], ["ai", "Claude & Cursor", "plug"], ["results", "Results", "flag"], ["guide", "Guide", "book-open"]]],
 ];
 const TITLES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, l]) => [k, l])));
 const NEEDS_WS = new Set(["ask", "search", "data", "analytics", "quality", "tools", "team", "activity"]);
+const SPACE_ORDER = id => id === "personal" ? 0 : id === "shared" ? 2 : 1;
+const spaceOf = w => w?.space || {id: "personal", label: "Personal"};
+/** Workspaces the person can open, each with its sources, in a stable order: Personal, organizations, shared. */
+function spaces() {
+  const out = new Map();
+  for (const w of S.me.workspaces) { const s = spaceOf(w); if (!out.has(s.id)) out.set(s.id, {...s, sources: []}); out.get(s.id).sources.push(w); }
+  return [...out.values()].sort((a, b) => SPACE_ORDER(a.id) - SPACE_ORDER(b.id) || a.label.localeCompare(b.label));
+}
+const currentSpace = () => spaces().find(s => s.id === S.space) || spaces()[0] || {id: "personal", label: "Personal", sources: []};
+const KIND_GROUP = {database: "Databases", dataset: "Datasets", system: "Systems"};
+const DAY = 86400;
+/** Today / Yesterday / Previous 7 days / Previous 30 days / Older, for a unix time. */
+function dayBucket(t) {
+  const start = new Date(); start.setHours(0, 0, 0, 0); const d = start.getTime() / 1000;
+  return t >= d ? "Today" : t >= d - DAY ? "Yesterday" : t >= d - 7 * DAY ? "Previous 7 days" : t >= d - 30 * DAY ? "Previous 30 days" : "Older";
+}
 
 function render() {
   S.seq++;
@@ -92,31 +115,40 @@ function render() {
   if (location.hash !== `#/${S.view}` && !/^#invite=/.test(location.hash)) history.replaceState({view: S.view}, "", `#/${S.view}`);
   document.title = `${TITLES[S.view]}${ws && NEEDS_WS.has(S.view) ? ` · ${ws.label}` : ""} · LinkIQ`;
   const k = ws ? KIND[ws.kind] || KIND.database : null;
+  const all = spaces(), sp = currentSpace(), inSpace = sp.sources;
+  const count = key => key === "data" ? inSpace.length : 0;
   $("#root").innerHTML = `<a class="skip" href="#view">Skip to content</a><div class="shell">
     <aside class="side${S.menu ? " open" : ""}" aria-label="LinkIQ">
       <div class="sidehead"><a class="brand" href="#/home" id="brandlink"><span class="mark" aria-hidden="true"></span>LinkIQ</a>
       <button class="ghost small menubtn" id="menubtn" aria-expanded="${S.menu ? "true" : "false"}" aria-controls="sidebody">${icon(S.menu ? "x" : "menu", 16)}Menu</button></div>
       <div class="sidebody" id="sidebody">
-      <button class="primary" id="newconn">${icon("plus", 16)}Connect</button>
-      <nav class="nav" aria-label="Main">${NAV.map(([group, items]) => `${group ? `<h4>${group}</h4>` : ""}${items.map(([key, label, ic]) =>
-        `<button data-view="${key}" class="${S.view === key ? "on" : ""}" ${S.view === key ? 'aria-current="page"' : ""}>${icon(ic, 16)}${label}</button>`).join("")}`).join("")}</nav>
-      ${S.ws ? `<nav class="nav convs" aria-label="Conversations"><h4>Conversations</h4>
-        <button data-newconv>${icon("plus", 14)}New conversation</button>
-        ${S.convs.slice(0, 12).map(c => `<button data-conv="${c.id}" class="${S.conv === c.id ? "on" : ""}" title="${esc(c.title)}">${c.pinned ? icon("pin", 12) + " " : ""}${esc(c.title)}</button>`).join("")}
-      </nav>` : ""}
+      <div class="spacepick">
+        <label for="wsp">Workspace</label>
+        <div class="spacesel"><span class="spaceicon" aria-hidden="true">${icon(sp.id === "personal" ? "users" : sp.id === "shared" ? "link" : "boxes", 14)}</span>
+          <select id="wsp" ${all.length > 1 ? "" : "disabled"}>${all.map(s => `<option value="${esc(s.id)}" ${s.id === sp.id ? "selected" : ""}>${esc(s.label)} · ${plural(s.sources.length, "source")}</option>`).join("") || `<option>Personal</option>`}</select></div>
+      </div>
+      <button class="primary" id="newconn">${icon("plus", 16)}Connect a source</button>
+      <nav class="nav" aria-label="Main">${NAV.map(([group, items]) => `<div class="navgroup">${group ? `<h4>${group}</h4>` : ""}${items.map(([key, label, ic]) =>
+        `<button data-view="${key}" class="${S.view === key ? "on" : ""}" ${S.view === key ? 'aria-current="page"' : ""}>${icon(ic, 16)}<span>${label}</span>${count(key) ? `<span class="count">${fmtNum(count(key))}</span>` : ""}</button>`).join("")}</div>`).join("")}</nav>
+      ${S.ws ? convNavHtml(ws) : ""}
       <div class="foot">
-        <div class="status"><span title="Superlinked SIE models (search, routing, personal data): ${esc(sie.server)}"><span class="dot ${sie.up ? "ok" : "off"}"></span>Superlinked SIE ${sie.up ? "on" : "off"}</span>
+        <div class="status"><span title="Superlinked SIE models (search, routing, personal data): ${esc(sie.server)}"><span class="dot ${sie.up ? "ok" : "off"}"></span>SIE ${sie.up ? "on" : "off"}</span>
           <span title="The small language model on Superlinked SIE, used only when the rules can't answer: ${esc(sie.generation)}"><span class="dot ${sie.generation_up ? "ok" : "off"}"></span>Language model ${sie.generation_up ? "on" : "off"}</span></div>
         <div class="themerow"><span>Theme</span>${themeSwitch()}</div>
-        <div class="who"><span>${esc(me.name)}</span><button class="link" id="out">${icon("log-out", 14)} Sign out</button></div>
+        <div class="who"><span class="avatar" aria-hidden="true">${esc((me.name || "?").trim().charAt(0).toUpperCase())}</span><span class="grow whoname">${esc(me.name)}</span><button class="link" id="out">${icon("log-out", 14)} Sign out</button></div>
       </div></div>
     </aside>
     <main id="main">
       <div class="top">
-        ${me.workspaces.length ? `<label class="sr-only" for="ws">Workspace</label><select id="ws">${me.workspaces.map(w => `<option value="${w.id}" ${w.id === S.ws ? "selected" : ""}>${esc(w.label)}${w.kind === "dataset" ? " (dataset)" : w.kind === "system" ? " (system)" : ""} · ${w.role}</option>`).join("")}</select>` : ""}
-        ${ws ? `<span class="kind">${icon(k[0], 14)}${k[1]} · ${ws.kind === "system" ? `${plural(ws.tools, "tool")} on` : plural(ws.tables, "shared table")}</span>` : ""}
+        <nav class="crumbs" aria-label="You are in"><span class="crumb-space">${esc(sp.label)}</span>${icon("chevron-right", 12)}
+        ${inSpace.length ? `<span class="srcpick"><label for="ws">Source</label><select id="ws">${Object.entries(KIND_GROUP).map(([kind, group]) => {
+          const list = inSpace.filter(w => w.kind === kind);
+          return list.length ? `<optgroup label="${group}">${list.map(w => `<option value="${w.id}" ${w.id === S.ws ? "selected" : ""}>${esc(w.label)}</option>`).join("")}</optgroup>` : "";
+        }).join("")}</select></span>
+        ${ws ? `<span class="kind">${icon(k[0], 14)}${k[1]} · ${ws.kind === "system" ? `${plural(ws.tools, "tool")} on` : plural(ws.tables, "table")}${ws.role !== "owner" ? ` · ${ws.role}` : ""}</span>` : ""}`
+        : `<span class="muted small">No sources yet</span>`}</nav>
         <div class="grow"></div>
-        <span class="crumb">${ws && NEEDS_WS.has(S.view) ? `${esc(ws.label)} ${icon("chevron-right", 12)}` : ""}<b>${TITLES[S.view]}</b></span>
+        <span class="crumb"><b>${TITLES[S.view]}</b></span>
         <button class="ghost small" id="kbtn" title="Jump to anything">${icon("search", 14)}<span class="kbd">${navigator.platform.includes("Mac") ? "⌘" : "Ctrl"} K</span></button>
       </div>
       <div id="view" tabindex="-1"></div>
@@ -130,12 +162,34 @@ function render() {
   $(".skip").onclick = e => { e.preventDefault(); ($("#view h1") || $("#view")).focus(); };
   mountThemeSwitch($(".side"));
   $("#ws")?.addEventListener("change", e => guard(() => switchTo(e.target.value)));
-  $$("[data-view]").forEach(b => b.onclick = () => { S.menu = false; go(b.dataset.view); });
-  $$("[data-conv]").forEach(b => b.onclick = () => openConv(b.dataset.conv));
-  $("[data-newconv]")?.addEventListener("click", () => { clearThread(); go("ask"); });
+  $("#wsp")?.addEventListener("change", e => {
+    const next = spaces().find(s => s.id === e.target.value); if (!next) return;
+    const keep = next.sources.find(w => w.id === S.ws) || next.sources[0];
+    guard(async () => { await switchTo(keep.id); requestAnimationFrame(() => $("#wsp")?.focus({preventScroll: true})); toast(`Switched to ${next.label}.`); });
+  });
+  $$(".side [data-view]").forEach(b => b.onclick = () => { S.menu = false; go(b.dataset.view); });
+  // The conversation list is redrawn on its own (refreshConvs), so its buttons are handled by delegation.
+  $(".side").addEventListener("click", e => {
+    const c = e.target.closest("[data-conv]"), n = e.target.closest("[data-newconv]"), a = e.target.closest("[data-view-all]");
+    if (c) { S.menu = false; openConv(c.dataset.conv); }
+    if (n) { S.menu = false; clearThread(); go("ask"); }
+    if (a) { S.menu = false; go("convs"); }
+  });
   if (!S.ws && NEEDS_WS.has(S.view)) return welcome();
-  ({home: viewHome, ask: viewAsk, search: viewSearch, data: viewData, analytics: viewAnalytics, quality: viewQuality, datasets: viewDatasets, tools: viewTools, team: viewTeam,
+  ({home: viewHome, ask: viewAsk, convs: viewConversations, search: viewSearch, data: viewSources, analytics: viewAnalytics, quality: viewQuality, datasets: viewDatasets, tools: viewTools, team: viewTeam,
     activity: viewActivity, org: viewOrg, knowledge: () => knowledgePage({head, guard, ticket}), results: () => resultsPage({head, guard, ticket}), models: viewModels, ai: viewAI, guide: viewGuide})[S.view]();
+}
+
+/** The sidebar's recent conversations for the current source: pinned first, then the latest few, then a link to all. */
+function convNavHtml(ws) {
+  const pinned = S.convs.filter(c => c.pinned).slice(0, 4), recent = S.convs.filter(c => !c.pinned).slice(0, Math.max(0, 6 - pinned.length));
+  const item = c => `<button data-conv="${c.id}" class="convitem${S.conv === c.id ? " on" : ""}" title="${esc(c.title)}" ${S.conv === c.id ? 'aria-current="true"' : ""}>
+    ${icon(c.pinned ? "pin" : "message-square", 13)}<span class="ct">${esc(c.title)}</span><span class="cm">${ago(c.updated).replace(" ago", "")}</span></button>`;
+  return `<nav class="nav convs" aria-label="Recent conversations"><div class="convhead"><h4>Recent in ${esc(ws?.label || "this source")}</h4>
+    <button class="ghost small icon-only" data-newconv title="New conversation" aria-label="New conversation">${icon("plus", 14)}</button></div>
+    ${pinned.length ? `<span class="convgroup">Pinned</span>${pinned.map(item).join("")}` : ""}
+    ${recent.length ? `${pinned.length ? `<span class="convgroup">Recent</span>` : ""}${recent.map(item).join("")}` : pinned.length ? "" : `<p class="convempty">No conversations yet. Ask a question to start one.</p>`}
+    ${S.convs.length ? `<button class="convall" data-view-all>${icon("history", 13)}All conversations</button>` : ""}</nav>`;
 }
 
 function head(title, text, actions = "") {
@@ -208,13 +262,14 @@ function welcome() {
 }
 
 async function viewHome() {
-  const me = S.me;
+  const me = S.me, sp = currentSpace(), mine = sp.sources;
   if (!me.workspaces.length) return welcome();
-  $("#view").innerHTML = `${head(`Good to see you, ${esc(me.name.split(" ")[0])}`, "Everything you've connected, what to do next, and where you left off.")}${skeleton()}`;
+  $("#view").innerHTML = `${head(`Good to see you, ${esc(me.name.split(" ")[0])}`, `${esc(sp.label)}: everything connected here, what to do next, and where you left off.`)}${skeleton()}`;
   const fresh = ticket();
-  const [convs, toks] = await Promise.all([api("GET", "/api/conversations").catch(() => []), api("GET", "/api/tokens").catch(() => [])]);
+  const [allConvs, toks] = await Promise.all([api("GET", "/api/conversations").catch(() => []), api("GET", "/api/tokens").catch(() => [])]);
   if (!fresh()) return;
-  const has = k => me.workspaces.some(w => w.kind === k);
+  const convs = allConvs.filter(c => mine.some(w => w.id === c.workspace));
+  const has = k => mine.some(w => w.kind === k);
   const steps = [
     [has("database"), "Connect a database", "Personal columns are withheld the moment it connects.", "connect"],
     [convs.length > 0, "Ask a question", "Every answer shows the SQL or tool call behind it.", "ask"],
@@ -230,24 +285,24 @@ async function viewHome() {
     {key: "size", label: "Size", num: true, value: w => w.kind === "system" ? w.tools : w.tables,
       render: w => `<td class="num small">${w.kind === "system" ? plural(w.tools, "tool") : plural(w.tables, "table")}</td>`},
     {key: "actions", label: "", sort: false, render: w => `<td style="text-align:right;white-space:nowrap"><button class="small" data-hask="${w.id}">${icon("message-square", 14)}Ask</button>
-      <button class="small ghost" data-hdata="${w.id}">${w.kind === "system" ? "Tools" : "Data"}</button></td>`},
-  ], me.workspaces, {flush: true, pageSize: 10, empty: "No sources connected yet."});
-  $("#view").innerHTML = `${head(`Good to see you, ${esc(me.name.split(" ")[0])}`, "Everything you've connected, what to do next, and where you left off.",
+      <button class="small ghost" data-hdata="${w.id}">Open</button></td>`},
+  ], mine, {flush: true, pageSize: 10, empty: "No sources connected yet."});
+  $("#view").innerHTML = `${head(`Good to see you, ${esc(me.name.split(" ")[0])}`, `${esc(sp.label)}: everything connected here, what to do next, and where you left off.`,
       `<button id="hanalytics">${icon("chart-column", 14)}Analytics</button><button class="primary" id="hnew">${icon("plus", 16)}Connect</button>`)}
     <div class="facts">
-      <div><b>${me.workspaces.filter(w => w.kind === "database").length}</b><span>databases</span></div>
-      <div><b>${me.workspaces.filter(w => w.kind === "system").length}</b><span>systems</span></div>
-      <div><b>${me.workspaces.filter(w => w.kind === "dataset").length}</b><span>datasets</span></div>
+      <div><b>${mine.filter(w => w.kind === "database").length}</b><span>databases</span></div>
+      <div><b>${mine.filter(w => w.kind === "system").length}</b><span>systems</span></div>
+      <div><b>${mine.filter(w => w.kind === "dataset").length}</b><span>datasets</span></div>
       <div><b>${convs.length}</b><span>conversations</span></div>
     </div>
     <div class="grid2 golden">
-      <div class="card flush"><div class="cardhead"><h2>Sources</h2><p class="muted small">Pick one to ask, or open its data and tools.</p></div>${sourceTable}</div>
+      <div class="card flush"><div class="cardhead"><h2>Sources</h2><p class="muted small">Databases, datasets and systems in this workspace. Pick one to ask, or open it.</p></div>${sourceTable}</div>
       <div class="card"><div class="row"><h2 class="grow">Get the most out of LinkIQ</h2><span class="pill ${done === steps.length ? "ok" : ""}">${done} of ${steps.length}</span></div>
         <ul class="checklist" style="margin-top:10px">${steps.map(([ok, t, d, act]) => `<li class="${ok ? "done" : ""}"><span class="tick">${ok ? icon("check", 13) : ""}</span>
           <span class="what grow"><b>${t}</b><span class="small muted">${d}</span></span>${ok ? "" : `<button class="small" data-step="${act}">Start</button>`}</li>`).join("")}</ul></div>
     </div>
-    <div class="card"><h2>Recent conversations</h2>
-      ${convs.length ? `<table class="convs" style="margin-top:8px"><tbody>${convs.slice(0, 8).map(c => `<tr><td><button class="link" data-hconv="${c.id}">${esc(c.title)}</button></td>
+    <div class="card"><div class="row"><h2 class="grow">Recent conversations</h2>${convs.length ? `<button class="small ghost" data-hall>All conversations</button>` : ""}</div>
+      ${convs.length ? `<table class="convtable" style="margin-top:8px"><tbody>${convs.slice(0, 8).map(c => `<tr><td><button class="link" data-hconv="${c.id}">${esc(c.title)}</button></td>
         <td class="small muted">${esc(byWs[c.workspace]?.label || c.workspace)}</td><td class="small muted num">${plural(c.turns, "question")}</td><td class="small faint">${when(c.updated)}</td></tr>`).join("")}</tbody></table>`
         : `<p class="muted" style="margin-top:6px">No conversations yet. Pick a source above and ask something like “top 5 products by revenue”.</p>`}</div>`;
   $("#hnew").onclick = () => connectDialog();
@@ -257,6 +312,7 @@ async function viewHome() {
     if (ask) guard(() => switchTo(ask.dataset.hask, "ask"));
     if (data) guard(() => switchTo(data.dataset.hdata, "data"));
     if (conv) openConv(conv.dataset.hconv);
+    if (e.target.closest("[data-hall]")) go("convs");
     if (step) ({connect: () => connectDialog("db"), system: () => connectDialog("sys"), ask: () => go("ask"),
       datasets: () => go("datasets"), ai: () => go("ai")})[step.dataset.step]?.();
   };
@@ -503,7 +559,7 @@ function turnHtml(t, i) {
       ${text == null && (asTable || t.rows.length > 1) ? `<details ${asTable ? "open" : ""}><summary>${plural(t.rows.length, "row")}</summary>${tableHtml(t.columns, t.rows)}</details>` : ""}
       ${text == null ? resultChart(t.columns, t.rows) : ""}
       <div class="evidence">
-        ${t.sources.map(s => `<button class="src" data-goto="${esc(s.table)}" title="Open in Data">${icon(t.tool ? "plug-zap" : "table", 12)}${esc(s.table)}${s.rows != null ? ` · ${fmtNum(s.rows)} rows` : ""}</button>`).join("")}
+        ${t.sources.map(s => `<button class="src" data-goto="${esc(s.table)}" title="Open in Sources">${icon(t.tool ? "plug-zap" : "table", 12)}${esc(s.table)}${s.rows != null ? ` · ${fmtNum(s.rows)} rows` : ""}</button>`).join("")}
         <span class="sep"></span><span>${PLANNED[t.planner] || "planned by rules"}</span><span class="sep"></span><span class="num">${fmtNum(t.ms)} ms</span>
         ${typeof t.sie_credits === "number" ? `<span class="sep"></span>${t.sie_credits === 0 ? `<span title="The rules answered: no Superlinked SIE model was called">no model call · free</span>`
           : `<span class="num" title="${t.sie_credits.toFixed(1)} Superlinked SIE credits">Superlinked SIE · $${(t.sie_credits * 0.00001).toFixed(5)}</span>`}` : ""}
@@ -681,7 +737,7 @@ function saveTool(t) {
     bg => $("#sf", bg).onsubmit = e => { e.preventDefault(); guard(async () => {
       const plan = t.plan || {system_tool: t.tool.name, arguments: t.tool.arguments || {}};
       const r = await api("POST", `/api/workspaces/${t.workspace || S.ws}/tools`, {name: $("#sn", bg).value, question: t.interpreted || t.question, plan});
-      bg.remove(); toast(`Saved “${r.name}”. It's in Saved tools and available over MCP.`); }); });
+      bg.remove(); toast(`Saved “${r.name}”. It's on the Tools page and available over MCP.`); }); });
 }
 
 const FIX_KINDS = [["", "Choose one (optional)"], ["tool", "Wrong tool or endpoint"], ["input", "An input had the wrong value"],
@@ -744,7 +800,7 @@ function snapshot(t) {
     <div class="foot"><button class="primary" type="submit">Save dataset</button><button type="button" data-close>Cancel</button></div></form>`,
     bg => $("#snf", bg).onsubmit = e => { e.preventDefault(); guard(async () => {
       const r = await api("POST", `/api/workspaces/${t.workspace}/system/snapshot`, {name: $("#snn", bg).value, tool: t.tool.name, arguments: t.tool.arguments || {}});
-      bg.remove(); S.me = await api("GET", "/api/me"); render(); toast(`Saved ${r.source.rows} rows as “${r.label}”. It's in Data.`); }); });
+      bg.remove(); S.me = await api("GET", "/api/me"); render(); toast(`Saved ${r.source.rows} rows as “${r.label}”. It's on the Sources tab.`); }); });
 }
 
 function summarize() {
@@ -756,6 +812,79 @@ function summarize() {
       <div class="foot"><button id="cp">${icon("copy", 14)}Copy as text</button><button data-close>Close</button></div>`,
       bg => $("#cp", bg).onclick = () => copy(`${s.title}\n` + s.points.map(p => `- ${p.question}: ${p.found}`).join("\n")));
   });
+}
+
+// ---------------------------------------------------------------- conversations
+async function viewConversations() {
+  const intro = "Every conversation in this workspace, newest first. Open one to continue it where you left off.";
+  $("#view").innerHTML = `${head("Conversations", intro)}<div class="card">${skeleton()}</div>`;
+  const fresh = ticket(), sp = currentSpace();
+  const list = await guard(() => api("GET", "/api/conversations"));
+  if (!list) { if (fresh()) loadError("Conversations", "Your conversations couldn't be read.", viewConversations); return; }
+  if (!fresh()) return;
+  const byId = Object.fromEntries(sp.sources.map(w => [w.id, w]));
+  const convs = list.filter(c => byId[c.workspace]);
+  const st = {q: "", src: S.convSrc && byId[S.convSrc] ? S.convSrc : "", page: 0, size: 25};
+  $("#view").innerHTML = `${head("Conversations", intro, `<button class="primary" id="cvnew">${icon("plus", 15)}New conversation</button>`)}
+    <div class="card flush convpage">
+      <div class="cardhead row filterbar">
+        <label class="sr-only" for="cvq">Filter conversations</label><input id="cvq" type="text" role="searchbox" class="grow" placeholder="Filter by title" autocomplete="off">
+        <label class="sr-only" for="cvs">Source</label><select id="cvs" class="auto"><option value="">All sources</option>${sp.sources.map(w => `<option value="${w.id}" ${w.id === st.src ? "selected" : ""}>${esc(w.label)}</option>`).join("")}</select>
+        <span class="small muted num" id="cvc" aria-live="polite"></span></div>
+      <div id="cvlist"></div><div id="cvpager"></div></div>`;
+  const draw = () => {
+    const q = st.q.toLowerCase();
+    const shown = convs.filter(c => (!st.src || c.workspace === st.src) && (!q || c.title.toLowerCase().includes(q)))
+      .sort((a, b) => (b.pinned - a.pinned) || b.updated - a.updated);
+    const pages = Math.max(1, Math.ceil(shown.length / st.size)); st.page = Math.min(st.page, pages - 1);
+    const from = st.page * st.size, slice = shown.slice(from, from + st.size);
+    $("#cvc").textContent = shown.length === convs.length ? plural(convs.length, "conversation") : `${fmtNum(shown.length)} of ${plural(convs.length, "conversation")}`;
+    const groups = [];
+    for (const c of slice) { const g = c.pinned ? "Pinned" : dayBucket(c.updated); if (groups.at(-1)?.[0] !== g) groups.push([g, []]); groups.at(-1)[1].push(c); }
+    $("#cvlist").innerHTML = groups.length ? groups.map(([g, cs]) => `<section class="convsection" aria-label="${esc(g)}"><h2 class="convbucket">${esc(g)}</h2><ul class="convlist">${cs.map(c => {
+      const w = byId[c.workspace], kk = KIND[w.kind] || KIND.database;
+      return `<li class="convrow"><button class="convopen" data-cvopen="${c.id}">
+        <span class="convtitle">${c.pinned ? icon("pin", 13) : ""}${esc(c.title)}</span>
+        <span class="convmeta"><span class="kind">${icon(kk[0], 13)}${esc(w.label)}</span><span>${plural(c.turns, "question")}</span>${when(c.updated)}</span></button>
+        <span class="convact"><button class="small ghost icon-only" data-cvpin="${c.id}" aria-label="${c.pinned ? "Unpin" : "Pin"} ${esc(c.title)}" title="${c.pinned ? "Unpin" : "Pin"}">${icon(c.pinned ? "pin-off" : "pin", 14)}</button>
+        <button class="small ghost icon-only" data-cvren="${c.id}" aria-label="Rename ${esc(c.title)}" title="Rename">${icon("pencil", 14)}</button>
+        <button class="small ghost icon-only danger" data-cvdel="${c.id}" aria-label="Delete ${esc(c.title)}" title="Delete">${icon("trash-2", 14)}</button></span></li>`;
+    }).join("")}</ul></section>`).join("")
+      : `<div class="empty"><h2>${convs.length ? "Nothing matches" : "No conversations yet"}</h2><p class="muted">${convs.length ? "Clear the filter or pick another source." : "Ask a question and it appears here, with its answers and the evidence behind them."}</p></div>`;
+    $("#cvpager").innerHTML = shown.length > 10 ? `<div class="pager"><span class="range num">${fmtNum(from + 1)}–${fmtNum(from + slice.length)} of ${fmtNum(shown.length)}</span>
+      <label class="pgsize">Per page <select id="cvsize" aria-label="Conversations per page">${[10, 25, 50].map(n => `<option ${n === st.size ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      ${pages > 1 ? `<span class="pgnav"><button type="button" class="small" data-cvp="-1" ${st.page ? "" : "disabled"} aria-label="Previous page">${icon("chevron-right", 14).replace('class="ico"', 'class="ico flip"')}</button>
+      <span class="small muted num">Page ${st.page + 1} of ${pages}</span>
+      <button type="button" class="small" data-cvp="1" ${st.page < pages - 1 ? "" : "disabled"} aria-label="Next page">${icon("chevron-right", 14)}</button></span>` : ""}</div>` : "";
+  };
+  draw();
+  $("#cvq").oninput = e => { st.q = e.target.value.trim(); st.page = 0; draw(); };
+  $("#cvs").onchange = e => { st.src = e.target.value; S.convSrc = st.src; st.page = 0; draw(); };
+  $("#cvnew").onclick = () => { clearThread(); if (st.src && st.src !== S.ws) guard(() => switchTo(st.src, "ask")); else go("ask"); };
+  const find = id => convs.find(c => c.id === id);
+  $("#view").onclick = async e => {
+    const t = e.target.closest("[data-cvopen],[data-cvpin],[data-cvren],[data-cvdel],[data-cvp]"); if (!t) return;
+    if (t.dataset.cvp) { st.page += +t.dataset.cvp; draw(); $(`[data-cvp="${t.dataset.cvp}"]`)?.focus(); return; }
+    if (t.dataset.cvopen) return openConv(t.dataset.cvopen);
+    const c = find(t.dataset.cvpin || t.dataset.cvren || t.dataset.cvdel);
+    if (t.dataset.cvpin) return guard(async () => { await api("PATCH", `/api/conversations/${c.id}`, {pinned: !c.pinned}); c.pinned = c.pinned ? 0 : 1; draw(); refreshConvs(); });
+    if (t.dataset.cvren) {
+      const title = await promptDialog({title: "Rename conversation", label: "Name", value: c.title}); if (!title) return;
+      return guard(async () => { await api("PATCH", `/api/conversations/${c.id}`, {title}); c.title = title; draw(); refreshConvs(); });
+    }
+    if (await confirmDialog({title: `Delete “${c.title}”?`, body: "Its questions and answers are deleted. This can't be undone.", action: "Delete conversation", danger: true}))
+      guard(async () => { await api("DELETE", `/api/conversations/${c.id}`); convs.splice(convs.indexOf(c), 1); if (S.conv === c.id) clearThread(); draw(); refreshConvs(); });
+  };
+  $("#view").onchange = e => { if (e.target.id === "cvsize") { st.size = +e.target.value; st.page = 0; draw(); $("#cvsize")?.focus(); } };
+}
+
+/** Refresh the sidebar's recent conversations without leaving the page. */
+async function refreshConvs() {
+  if (!S.ws) return;
+  const ws = S.ws, convs = await api("GET", `/api/conversations?ws=${ws}`).catch(() => null);
+  if (!convs || S.ws !== ws) return;
+  S.convs = convs;
+  $(".convs")?.replaceWith(Object.assign(document.createElement("div"), {innerHTML: convNavHtml(current())}).firstElementChild);
 }
 
 // ---------------------------------------------------------------- search
@@ -808,6 +937,33 @@ async function dbFileBody(picked, url) {
   if (picked.length > 1 || /\.parquet$/i.test(picked[0].name))
     return {files: await Promise.all(picked.map(async f => ({filename: f.name, content: await fileB64(f)}))), filename: picked[0].name};
   return {filename: picked[0].name, content: await fileB64(picked[0])};
+}
+
+/** The Sources tab: every database, dataset and system in the workspace beside the selected one's tables or tools. */
+function viewSources() {
+  viewData();
+  const view = $("#view"); if (!view || $(".srcwrap", view)) return;
+  const sp = currentSpace(), detail = document.createElement("section");
+  detail.className = "srcdetail"; detail.setAttribute("aria-label", "Selected source");
+  while (view.firstChild) detail.append(view.firstChild);
+  const kinds = Object.entries(KIND_GROUP).filter(([k]) => sp.sources.some(w => w.kind === k));
+  const rail = document.createElement("aside");
+  rail.className = "srcrail"; rail.setAttribute("aria-label", `Sources in ${sp.label}`);
+  rail.innerHTML = `<div class="srcrailhead"><h2>Sources</h2><span class="muted small num">${fmtNum(sp.sources.length)}</span>
+      <button class="small ghost icon-only" id="srcadd" title="Connect a source" aria-label="Connect a source">${icon("plus", 14)}</button></div>
+    ${sp.sources.length > 6 ? `<label class="sr-only" for="srcq">Filter sources</label><input id="srcq" type="text" role="searchbox" placeholder="Filter sources" autocomplete="off">` : ""}
+    <div class="srcgroups">${kinds.map(([k, g]) => `<div class="srcgroup" data-kind="${k}"><h3>${icon(KIND[k][0], 13)}${g}</h3>
+      ${sp.sources.filter(w => w.kind === k).map(w => `<button class="srcitem${w.id === S.ws ? " on" : ""}" data-src-open="${w.id}" data-name="${esc(w.label.toLowerCase())}" ${w.id === S.ws ? 'aria-current="true"' : ""}>
+        <span class="sn">${esc(w.label)}</span><span class="sm">${w.kind === "system" ? plural(w.tools, "tool") : plural(w.tables, "table")}${w.role !== "owner" ? ` · ${esc(w.role)}` : ""}</span></button>`).join("")}</div>`).join("")}</div>`;
+  const wrap = document.createElement("div"); wrap.className = "srcwrap"; wrap.append(rail, detail); view.append(wrap);
+  $("#srcadd", rail).onclick = () => connectDialog();
+  rail.addEventListener("click", e => { const b = e.target.closest("[data-src-open]"); if (b && b.dataset.srcOpen !== S.ws) guard(() => switchTo(b.dataset.srcOpen, "data")); });
+  $("#srcq", rail)?.addEventListener("input", e => { const q = e.target.value.trim().toLowerCase();
+    $$(".srcitem", rail).forEach(b => b.hidden = !!q && !b.dataset.name.includes(q));
+    $$(".srcgroup", rail).forEach(g => g.hidden = !$$(".srcitem:not([hidden])", g).length); });
+  // On narrow screens the list is a horizontal strip: bring the selected source into view without moving the page.
+  const on = $(".srcitem.on", rail), strip = $(".srcgroups", rail);
+  if (on && strip.scrollWidth > strip.clientWidth) strip.scrollLeft = Math.max(0, on.offsetLeft - strip.offsetLeft - 16);
 }
 
 function viewData() {
@@ -1004,7 +1160,7 @@ function viewSystem() {
     <div id="fixes"></div>
     ${owner ? `<div class="card"><h2>Remove ${esc(w.label)}</h2><p class="small muted" style="margin:4px 0 12px">Removes the connection and its stored credentials from LinkIQ. The system isn't touched.</p><button class="danger" id="rm">${icon("trash-2", 14)}Remove ${esc(w.label)}</button></div>` : ""}`;
   $$("[data-view2]").forEach(b => b.onclick = () => go(b.dataset.view2));
-  loadFixes(S.ws, viewSystem);
+  loadFixes(S.ws, viewSources);
   cardPager(".toolcard", {size: 12, label: "tools"});
   $("#rf")?.addEventListener("click", () => guard(async () => { const r = await api("POST", `/api/workspaces/${S.ws}/system/refresh`);
     toast(`${plural(r.tools.length, "tool")} read again.`); await loadWorkspace(); render(); }));
@@ -1159,28 +1315,113 @@ function prepDialog(ws, ds) {
 
 // ---------------------------------------------------------------- tools, team, activity
 async function viewTools() {
-  const fresh = ticket();
-  $("#view").innerHTML = `${head("Saved tools", "Questions an owner saved for the team. Each runs a fixed, checked plan, always read-only; Claude and Cursor see them over MCP too.")}<div class="card">${skeleton()}</div>`;
-  const tools = await guard(() => api("GET", `/api/workspaces/${S.ws}/tools`));
-  if (!tools) { if (fresh()) loadError("Saved tools", "The saved tools couldn't be read.", viewTools); return; }
-  if (!fresh()) return;
-  $("#view").innerHTML = `${head("Saved tools", "Questions an owner saved for the team. Each runs a fixed, checked plan, always read-only; Claude and Cursor see them over MCP too.")}
-    ${tools.map(t => `<div class="card saved-tool-card"><div class="row"><h2 class="grow">${esc(t.name)}</h2><button data-run="${t.slug}">${icon("play", 14)}Run</button>
+  const fresh = ticket(), ws = S.ws, w = S.wsInfo, owner = w.role === "owner";
+  const intro = "Fixed, checked questions anyone here can run, the ones LinkIQ suggests from what people ask, and the tools Claude and Cursor get for this source. Every tool reads only.";
+  $("#view").innerHTML = `${head("Tools", intro)}<div class="card">${skeleton()}</div>`;
+  const [tools, sug, man] = await Promise.all([
+    api("GET", `/api/workspaces/${ws}/tools`).catch(() => null),
+    api("GET", `/api/workspaces/${ws}/tools/suggested`).then(r => r.suggestions).catch(() => []),
+    api("GET", "/api/mcp/manifest").then(r => r.tools.filter(t => t.workspace === ws)).catch(() => null)]);
+  if (!tools) { if (fresh()) loadError("Tools", "The tools for this source couldn't be read.", viewTools); return; }
+  if (!fresh() || S.ws !== ws) return;
+  const tab = ["saved", "suggested", "generated"].includes(S.toolTab) ? S.toolTab : "saved";
+  const tabs = [["saved", "Saved", tools.length, "bookmark"], ["suggested", "Suggested", sug.length, "sparkle"], ["generated", "For Claude & Cursor", man ? man.length : 0, "plug"]];
+  const systemTool = t => w.kind === "system" ? (w.tools || []).find(x => x.name === t.plan?.system_tool) : null;
+  const what = t => t.plan?.system_tool ? `${esc(systemTool(t)?.title || t.plan.system_tool)}${Object.keys(t.plan.arguments || {}).length ? ` with ${esc(Object.entries(t.plan.arguments).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", "))}` : ""}`
+    : planSummary(t.plan);
+  const savedHtml = tools.length ? tools.map(t => `<div class="card saved-tool-card"><div class="row toolhead"><div class="grow"><h2>${esc(t.name)}</h2>
+        <p class="small muted">“${esc(t.question)}” · saved by ${esc(t.author || "someone")} ${when(t.created)}</p></div>
+      <button data-run="${t.slug}">${icon("play", 14)}Run</button>
+      ${owner ? `<button class="ghost" data-edit="${t.slug}">${icon("pencil", 14)}Edit</button>` : ""}
       <button class="ghost" data-askq="${esc(t.question)}">${icon("message-square", 14)}Open in Ask</button>
-      ${S.wsInfo.role === "owner" ? `<button class="ghost danger" data-del="${t.slug}" aria-label="Remove ${esc(t.name)}">${icon("trash-2", 14)}</button>` : ""}</div>
-      <p class="small muted" style="margin-top:4px">“${esc(t.question)}” · saved by ${esc(t.author || "someone")}</p><div id="out-${t.slug}"></div></div>`).join("")
-      || `<div class="card empty"><h2>No saved tools yet</h2><p class="muted">After an answer you trust, choose <b>Save as a tool</b>. The team, Claude and Cursor can then run exactly that plan.</p>
-      <div class="actions"><button class="primary" data-view2="ask">${icon("message-square", 14)}Ask a question</button></div></div>`}`;
+      ${owner ? `<button class="ghost danger icon-only" data-del="${t.slug}" aria-label="Remove ${esc(t.name)}" title="Remove">${icon("trash-2", 14)}</button>` : ""}</div>
+      <p class="toolplan small">${icon(t.plan?.system_tool ? "plug-zap" : "code", 13)}<span>${what(t)}</span></p><div id="out-${t.slug}"></div></div>`).join("")
+    : `<div class="card empty"><h2>No saved tools yet</h2><p class="muted">After an answer you trust, choose <b>Save as a tool</b>${sug.length ? `, or save one of the ${plural(sug.length, "suggestion")} LinkIQ found` : ""}. The team, Claude and Cursor can then run exactly that plan.</p>
+      <div class="actions"><button class="primary" data-view2="ask">${icon("message-square", 14)}Ask a question</button>${sug.length ? `<button data-tab-go="suggested">See suggestions</button>` : ""}</div></div>`;
+  const sugHtml = sug.length ? `<p class="small muted tabintro">Questions people got the same answer to at least three times. ${owner ? "Save one and it becomes a saved tool and an MCP tool for everyone who can see this source." : "An owner can save them as tools."}</p>
+    ${sug.map((g, i) => `<div class="card suggest-card"><div class="row toolhead"><div class="grow"><h2>${esc(g.name)}</h2>
+      <p class="small muted">Asked ${plural(g.asked, "time")} · last ${when(g.last)}</p></div>
+      ${owner ? `<button class="primary" data-sugsave="${i}">${icon("bookmark", 14)}Save as tool</button>` : ""}
+      <button class="ghost" data-askq="${esc(g.question)}">${icon("message-square", 14)}Open in Ask</button></div>
+      <p class="toolplan small">${icon(g.plan?.system_tool ? "plug-zap" : "code", 13)}<span>${g.plan?.system_tool ? esc(g.plan.system_tool) : planSummary(g.plan)}</span></p>
+      <ul class="sugq">${g.questions.map(q => `<li>“${esc(q)}”</li>`).join("")}</ul></div>`).join("")}`
+    : `<div class="card empty"><h2>No suggestions yet</h2><p class="muted">When people get answers from the same plan three times or more, it shows up here as a tool you can save in one click.</p></div>`;
+  const SRC = {table: ["table", "Table"], saved: ["bookmark", "Saved tool"], system: ["plug-zap", "System tool"]};
+  const genHtml = man == null ? `<div class="card empty"><h2>Couldn't read the generated tools</h2><p class="muted">Try again in a moment.</p></div>`
+    : `<p class="small muted tabintro">LinkIQ builds these automatically: one per shared table, saved tool and read-only system tool, rebuilt when they change. Personal columns, masked filters and tools that change data are never included. ${owner ? `To change one, edit its saved tool${w.kind === "system" ? ", or switch system tools on and off on the Sources tab" : ", or share and withhold tables on the Sources tab"}.` : ""}</p>
+      <div class="card flush">${tableHtml([
+        {key: "name", label: "Tool", render: t => `<td><span class="mono small">${esc(t.name)}</span><div class="xs faint">${esc(t.title)}</div></td>`},
+        {key: "source", label: "Made from", render: t => `<td class="nowrap"><span class="kind">${icon(SRC[t.source]?.[0] || "wrench", 13)}${SRC[t.source]?.[1] || esc(t.source)}</span></td>`},
+        {key: "description", label: "What it does", sort: false, num: false, render: t => `<td class="small cellwrap">${esc(t.description)}</td>`},
+        {key: "inputs", label: "Inputs", sort: false, num: false, render: t => { const p = Object.keys(t.input_schema?.properties || {}); return `<td class="small">${p.length ? p.map(x => `<code>${esc(x)}</code>`).join(" ") : `<span class="faint">none</span>`}</td>`; }},
+      ], man, {flush: true, pageSize: 10, empty: "No generated tools for this source yet."})}</div>
+      <div class="actions"><button data-view2="ai">${icon("plug", 14)}Connect Claude or Cursor</button>${w.kind === "system" ? `<button data-view2="data">${icon("plug-zap", 14)}Manage system tools</button>` : ""}</div>`;
+  $("#view").innerHTML = `${head("Tools", intro)}
+    <div class="tabs" role="tablist" aria-label="Kinds of tool">${tabs.map(([k, l, n, ic]) => `<button role="tab" id="tt-${k}" aria-controls="tp-${k}" aria-selected="${k === tab}" class="${k === tab ? "on" : ""}" data-ttab="${k}">${icon(ic, 14)}${l}<span class="count">${fmtNum(n)}</span></button>`).join("")}</div>
+    <div role="tabpanel" id="tp-saved" aria-labelledby="tt-saved" ${tab === "saved" ? "" : "hidden"}>${savedHtml}</div>
+    <div role="tabpanel" id="tp-suggested" aria-labelledby="tt-suggested" ${tab === "suggested" ? "" : "hidden"}>${sugHtml}</div>
+    <div role="tabpanel" id="tp-generated" aria-labelledby="tt-generated" ${tab === "generated" ? "" : "hidden"}>${genHtml}</div>`;
+  const show = k => { S.toolTab = k; $$("[data-ttab]").forEach(b => { const on = b.dataset.ttab === k; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+    $$("[role=tabpanel]").forEach(p => p.hidden = p.id !== `tp-${k}`); };
+  $$("[data-ttab]").forEach(b => b.onclick = () => show(b.dataset.ttab));
+  $$("[data-tab-go]").forEach(b => b.onclick = () => show(b.dataset.tabGo));
   $$("[data-view2]").forEach(b => b.onclick = () => go(b.dataset.view2));
   $$("[data-askq]").forEach(b => b.onclick = () => { S.prefill = b.dataset.askq; go("ask"); });
   cardPager(".saved-tool-card", {size: 12, label: "saved tools"});
   $$("[data-run]").forEach(b => b.onclick = () => guard(async () => {
     const out = $(`#out-${b.dataset.run}`);
     out.innerHTML = skeleton();
-    const r = await api("POST", `/api/workspaces/${S.ws}/tools/${b.dataset.run}/run`);
+    const r = await api("POST", `/api/workspaces/${ws}/tools/${b.dataset.run}/run`);
     out.innerHTML = `<p style="margin:12px 0 4px">${redacted(narrate({result: {rows: r.rows}}))}</p>${tableHtml(r.columns, r.rows)}`; },
     () => { const out = $(`#out-${b.dataset.run}`); if (out) out.innerHTML = `<div class="errbox small" style="margin-top:12px">The tool couldn't run. Check its source and try again.</div>`; }));
-  $$("[data-del]").forEach(b => b.onclick = async () => { if (await confirmDialog({title: "Remove this saved tool?", body: "The team, Claude and Cursor can no longer run it. Answers already given are kept.", action: "Remove tool", danger: true})) guard(async () => { await api("DELETE", `/api/workspaces/${S.ws}/tools/${b.dataset.del}`); viewTools(); }); });
+  $$("[data-edit]").forEach(b => b.onclick = () => editTool(tools.find(t => t.slug === b.dataset.edit), systemTool));
+  $$("[data-sugsave]").forEach(b => b.onclick = async () => { const g = sug[+b.dataset.sugsave];
+    const name = await promptDialog({title: "Save as a tool", label: "Name", value: g.name.replace(/[^A-Za-z0-9 _-]/g, "").slice(0, 48) || "Tool", action: "Save tool",
+      body: "The team, Claude and Cursor can then run exactly this plan, read-only."});
+    if (name) guard(async () => { await api("POST", `/api/workspaces/${ws}/tools`, {name, question: g.question, plan: g.plan}); toast(`Saved “${name}”.`); S.toolTab = "saved"; viewTools(); }); });
+  $$("[data-del]").forEach(b => b.onclick = async () => { if (await confirmDialog({title: "Remove this saved tool?", body: "The team, Claude and Cursor can no longer run it. Answers already given are kept.", action: "Remove tool", danger: true})) guard(async () => { await api("DELETE", `/api/workspaces/${ws}/tools/${b.dataset.del}`); viewTools(); }); });
+}
+
+/** One line a person can read for a stored plan: what it adds up, grouped and filtered by what, and how many rows. */
+function planSummary(p) {
+  if (!p || typeof p !== "object") return "";
+  const col = c => esc(String(c).split(".").pop());
+  const m = (p.metrics || []).map(x => `${esc(x.op === "count" && x.column === "*" ? "count of rows" : `${x.op} of ${col(x.column)}`)}`).join(", ");
+  const parts = [m || `rows of ${col(p.table)}`, p.metrics?.length ? `from ${col(p.table)}` : ""];
+  if (p.group_by?.length) parts.push(`by ${p.group_by.map(col).join(", ")}`);
+  if (p.time_grain) parts.push(`per ${esc(p.time_grain.grain)}`);
+  if (p.filters?.length) parts.push(`where ${p.filters.map(f => `${col(f.column)} ${esc(f.op)} ${esc(Array.isArray(f.value) ? f.value.join(", ") : f.value)}`).join(" and ")}`);
+  if (p.limit) parts.push(`· up to ${fmtNum(p.limit)} rows`);
+  return parts.filter(Boolean).join(" ");
+}
+
+/** An owner edits a saved tool: name, question, and its system-tool inputs or its plan. The server checks the plan
+ *  against the schema exactly as when it was first saved (read-only, shared tables, no personal columns). */
+function editTool(t, systemTool) {
+  if (!t) return;
+  const st = systemTool(t), isSys = !!t.plan?.system_tool;
+  modal(`<h2>Edit “${esc(t.name)}”</h2><p>The tool keeps its name for Claude and Cursor (<code>${esc(t.slug)}</code>). Changes apply to everyone at once.</p>
+    <form id="etf"><label for="etn">Name</label><input id="etn" value="${esc(t.name)}" required maxlength="49" autocomplete="off">
+      <label for="etq">The question it answers</label><textarea id="etq" rows="2" maxlength="500" required>${esc(t.question)}</textarea>
+      ${isSys ? `<fieldset class="well"><legend class="small">Inputs sent to ${esc(st?.title || t.plan.system_tool)}</legend>${st ? fieldsHtml(st.input_schema, t.plan.arguments || {}, "et") : `<p class="small muted">This tool is no longer offered by the system.</p>`}</fieldset>`
+        : `<p class="toolplan small">${icon("code", 13)}<span>${planSummary(t.plan)}</span></p>
+          <label for="etl">Most rows to return <span class="faint">(optional)</span></label><input id="etl" type="number" min="1" max="1000" value="${esc(t.plan.limit ?? "")}" style="width:9em">
+          <details><summary>Edit the plan (advanced)</summary><label for="etp">Plan</label><textarea id="etp" class="mono" rows="9" spellcheck="false">${esc(JSON.stringify(t.plan, null, 2))}</textarea>
+          <p class="hint">${icon("shield-check", 13)} LinkIQ compiles the plan before saving: only shared tables, joins along keys, no personal columns, read-only.</p></details>`}
+      <p class="errbox small" id="eterr" role="alert" hidden></p>
+      <div class="foot"><button class="primary" type="submit">Save changes</button><button type="button" data-close>Cancel</button></div></form>`, (bg, close) => {
+    const planBox = $("#etp", bg), limit = $("#etl", bg);
+    limit?.addEventListener("input", () => { try { const p = JSON.parse(planBox.value); if (limit.value) p.limit = +limit.value; else delete p.limit; planBox.value = JSON.stringify(p, null, 2); } catch { /* the plan box has an edit in progress */ } });
+    $("#etf", bg).onsubmit = e => { e.preventDefault(); const err = $("#eterr", bg); err.hidden = true;
+      let plan;
+      try { plan = isSys ? {system_tool: t.plan.system_tool, arguments: st ? readFields(bg) : t.plan.arguments} : JSON.parse(planBox.value); }
+      catch { err.textContent = "The plan isn't valid JSON."; err.hidden = false; return; }
+      const btn = $("button[type=submit]", bg); btn.disabled = true;
+      api("PATCH", `/api/workspaces/${S.ws}/tools/${t.slug}`, {name: $("#etn", bg).value.trim(), question: $("#etq", bg).value.trim(), plan})
+        .then(() => { close(); toast("Tool saved."); viewTools(); })
+        .catch(x => { err.textContent = x.message; err.hidden = false; btn.disabled = false; });
+    };
+  }, "wide");
 }
 
 function viewTeam() {

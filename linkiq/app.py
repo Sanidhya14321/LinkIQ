@@ -221,6 +221,17 @@ def me(w: Who = Depends(who)):
             seen = service.view(w, item["id"], workspaces.get(item["id"]))["meta"]
             item["tables"], item["tools"] = len(seen.get("shared", [])), len(seen.get("tools", []))
             item["shared_by"] = w.scopes[item["id"]].org_name
+    # The workspace a source belongs to: the organization that owns it, "shared" for a partner's source, else personal
+    held = {r["workspace"]: r for r in store.all(
+        "SELECT s.workspace, o.id, o.name FROM org_sources s JOIN orgs o ON o.id=s.org WHERE s.workspace IN "
+        f"({','.join('?' * len(listed))})", [i["id"] for i in listed])} if listed else {}
+    for item in listed:
+        if item["role"] == "partner":
+            item["space"] = {"id": "shared", "label": "Shared with you"}
+        elif item["id"] in held:
+            item["space"] = {"id": f"org:{held[item['id']]['id']}", "label": held[item["id"]]["name"]}
+        else:
+            item["space"] = {"id": "personal", "label": "Personal"}
     return {"name": w.name, "email": w.email, "via": w.via, "workspaces": listed, "org": org,
             "datasets_enabled": datasets.enabled(), "sie": sie.status()}
 
@@ -639,6 +650,13 @@ def tools(ws: str, w: Who = Depends(who)):
 def save_tool(ws: str, data: dict = JSON, w: Who = Depends(who)):
     name, question, plan = body_of(data, "name", "question", "plan")
     return service.save_tool(w, ws, name or "", question or "", plan or {})
+
+
+@app.patch("/api/workspaces/{ws}/tools/{slug}")
+def update_tool(ws: str, slug: str, data: dict = JSON, w: Who = Depends(who)):
+    """Edit a saved tool: its name, the question it answers, and its plan or system-tool inputs (checked like a new one)."""
+    name, question, plan = body_of(data, "name", "question", "plan")
+    return service.update_tool(w, ws, slug, name, question, plan)
 
 
 @app.post("/api/workspaces/{ws}/tools/{slug}/run")

@@ -4,7 +4,7 @@ import { icon } from "./icons.js";
 
 const KEY = "linkiq:theme";
 const MODES = [["system", "monitor", "Match the system"], ["light", "sun", "Light"], ["dark", "moon", "Dark"]];
-const META = {light: "#f9f8f6", dark: "#131620"};
+const META = {light: "#faf7f1", dark: "#0d1518"};
 const media = matchMedia("(prefers-color-scheme: dark)");
 
 export const theme = () => { const t = localStorage.getItem(KEY); return t === "light" || t === "dark" ? t : "system"; };

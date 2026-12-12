@@ -724,19 +724,24 @@ class Service:
                 done[role] = f"failed: {str(exc)[:80]}"
         return done
 
-    def save_tool(self, who: Who, ws: str, name: str, question: str, plan: dict) -> dict:
-        require(who.owns(ws), 403, "owner_only", "Only owners can save tools for the team.")
+    def _check_tool(self, w: dict, name: str, plan: dict) -> None:
+        """A saved tool must be well named and must run: a checked plan, or an enabled read-only system tool."""
         require(re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{1,48}", name or ""), 422, "invalid_name", "Name it with 2–49 letters, digits or spaces.")
-        w = self.ws.get(ws)
+        require(isinstance(plan, dict), 422, "invalid_plan", "The plan must be an object.")
         if w["kind"] == "system":  # a system call: {"system_tool": name, "arguments": {...}}, read-only tools only
             from .systems import check_arguments
-            tool = next((t for t in w["meta"].get("tools", []) if t["name"] == (plan or {}).get("system_tool")), None)
+            tool = next((t for t in w["meta"].get("tools", []) if t["name"] == plan.get("system_tool")), None)
             require(tool and tool.get("enabled") and tool.get("read_only"), 422, "invalid_plan",
                     "Only enabled read-only tools can be saved.")
-            problems = check_arguments(tool, (plan or {}).get("arguments") or {})
+            problems = check_arguments(tool, plan.get("arguments") or {})
             require(not problems, 422, "invalid_input", "Those inputs don't fit the tool: " + "; ".join(problems))
         else:
             compile_plan(plan, w["meta"])  # refuse anything that wouldn't run
+
+    def save_tool(self, who: Who, ws: str, name: str, question: str, plan: dict) -> dict:
+        require(who.owns(ws), 403, "owner_only", "Only owners can save tools for the team.")
+        w = self.ws.get(ws)
+        self._check_tool(w, name, plan)
         slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
         require(not self.store.one("SELECT 1 FROM saved_tools WHERE workspace=? AND slug=?", (ws, slug)), 409, "exists",
                 "A tool with that name already exists here.")
@@ -824,6 +829,27 @@ class Service:
             return {"tool": tool["name"], "question": tool["question"],
                     **{k: out[k] for k in ("columns", "rows", "capped", "call", "withheld_columns", "masked") if k in out}}
         return {"tool": tool["name"], "question": tool["question"], **self.run_plan(who, ws, tool["plan"])}
+
+    def update_tool(self, who: Who, ws: str, slug: str, name: str | None = None, question: str | None = None,
+                    plan: dict | None = None) -> dict:
+        """An owner edits a saved tool. The slug (its MCP name and URL) stays, so Claude and Cursor keep finding it.
+        A changed plan or set of inputs goes through the same checks as a new tool: it must compile, read-only."""
+        require(who.owns(ws), 403, "owner_only", "Only owners can change tools.")
+        row = self.store.one("SELECT * FROM saved_tools WHERE workspace=? AND slug=?", (ws, slug))
+        require(row, 404, "no_tool", "That tool doesn't exist here.")
+        name = row["name"] if name is None else str(name).strip()
+        question = row["question"] if question is None else str(question).strip()
+        require(0 < len(question) <= 500, 422, "invalid_question", "Describe the question in up to 500 characters.")
+        new_plan = json.loads(row["plan"]) if plan is None else plan
+        w = self.ws.get(ws)
+        self._check_tool(w, name, new_plan)
+        with self.store.tx() as db:
+            db.execute("UPDATE saved_tools SET name=?, question=?, plan=? WHERE workspace=? AND slug=?",
+                       (name, question, json.dumps(new_plan), ws, slug))
+        self.store.audit(ws, who.id, "tool.edit", slug=slug, name=name, plan_changed=plan is not None)
+        if plan is not None and w["kind"] != "system":
+            self.memory.remember(ws, w["meta"], question, new_plan, verified=True, source="saved tool", by=who.id)
+        return {"slug": slug, "name": name, "question": question, "plan": new_plan}
 
     def delete_tool(self, who: Who, ws: str, slug: str) -> None:
         require(who.owns(ws), 403, "owner_only", "Only owners can remove tools.")

@@ -6,7 +6,7 @@ const fs = require("fs");
 const { chromium } = require(process.env.PLAYWRIGHT || "playwright");
 const base = (process.argv[2] || "http://127.0.0.1:8300").replace(/\/$/, ""), out = process.argv[3] || "ux-scan";
 const WIDTHS = process.env.UX_WIDTHS ? JSON.parse(process.env.UX_WIDTHS) : [[1440, 900], [1024, 768], [390, 844]];
-const PAGES = ["home", "ask", "search", "data", "analytics", "quality", "tools", "datasets", "team", "activity", "org", "knowledge", "results",
+const PAGES = ["home", "ask", "convs", "search", "data", "analytics", "quality", "tools", "datasets", "team", "activity", "org", "knowledge", "results",
                "models", "ai", "guide"];
 fs.mkdirSync(out, { recursive: true });
 (async () => {
@@ -41,7 +41,7 @@ fs.mkdirSync(out, { recursive: true });
           if (el.closest(".sr-only")) continue;
           if (el.matches("td, th") && el.textContent.trim().length > 4 && r.width < 48 && r.height > 70)
             issues.push({ kind: "column squeezed to a few letters", el: path(el), text: el.textContent.trim().slice(0, 30), w: Math.round(r.width) });
-          if (/(auto|scroll)/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1 && !el.matches(".tablewrap, pre, .codeblock, .codeblock *, .cols, .chips, .seg, .chart-scroll") && !(el.matches(".card.flush") && el.querySelector("table")))
+          if (/(auto|scroll)/.test(s.overflowX) && el.scrollWidth > el.clientWidth + 1 && !el.matches(".tablewrap, pre, .codeblock, .codeblock *, .cols, .chips, .seg, .chart-scroll, .srcgroups, .tabs") && !(el.matches(".card.flush") && el.querySelector("table")))
             issues.push({ kind: "scrolls sideways inside", el: path(el), by: el.scrollWidth - el.clientWidth });
           if (el.children.length === 0 && el.scrollWidth > el.clientWidth + 2 && s.overflow !== "visible" && s.textOverflow !== "ellipsis" && !/(auto|scroll)/.test(s.overflowX)
               && el.textContent.trim() && !el.closest(".sr-only")) issues.push({ kind: "text cut off", el: path(el), text: el.textContent.trim().slice(0, 40) });

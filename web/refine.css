@@ -223,3 +223,126 @@ tbody tr:last-child td { border-bottom: 0; }
   .facts { grid-template-columns: 1fr; }
   .hbar-row { grid-template-columns: minmax(64px, 0.4fr) minmax(50px, 1fr) auto; }
 }
+
+/* --- shell: workspace switcher, grouped navigation, recent conversations ------------------------------------------- */
+.side { gap: 14px; }
+.spacepick label { margin: 0 0 6px; padding: 0 2px; color: var(--rail-muted); font-size: var(--t-xs); font-weight: 500; }
+.spacesel { position: relative; }
+.spacesel .spaceicon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--rail-accent); pointer-events: none; display: inline-flex; }
+.spacesel select { padding-left: 32px; background-color: var(--rail-2); color: var(--rail-strong); border-color: var(--rail-3); font-weight: 500; min-height: 38px; }
+.spacesel select:hover { border-color: var(--rail-muted); }
+.spacesel select:disabled { opacity: 1; cursor: default; }
+.spacesel select option { background: var(--surface); color: var(--text); }
+.side #newconn { width: 100%; }
+.nav { gap: 0; }
+.navgroup { display: grid; gap: 2px; padding-bottom: 6px; }
+.navgroup + .navgroup { border-top: 1px solid var(--rail-line); padding-top: 4px; }
+.nav h4 { padding: 8px 10px 4px; }
+.nav button > span:first-of-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nav button .count { margin-left: auto; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px; background: var(--rail-2); color: var(--rail-muted); display: inline-grid; place-items: center; font-size: 11px; }
+.nav button.on .count { background: var(--rail-2); color: var(--rail-strong); }
+.convs { gap: 1px; border-top: 1px solid var(--rail-line); padding-top: 6px; }
+.convhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.convhead h4 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.convs .convhead button { display: inline-flex; width: 28px; height: 28px; color: var(--rail-muted); }
+.convhead button:hover { color: var(--rail-strong); background: var(--rail-2); }
+.convgroup { display: block; padding: 6px 10px 2px; color: var(--rail-muted); font-size: 11px; }
+.convs .convitem { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 8px; height: 30px; line-height: 1; text-align: left; }
+.convitem .ico { opacity: 0.7; }
+.convitem .ct { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.convitem .cm { color: var(--rail-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.convempty { padding: 4px 10px; color: var(--rail-muted); font-size: var(--t-xs); line-height: 1.5; }
+.convs .convall { display: flex; align-items: center; justify-content: flex-start; gap: 8px; height: 30px; color: var(--rail-accent); font-size: var(--t-sm); }
+.convs .convall:hover { color: var(--rail-strong); }
+.side .foot .who { gap: 8px; }
+.avatar { width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center; flex: none; background: var(--rail-3); color: var(--rail-strong); font-size: 11px; font-weight: 600; }
+.whoname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* --- top bar: workspace › source › page ---------------------------------------------------------------------------- */
+.crumbs { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; color: var(--muted); }
+.crumb-space { font-size: var(--t-sm); font-weight: 500; color: var(--text); white-space: nowrap; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; }
+.srcpick { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.srcpick label { margin: 0; font-size: var(--t-xs); color: var(--muted); font-weight: 500; }
+.top .srcpick #ws { min-width: 180px; max-width: min(320px, 36vw); }
+
+/* --- Sources tab: list of sources beside the selected one -------------------------------------------------------- */
+.srcwrap { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 24px; align-items: start; }
+.srcrail { position: sticky; top: 76px; display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-surf); background: var(--surface); max-height: calc(100vh - 100px); overflow: auto; }
+.srcrailhead { display: flex; align-items: center; gap: 8px; }
+.srcrailhead h2 { font-size: var(--t-ui); }
+.srcrailhead button { margin-left: auto; }
+.srcrail input { min-height: 32px; padding: 6px 10px; }
+.srcgroups { display: grid; gap: 12px; }
+.srcgroup { display: grid; gap: 2px; }
+.srcgroup h3 { display: flex; align-items: center; gap: 6px; font-size: var(--t-xs); font-weight: 500; color: var(--muted); padding: 2px 8px; }
+.srcitem { display: grid; justify-content: stretch; align-content: center; justify-items: start; gap: 2px; height: auto; min-height: 42px; padding: 7px 10px; border: 1px solid transparent; background: none; text-align: left; white-space: normal; width: 100%; }
+.srcitem:hover { background: var(--hover); border-color: transparent; }
+.srcitem.on { background: var(--accent-soft); border-color: var(--accent-line); }
+.srcitem .sn { font-weight: 500; color: var(--ink); overflow-wrap: anywhere; line-height: 1.3; }
+.srcitem .sm { font-size: var(--t-xs); color: var(--muted); font-weight: 400; }
+.srcitem.on .sn { color: var(--accent-text); }
+.srcdetail { min-width: 0; }
+
+/* --- Conversations page --------------------------------------------------------------------------------------------- */
+.convpage #cvlist { padding: 0 20px 8px; }
+.convpage #cvpager .pager { padding: 8px 20px 12px; border-top: 1px solid var(--line); }
+.convsection + .convsection { margin-top: 6px; }
+.convbucket { font-size: var(--t-xs); font-weight: 500; color: var(--muted); padding: 14px 0 6px; }
+.convlist { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.convrow { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.convopen { flex: 1; min-width: 0; width: 100%; display: grid; justify-content: stretch; justify-items: start; gap: 4px; height: auto; padding: 12px 8px; border: 0; border-radius: 0; background: none; text-align: left; white-space: normal; }
+.convopen:hover { background: var(--row-hover); }
+.convtitle { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; color: var(--ink); font-size: var(--t-ui); overflow-wrap: anywhere; }
+.convmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; color: var(--muted); font-size: var(--t-xs); font-weight: 400; }
+.convmeta .kind { font-size: var(--t-xs); }
+.convact { display: inline-flex; gap: 2px; flex: none; opacity: 0.55; transition: opacity 150ms var(--ease); }
+.convrow:hover .convact, .convrow:focus-within .convact { opacity: 1; }
+
+/* --- Tools ---------------------------------------------------------------------------------------------------------- */
+.tabs button .count { margin-left: 6px; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px; background: var(--sunk); border: 1px solid var(--line); display: inline-grid; place-items: center; font-size: 11px; color: var(--muted); }
+.tabs button.on .count { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-text); }
+.tabintro { margin: -6px 0 14px; max-width: 80ch; }
+.toolhead { align-items: flex-start; }
+.toolhead h2 { font-size: var(--t-body); }
+.toolhead p { margin-top: 4px; }
+.toolplan { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; padding: 9px 12px; border-radius: var(--r-ctl); background: var(--sunk); border: 1px solid var(--line); color: var(--text); font-family: var(--mono); font-size: var(--t-xs); line-height: 1.55; overflow-wrap: anywhere; }
+.toolplan .ico { margin-top: 2px; color: var(--muted); }
+.sugq { margin: 10px 0 0; padding-left: 18px; color: var(--muted); font-size: var(--t-sm); display: grid; gap: 2px; }
+
+@media (max-width: 1020px) {
+  .srcwrap { grid-template-columns: 1fr; gap: 16px; }
+  .srcrail { position: static; max-height: none; padding: 12px; }
+  .srcgroups { display: flex; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; padding-bottom: 4px; scrollbar-width: thin; }
+  .srcgroup { display: flex; gap: 6px; align-items: stretch; flex: none; }
+  .srcgroup h3 { display: none; }
+  .srcitem { width: auto; min-width: 140px; max-width: 220px; border-color: var(--line); flex: none; }
+}
+@media (max-width: 820px) {
+  .crumbs { flex: 1 1 100%; }
+  .top .srcpick { flex: 1; }
+  .top .srcpick #ws { min-width: 0; max-width: none; width: 100%; flex: 1; }
+  .top > .crumb { display: none; }
+  .convpage #cvlist { padding: 0 16px 8px; }
+  .convpage #cvpager .pager { padding: 8px 16px 12px; }
+  .convact { opacity: 1; }
+}
+@media (max-width: 560px) {
+  .crumb-space { display: none; }
+  .crumbs > .ico { display: none; }
+  .top .kind { display: none; }
+  .toolhead { flex-wrap: wrap; }
+  .toolhead > .grow { flex-basis: 100%; }
+  /* the pager keeps two lines: the range with the page size, then page controls */
+  .pager .pgsize { font-size: 0; gap: 0; }
+  .pager .pgsize select { font-size: var(--t-sm); }
+  .card.guide { overflow-x: visible; }
+  .card.guide > table { table-layout: fixed; width: 100%; margin: 8px 0 0; }
+  .card.guide th { white-space: normal; overflow-wrap: anywhere; }
+  .card.guide td, .card.guide th { padding-left: 8px; padding-right: 8px; }
+}
+@media (max-width: 560px) {
+  .pager .pgsize { order: 0; }
+  .pager .pgnav { order: 1; flex-basis: 100%; justify-content: space-between; }
+  .tabs { scrollbar-width: none; }
+  .tabs button { padding: 0 10px; }
+}

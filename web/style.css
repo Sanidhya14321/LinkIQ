@@ -15,70 +15,70 @@
 
 :root {
   /* --- colour: neutrals (60%) ------------------------------------------------------------------------------------- */
-  --paper:      light-dark(oklch(98.6% 0.004 95),  oklch(16.5% 0.012 262));
-  --surface:    light-dark(oklch(100% 0 0),        oklch(20.5% 0.014 262));
-  --raised:     light-dark(oklch(100% 0 0),        oklch(24% 0.016 262));   /* dialogs, palette */
-  --sunk:       light-dark(oklch(96.4% 0.006 95),  oklch(18% 0.013 262));   /* table heads, wells */
-  --hover:      light-dark(oklch(96.4% 0.006 95),  oklch(26% 0.016 262));
-  --row-hover:  light-dark(oklch(98% 0.006 258),   oklch(23% 0.016 262));
-  --seg-on:     light-dark(oklch(100% 0 0),        oklch(29% 0.018 262));
-  --ink:        light-dark(oklch(23% 0.028 262),   oklch(97% 0.005 262));   /* headings, strong figures */
-  --text:       light-dark(oklch(24% 0.02 262),    oklch(92% 0.008 262));
-  --muted:      light-dark(oklch(47% 0.018 262),   oklch(72% 0.015 262));
-  --faint:      light-dark(oklch(51% 0.016 262),   oklch(64% 0.014 262));
-  --placeholder:light-dark(oklch(52% 0.016 262),   oklch(62% 0.014 262));
+  --paper:      light-dark(oklch(98.3% 0.008 85),  oklch(15.5% 0.014 222));   /* warm archive paper / petrol night */
+  --surface:    light-dark(oklch(99.8% 0.003 85),  oklch(19.5% 0.016 222));
+  --raised:     light-dark(oklch(100% 0 0),        oklch(23% 0.018 222));   /* dialogs, palette */
+  --sunk:       light-dark(oklch(96% 0.01 85),     oklch(17.3% 0.015 222)); /* table heads, wells */
+  --hover:      light-dark(oklch(95.6% 0.011 85),  oklch(25% 0.019 222));
+  --row-hover:  light-dark(oklch(97.4% 0.012 200), oklch(22% 0.02 215));
+  --seg-on:     light-dark(oklch(100% 0 0),        oklch(28.5% 0.021 220));
+  --ink:        light-dark(oklch(22% 0.032 222),   oklch(97% 0.007 200));   /* headings, strong figures */
+  --text:       light-dark(oklch(25% 0.024 222),   oklch(91.5% 0.011 205));
+  --muted:      light-dark(oklch(45.5% 0.022 222), oklch(73% 0.017 210));
+  --faint:      light-dark(oklch(50% 0.02 222),    oklch(66% 0.016 210));
+  --placeholder:light-dark(oklch(51% 0.02 222),    oklch(64% 0.016 210));
   /* --- structure (30%) -------------------------------------------------------------------------------------------- */
-  --line:       light-dark(oklch(90% 0.008 262),   oklch(29% 0.014 262));
-  --line-2:     light-dark(oklch(84% 0.01 262),    oklch(40% 0.016 262));
-  /* --- accent (10%): actions, selection, focus, links only -------------------------------------------------------- */
-  --accent:       light-dark(oklch(50% 0.17 258),  oklch(55% 0.17 258));
-  --accent-hover: light-dark(oklch(45% 0.17 258),  oklch(51% 0.17 258));
-  --on-accent:    oklch(100% 0 0);
-  --accent-soft:  light-dark(oklch(95% 0.03 258),  oklch(29% 0.055 258));
-  --accent-line:  light-dark(oklch(87% 0.05 258),  oklch(42% 0.08 258));
-  --accent-text:  light-dark(oklch(42% 0.15 258),  oklch(79% 0.1 258));
-  --focus:        light-dark(oklch(50% 0.17 258),  oklch(72% 0.13 258));
-  --selection:    light-dark(oklch(86% 0.07 258),  oklch(38% 0.09 258));
+  --line:       light-dark(oklch(89.5% 0.012 85),  oklch(28.5% 0.017 222));
+  --line-2:     light-dark(oklch(83% 0.014 85),    oklch(39% 0.019 222));
+  /* --- accent (10%): petrol teal, for actions, selection, focus and links only ------------------------------------- */
+  --accent:       light-dark(oklch(45% 0.095 203), oklch(77% 0.11 192));
+  --accent-hover: light-dark(oklch(39.5% 0.09 205), oklch(83% 0.1 190));
+  --on-accent:    light-dark(oklch(100% 0 0),       oklch(17% 0.03 222));   /* dark mode: a light button with an ink label */
+  --accent-soft:  light-dark(oklch(95% 0.026 195),  oklch(27% 0.045 200));
+  --accent-line:  light-dark(oklch(84% 0.05 195),   oklch(42% 0.07 198));
+  --accent-text:  light-dark(oklch(39% 0.085 205),  oklch(81% 0.1 192));
+  --focus:        light-dark(oklch(45% 0.095 203),  oklch(79% 0.11 192));
+  --selection:    light-dark(oklch(87% 0.06 195),   oklch(37% 0.07 200));
   /* --- state: only where it carries meaning, always with a word or icon ------------------------------------------- */
-  --ok:        light-dark(oklch(52% 0.13 152),  oklch(72% 0.14 152));
-  --on-ok:     light-dark(oklch(100% 0 0),      oklch(18% 0.02 262));
-  --ok-soft:   light-dark(oklch(96% 0.035 152), oklch(26% 0.04 152));
-  --ok-line:   light-dark(oklch(87% 0.065 152), oklch(40% 0.07 152));
-  --ok-text:   light-dark(oklch(38% 0.095 152), oklch(82% 0.11 152));
-  --warn:      light-dark(oklch(58% 0.14 68),   oklch(78% 0.13 75));
-  --warn-soft: light-dark(oklch(96.5% 0.04 80), oklch(27% 0.04 75));
-  --warn-line: light-dark(oklch(87% 0.075 80),  oklch(42% 0.07 75));
-  --warn-text: light-dark(oklch(45% 0.11 60),   oklch(85% 0.1 80));
-  --bad:       light-dark(oklch(53% 0.19 27),   oklch(72% 0.16 25));
-  --bad-soft:  light-dark(oklch(96.5% 0.025 27),oklch(27% 0.045 25));
+  --ok:        light-dark(oklch(52% 0.135 145), oklch(73% 0.15 145));
+  --on-ok:     light-dark(oklch(100% 0 0),      oklch(18% 0.02 222));
+  --ok-soft:   light-dark(oklch(96% 0.035 145), oklch(26% 0.045 145));
+  --ok-line:   light-dark(oklch(86% 0.07 145),  oklch(40% 0.075 145));
+  --ok-text:   light-dark(oklch(38% 0.1 145),   oklch(83% 0.12 145));
+  --warn:      light-dark(oklch(60% 0.14 70),   oklch(80% 0.13 78));
+  --warn-soft: light-dark(oklch(96.5% 0.04 82), oklch(27% 0.045 75));
+  --warn-line: light-dark(oklch(86% 0.08 80),   oklch(43% 0.075 75));
+  --warn-text: light-dark(oklch(44% 0.11 58),   oklch(86% 0.1 80));
+  --bad:       light-dark(oklch(52% 0.18 27),   oklch(72% 0.16 25));
+  --bad-soft:  light-dark(oklch(96.5% 0.025 27),oklch(27% 0.05 25));
   --bad-line:  light-dark(oklch(85% 0.07 27),   oklch(44% 0.09 25));
-  --on-bad:    light-dark(oklch(100% 0 0), oklch(18% 0.02 262));
-  --bad-text:  light-dark(oklch(44% 0.15 27),   oklch(82% 0.1 25));
-  /* --- the rail (shell) and other ink surfaces ------------------------------------------------------------------- */
-  --rail:        light-dark(oklch(23% 0.028 262), oklch(13.5% 0.012 262));
-  --rail-2:      light-dark(oklch(29% 0.03 262),  oklch(20% 0.014 262));
-  --rail-3:      light-dark(oklch(36% 0.03 262),  oklch(26% 0.016 262));
-  --rail-line:   light-dark(oklch(29% 0.03 262),  oklch(22% 0.014 262));
-  --rail-text:   light-dark(oklch(93% 0.01 262),  oklch(90% 0.008 262));
-  --rail-muted:  light-dark(oklch(74% 0.02 262),  oklch(70% 0.015 262));
-  --rail-strong: oklch(99% 0.003 262);
-  --rail-accent: oklch(80% 0.09 258);
-  --code-bg:     light-dark(oklch(23% 0.028 262), oklch(13.5% 0.012 262));
-  --code-text:   light-dark(oklch(93% 0.01 262),  oklch(88% 0.01 262));
-  --code-line:   light-dark(oklch(23% 0.028 262), oklch(29% 0.014 262));
-  --code-sel:    light-dark(oklch(36% 0.03 262),  oklch(32% 0.05 258));
-  --bubble-bg:   light-dark(oklch(23% 0.028 262), oklch(31% 0.035 262));
-  --bubble-text: light-dark(oklch(93% 0.01 262),  oklch(95% 0.005 262));
-  --toast-bg:    light-dark(oklch(23% 0.028 262), oklch(92% 0.008 262));
-  --toast-text:  light-dark(oklch(93% 0.01 262),  oklch(19% 0.02 262));
-  --scrim:       light-dark(oklch(20% 0.02 262 / 0.42), oklch(6% 0.01 262 / 0.62));
+  --on-bad:    light-dark(oklch(100% 0 0), oklch(18% 0.02 222));
+  --bad-text:  light-dark(oklch(44% 0.15 27),   oklch(83% 0.1 25));
+  /* --- the rail (shell) and other ink surfaces: deep petrol ------------------------------------------------------ */
+  --rail:        light-dark(oklch(24% 0.038 220), oklch(12.5% 0.014 222));
+  --rail-2:      light-dark(oklch(29.5% 0.04 220),  oklch(19% 0.017 222));
+  --rail-3:      light-dark(oklch(36% 0.042 218),  oklch(25% 0.02 220));
+  --rail-line:   light-dark(oklch(30% 0.04 220),  oklch(21% 0.016 222));
+  --rail-text:   light-dark(oklch(94% 0.012 200),  oklch(90% 0.01 205));
+  --rail-muted:  light-dark(oklch(77% 0.025 205),  oklch(71% 0.017 210));
+  --rail-strong: oklch(99% 0.004 200);
+  --rail-accent: oklch(82% 0.11 188);
+  --code-bg:     light-dark(oklch(24% 0.038 220), oklch(12.5% 0.014 222));
+  --code-text:   light-dark(oklch(94% 0.012 200),  oklch(88% 0.012 205));
+  --code-line:   light-dark(oklch(24% 0.038 220), oklch(28.5% 0.017 222));
+  --code-sel:    light-dark(oklch(37% 0.045 218),  oklch(32% 0.05 200));
+  --bubble-bg:   light-dark(oklch(24% 0.038 220), oklch(30% 0.04 215));
+  --bubble-text: light-dark(oklch(95% 0.01 200),  oklch(96% 0.006 200));
+  --toast-bg:    light-dark(oklch(24% 0.038 220), oklch(92% 0.01 205));
+  --toast-text:  light-dark(oklch(95% 0.01 200),  oklch(19% 0.02 222));
+  --scrim:       light-dark(oklch(20% 0.025 222 / 0.42), oklch(5% 0.01 222 / 0.64));
   /* the signature move: redaction is an opaque bar that always contrasts with the page (ink on paper, paper on ink) */
-  --redact-bg:   light-dark(oklch(23% 0.028 262), oklch(88% 0.012 262));
-  --redact-text: light-dark(oklch(93% 0.01 262),  oklch(19% 0.02 262));
-  --redact-dim:  light-dark(oklch(74% 0.02 262),  oklch(38% 0.02 262));
-  --redact-edge: light-dark(oklch(36% 0.03 262),  oklch(70% 0.015 262));
-  --shade:       light-dark(oklch(20% 0.02 262 / 0.06), oklch(4% 0.01 262 / 0.36));
-  --shade-up:    light-dark(oklch(20% 0.02 262 / 0.18), oklch(4% 0.01 262 / 0.55));
+  --redact-bg:   light-dark(oklch(22% 0.032 222), oklch(89% 0.014 85));
+  --redact-text: light-dark(oklch(95% 0.01 85),  oklch(19% 0.022 222));
+  --redact-dim:  light-dark(oklch(76% 0.02 210),  oklch(40% 0.02 222));
+  --redact-edge: light-dark(oklch(36% 0.04 218),  oklch(70% 0.017 210));
+  --shade:       light-dark(oklch(22% 0.03 222 / 0.06), oklch(3% 0.01 222 / 0.38));
+  --shade-up:    light-dark(oklch(22% 0.03 222 / 0.17), oklch(3% 0.01 222 / 0.56));
 
   /* --- type: one family; scale is 16px × √φ per step, so every second step is ×φ (golden ratio) ------------------ */
   --font: "Plex", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -279,7 +279,7 @@ pre ::selection { background: var(--code-sel); color: var(--code-text); }
 .side ::selection { background: var(--rail-3); color: var(--rail-strong); }
 .side :focus-visible { outline-color: var(--rail-accent); }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 1.0625rem; letter-spacing: -0.01em; color: inherit; padding: 2px var(--s-3); text-decoration: none; }
-.brand .mark { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(oklch(72% 0.12 258), oklch(72% 0.12 258)) 50% 50% / 62% 3px no-repeat, oklch(36% 0.03 262); box-shadow: inset 0 0 0 1.5px oklch(46% 0.06 262); }
+.brand .mark { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(var(--rail-accent), var(--rail-accent)) 50% 50% / 62% 3px no-repeat, var(--rail-3); box-shadow: inset 0 0 0 1.5px oklch(48% 0.06 205); }
 .land .brand { color: var(--ink); }
 .side .brand { color: var(--rail-strong); }
 .side #newconn { justify-content: flex-start; height: 36px; }
@@ -567,7 +567,6 @@ button.danger.solid:hover { background: color-mix(in oklch, var(--bad) 88%, var(
   .side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--rail-line); }
   .nav { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
   .convs { display: grid; }
-  .convs button:nth-of-type(n+8) { display: none; }
   .top { position: static; padding: 10px var(--s-4); flex-wrap: wrap; }
   #view { padding: var(--s-4); }
   .q { max-width: 92%; }
@@ -643,10 +642,10 @@ td { max-width: 48ch; }
   .pager .pgsize { order: 3; }
 }
 
-.convs button.link { white-space: normal; text-align: left; overflow-wrap: anywhere; }
-.convs td.small { white-space: nowrap; }
+.convtable button.link { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.convtable td.small { white-space: nowrap; }
 @media (max-width: 820px) {
-  .convs tr { display: flex; flex-wrap: wrap; gap: 2px var(--s-3); padding: var(--s-3) 0; border-bottom: 1px solid var(--line); }
-  .convs td { border: 0; padding: 0; max-width: none; min-width: 0; }
-  .convs td:first-child { flex-basis: 100%; min-width: 0; }
+  .convtable tr { display: flex; flex-wrap: wrap; gap: 2px var(--s-3); padding: var(--s-3) 0; border-bottom: 1px solid var(--line); }
+  .convtable td { border: 0; padding: 0; max-width: none; min-width: 0; }
+  .convtable td:first-child { flex-basis: 100%; min-width: 0; }
 }
