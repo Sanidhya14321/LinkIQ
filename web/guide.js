@@ -21,7 +21,8 @@ const SECTIONS = [
         description, an MCP server or a GraphQL endpoint), a read-only database URL, or a file. LinkIQ reads its tools or
         tables, finds personal data and gets ready in the background.</li>
       <li><b>Ask.</b> Open <b>Ask</b> and type a question such as <q>average price by city</q> or <q>top 5 airlines
-        by number of routes</q>. Follow up with <q>only Porto</q>, <q>by room type instead</q> or <q>top 3</q>.</li>
+        by number of routes</q>. Follow up with <q>only Porto</q>, <q>by room type instead</q> or <q>top 3</q>. The same box takes commands too: <q>open the knowledge base</q>,
+        <q>switch to Stays</q>, <q>run Routes by destination country</q>, <q>list my saved tools</q> or <q>what can I do?</q>.</li>
       <li><b>Check.</b> Open <b>Tool call that ran</b> (or <b>SQL that ran</b>) and <b>How LinkIQ answered</b> under any
         answer. If it's right, press <b>Helpful</b>. If it's wrong, press <b>Wrong?</b> and say why: LinkIQ proposes a
         tested fix (see <a href="#corrections">Correct a wrong answer</a>).</li>

@@ -4,7 +4,7 @@ LinkIQ: ask PostgreSQL databases in plain English, merge datasets and prepare ML
 Superlinked SIE (local `sie-server`). Built for a hackathon sponsored by Superlinked. Licence: Apache-2.0. Public repo:
 https://github.com/Sanidhya14321/LinkIQ.
 
-**Features:** `docs/FEATURES.md` lists the 31 Superlinked features. All are done, and each has its evidence on its
+**Features:** `docs/FEATURES.md` lists the 32 features. All are done, and each has its evidence on its
 status line. For new work, add a feature there first, then implement, prove it in `scripts/demo.py` (the Wayfare demo
 account) or a check suite, and update its status line.
 
@@ -106,6 +106,8 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
   dataset sources only; never partner or row-scoped ones.
 - Role-aware joins (F31): `Schema.choose` raises `ambiguous_join` when a table is reached several ways; plans name the
   key column in `via`; `planner.pick_role` reads "to"/"from"/"destination country". Never pick a path silently.
+- Chat commands (F32): `web/commands.js` turns exact commands (open a page, switch source, run a saved tool, lists,
+  help) into app actions before `ask()` calls the API. Never let it match loosely: a data question must reach the planner.
 - Findings: `POST/GET /api/findings` keep a demo or check run in the app (migration 9; the Results page).
 - `linkiq/store.py`: schema changes go in `MIGRATIONS` (numbered, `PRAGMA user_version`); never edit an old one.
 - `linkiq/mcp_server.py`: MCP over stdio (mcp 2.x: `MCPServer`, not FastMCP), with a read-only personal token.

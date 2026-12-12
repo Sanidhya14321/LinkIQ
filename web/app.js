@@ -3,6 +3,7 @@ import { narrate } from "./narrate.js";
 import { renderLanding } from "./landing.js";
 import { guideHtml, mountGuide } from "./guide.js";
 import { viewKnowledge as knowledgePage, viewResults as resultsPage } from "./knowledge.js";
+import { parseCommand } from "./commands.js";
 import { themeSwitch, mountThemeSwitch, setTheme, THEME_MODES } from "./theme.js";
 import { barChart, donutChart, emptyChart, lineChart, resultChart } from "./charts.js";
 import { $, $$, api, esc, human, plural, toast, modal, confirmDialog, promptDialog, spinner, skeleton, redacted, tableHtml, codeBlock, copy, ago, when, icon, fmtNum } from "./ui.js";
@@ -89,6 +90,17 @@ const NAV = [
   ["Team", [["team", "Members", "users"], ["activity", "Activity", "activity"], ["org", "Organization", "boxes"]]],
   ["Platform", [["models", "Models", "cpu"], ["ai", "Claude & Cursor", "plug"], ["results", "Results", "flag"], ["guide", "Guide", "book-open"]]],
 ];
+// Nav groups fold like dropdowns. The group holding the open page is always open; the rest remember their state.
+const NAV_CLOSED = "linkiq:nav:closed";
+const navClosed = () => { try { return new Set(JSON.parse(localStorage.getItem(NAV_CLOSED) || "[]")); } catch { return new Set(); } };
+const navOpen = (group, items) => !group || items.some(([k]) => k === S.view) || !navClosed().has(group);
+function toggleNav(group) {
+  const closed = navClosed(), items = NAV.find(([g]) => g === group)?.[1] || [];
+  if (navOpen(group, items) && !items.some(([k]) => k === S.view)) closed.add(group); else closed.delete(group);
+  localStorage.setItem(NAV_CLOSED, JSON.stringify([...closed]));
+  const btn = document.querySelector(`[data-navgroup="${CSS.escape(group)}"]`), open = !closed.has(group) || items.some(([k]) => k === S.view);
+  if (btn) { btn.setAttribute("aria-expanded", open); btn.parentElement.classList.toggle("open", open); document.getElementById(btn.getAttribute("aria-controls")).hidden = !open; }
+}
 const TITLES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, l]) => [k, l])));
 const NEEDS_WS = new Set(["ask", "search", "data", "analytics", "quality", "tools", "team", "activity"]);
 const SPACE_ORDER = id => id === "personal" ? 0 : id === "shared" ? 2 : 1;
@@ -128,8 +140,11 @@ function render() {
           <select id="wsp" ${all.length > 1 ? "" : "disabled"}>${all.map(s => `<option value="${esc(s.id)}" ${s.id === sp.id ? "selected" : ""}>${esc(s.label)} · ${plural(s.sources.length, "source")}</option>`).join("") || `<option>Personal</option>`}</select></div>
       </div>
       <button class="primary" id="newconn">${icon("plus", 16)}Connect a source</button>
-      <nav class="nav" aria-label="Main">${NAV.map(([group, items]) => `<div class="navgroup">${group ? `<h4>${group}</h4>` : ""}${items.map(([key, label, ic]) =>
-        `<button data-view="${key}" class="${S.view === key ? "on" : ""}" ${S.view === key ? 'aria-current="page"' : ""}>${icon(ic, 16)}<span>${label}</span>${count(key) ? `<span class="count">${fmtNum(count(key))}</span>` : ""}</button>`).join("")}</div>`).join("")}</nav>
+      <nav class="nav" aria-label="Main">${NAV.map(([group, items]) => {
+        const open = navOpen(group, items), id = `ng-${(group || "main").toLowerCase()}`;
+        return `<div class="navgroup${open ? " open" : ""}">${group ? `<button class="navtoggle" data-navgroup="${esc(group)}" aria-expanded="${open}" aria-controls="${id}"><span>${group}</span>${icon("chevron-down", 14)}</button>` : ""}
+        <div class="navitems" id="${id}" ${open ? "" : "hidden"}>${items.map(([key, label, ic]) =>
+        `<button data-view="${key}" class="${S.view === key ? "on" : ""}" ${S.view === key ? 'aria-current="page"' : ""}>${icon(ic, 16)}<span>${label}</span>${count(key) ? `<span class="count">${fmtNum(count(key))}</span>` : ""}</button>`).join("")}</div></div>`; }).join("")}</nav>
       ${S.ws ? convNavHtml(ws) : ""}
       <div class="foot">
         <div class="status"><span title="Superlinked SIE models (search, routing, personal data): ${esc(sie.server)}"><span class="dot ${sie.up ? "ok" : "off"}"></span>SIE ${sie.up ? "on" : "off"}</span>
@@ -168,6 +183,7 @@ function render() {
     guard(async () => { await switchTo(keep.id); requestAnimationFrame(() => $("#wsp")?.focus({preventScroll: true})); toast(`Switched to ${next.label}.`); });
   });
   $$(".side [data-view]").forEach(b => b.onclick = () => { S.menu = false; go(b.dataset.view); });
+  $$(".side [data-navgroup]").forEach(b => b.onclick = () => toggleNav(b.dataset.navgroup));
   // The conversation list is redrawn on its own (refreshConvs), so its buttons are handled by delegation.
   $(".side").addEventListener("click", e => {
     const c = e.target.closest("[data-conv]"), n = e.target.closest("[data-newconv]"), a = e.target.closest("[data-view-all]");
@@ -544,6 +560,11 @@ function turnHtml(t, i) {
   let body = "";
   const kind = t.kind;
   if (kind === "pending") return `<div class="q">${esc(t.question)}</div><div class="a"><div class="pending">${spinner()} ${esc(t.message)}</div>${skeleton()}</div>`;
+  if (kind === "command") return `<div class="q">${esc(t.question)}</div><div class="a command"><p>${esc(t.message)}</p>
+    ${t.sources?.length ? `<div class="chips" style="margin-top:10px">${t.sources.map(x => `<button data-cmdsrc="${esc(x.id)}">${icon(x.kind === "system" ? "plug-zap" : x.kind === "dataset" ? "layers" : "database", 13)}${esc(x.label)}</button>`).join("")}</div>` : ""}
+    ${t.links?.length ? `<div class="chips" style="margin-top:10px">${t.links.map(x => `<button data-cmdgo="${esc(x.go)}">${esc(x.label)}</button>`).join("")}</div>` : ""}
+    ${t.asks?.length ? `<div class="chips" style="margin-top:10px">${t.asks.map(a => `<button data-ask="${esc(a)}">${esc(a)}</button>`).join("")}</div>` : ""}
+    <p class="xs faint" style="margin-top:10px">A command, handled in the app · no model call · free</p></div>`;
   if (kind === "answer") {
     const asTable = S.style === "table" || (t.rows.length > 1 && t.columns.length > 2);
     const text = t.tool && t.rows.length === 1 && t.columns.length === 1 && typeof t.rows[0][t.columns[0]] === "string" ? t.rows[0][t.columns[0]] : null;
@@ -632,6 +653,8 @@ function viewAsk() {
   S.prefill = "";
   $("#askf").onsubmit = e => { e.preventDefault(); const q = $("#qi").value.trim(); if (q) ask(q); };
   $$("[data-ask]").forEach(b => b.onclick = () => ask(b.dataset.ask));
+  $$("[data-cmdgo]").forEach(b => b.onclick = () => go(b.dataset.cmdgo));
+  $$("[data-cmdsrc]").forEach(b => b.onclick = () => switchTo(b.dataset.cmdsrc, "ask"));
   $("#every")?.addEventListener("change", e => { localStorage.setItem("linkiq:everywhere", e.target.checked ? "1" : "0"); clearThread(); viewAsk(); });
   $$("[data-src]").forEach(b => b.onclick = () => { const [ti, ws] = [+b.dataset.src.split(":")[0], b.dataset.src.split(":").slice(1).join(":")]; ask(S.thread[ti].question, null, ws); });
   $$("[data-save]").forEach(b => b.onclick = () => saveTool(S.thread[+b.dataset.save]));
@@ -699,6 +722,7 @@ const everywhere = () => (S.me?.workspaces.length || 0) > 1 && localStorage.getI
 
 async function ask(question, choice, source) {
   if (S.busy) return;
+  if (!choice && !source && await command(question)) return;
   const req = ++S.askSeq, version = S.threadVersion, target = S.thread;
   const ws = S.ws, conv = S.conv, every = everywhere() && !choice;
   const pending = {question, kind: "pending", message: every ? "Finding the right source with Superlinked SIE, then answering…"
@@ -719,6 +743,49 @@ async function ask(question, choice, source) {
   } finally {
     if (S.askSeq === req) { S.busy = false; if (S.threadVersion === version && S.view === "ask") render(); }
   }
+}
+
+// F32: everything reachable from the chat. Plain commands are handled here with no model call; anything else is a
+// data question and goes to the planner unchanged (web/commands.js never guesses).
+const PAGES = NAV.flatMap(([, items]) => items.map(([k, l]) => [k, l]));
+const EXAMPLES = ["open the knowledge base", "show results", "list my saved tools", "what sources do I have", "ask every source", "new conversation"];
+async function command(question) {
+  const w = S.wsInfo, tables = w ? [...(w.tables || []).flatMap(t => [t.table, ...(t.columns || []).map(c => c.name)]), ...(w.tools || []).map(t => t.name)] : [];
+  const tools = /^\s*(please\s+)?(run|rerun|execute)\b/i.test(question) && S.ws ? await api("GET", `/api/workspaces/${S.ws}/tools`).catch(() => null) : null;
+  const cmd = parseCommand(question, {pages: PAGES, sources: S.me.workspaces.map(x => ({id: x.id, label: x.label})), tools, tables});
+  if (!cmd) return false;
+  const say = (message, extra = {}) => { S.thread.push({question, kind: "command", message, ...extra}); };
+  const pageChips = PAGES.map(([k, l]) => ({go: k, label: l}));
+  if (cmd.do === "go") { say(`Opened ${TITLES[cmd.view]}.`, {links: [{go: cmd.view, label: TITLES[cmd.view]}]}); go(cmd.view); return true; }
+  if (cmd.do === "source") { await switchTo(cmd.id, cmd.view || "ask"); toast(`Switched to ${cmd.label}.`); return true; }
+  if (cmd.do === "new") { clearThread(); render(); toast("New conversation."); return true; }
+  if (cmd.do === "every") { localStorage.setItem("linkiq:everywhere", cmd.on ? "1" : "0"); clearThread();
+    say(cmd.on ? `Asking every source (${S.me.workspaces.length}) from now on. LinkIQ picks the right one for each question, or asks which.` : `Asking only ${w?.label || "this source"} from now on.`); viewAsk(); return true; }
+  if (cmd.do === "help") { say("Ask a question about your data, or tell LinkIQ where to go. Everything in the menu is one message away:", {links: pageChips, asks: EXAMPLES}); viewAsk(); return true; }
+  if (cmd.do === "list") {
+    if (cmd.what === "pages") say("Every page:", {links: pageChips});
+    else if (cmd.what === "conversations") { go("convs"); return true; }
+    else if (cmd.what === "sources" || cmd.what === "datasets") {
+      const list = S.me.workspaces.filter(x => cmd.what === "sources" || x.kind === "dataset");
+      say(list.length ? `${plural(list.length, cmd.what === "datasets" ? "dataset" : "source")} you can open. Pick one to ask it:` : "None yet.", {sources: list.map(x => ({id: x.id, label: x.label, kind: x.kind}))});
+    } else {
+      const saved = S.ws ? await api("GET", `/api/workspaces/${S.ws}/tools`).catch(() => []) : [];
+      say(saved.length ? `${plural(saved.length, "saved tool")} on ${w?.label || "this source"}. Pick one to run it:` : `No saved tools on ${w?.label || "this source"} yet. Answer a question, then press “Save as a tool”.`,
+        {asks: saved.map(t => `run ${t.name}`), links: [{go: "tools", label: "Tools page"}]});
+    }
+    viewAsk(); return true;
+  }
+  if (cmd.do === "run") {
+    const pending = {question, kind: "pending", message: `Running the saved tool “${cmd.name}”, read-only…`};
+    S.busy = true; S.thread.push(pending); viewAsk();
+    try {
+      const r = await api("POST", `/api/workspaces/${S.ws}/tools/${cmd.slug}/run`);
+      S.thread[S.thread.indexOf(pending)] = {sources: [], trace: [], ...r, question, kind: "answer", planner: "saved tool", message: r.message || `Ran “${cmd.name}”: ${plural(r.rows?.length || 0, "row")}.`};
+    } catch (e) { S.thread[S.thread.indexOf(pending)] = {question, kind: "error", message: e.message}; }
+    finally { S.busy = false; if (S.view === "ask") render(); }
+    return true;
+  }
+  return false;
 }
 
 function downloadRows(t) {

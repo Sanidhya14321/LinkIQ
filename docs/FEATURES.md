@@ -508,6 +508,25 @@ MCP `export_answer`; checked in `make check-integration` and `tests/test_export.
 - **Prove:** `make demo` ("routes in Portugal": three choices, then remembered; "routes per destination for the Stays
   cities' airport codes"); `make check-real`, `make check-heldout`; `tests/test_adapt.py`, `tests/test_orchestrator.py`.
 
+### F32. Everything from the chat, and a folding menu
+**Status:** done (2026-12-12): `tests/commands.test.mjs` (run by `tests/test_commands.py`): every one of the 17 pages
+opens from the chat by its name or a common word, sources switch, saved tools run, lists and help work, and 17 data
+questions ("show host names", "show people" on a people table, "open tickets in Lisbon", "list all runways") are never
+taken as commands. In the browser on the demo account: "what can I do?", "list my saved tools", "run Routes by
+destination country" (13,036 routes to the United States, the saved plan), "open the knowledge base", "switch to Stays"
+and "what sources do I have" (14) all work, and "top 5 airlines by number of routes" still goes to the planner.
+`make ux-scan`: 51 page views, 0 issues.
+- **What:** the Ask box also takes plain commands: open any page ("open the knowledge base", "show results", "go to
+  mcp"), switch source ("switch to Stays"), run a saved tool ("run Routes by destination country"), list sources, saved
+  tools or datasets, turn ask-every-source on or off, start a new conversation, and "what can I do?", which shows every
+  page and example commands as buttons.
+- **Rules:** `web/commands.js` is deterministic, with no model call; a message is a command only when it matches one
+  exactly (one page, one source, one saved tool). A word that names a table or column of the current source is data,
+  never a page. Everything else is a data question and goes to the planner unchanged. A saved tool runs through the
+  same `/run` endpoint as the Tools page (read-only, row rules applied).
+- **Menu:** the sidebar's groups (Sources, Build, Team, Platform) fold like dropdowns with a chevron. The group holding
+  the open page is always open; the rest remember their state (`localStorage`), with `aria-expanded` on each header.
+
 ---
 
 ## Order and rough size
@@ -545,5 +564,6 @@ MCP `export_answer`; checked in `make check-integration` and `tests/test_export.
 | F29 | Corrections: tested, versioned fixes | M | chat |
 | F30 | Knowledge base across sources | M | none (values); encode |
 | F31 | Tools from usage, role-aware joins, push-down | M | none |
+| F32 | Everything from the chat; folding menu | S | none |
 
 For a hackathon demo, the highest-impact order is F1 → F4 → F2 → F5 → F9 → F7 → F12.
