@@ -963,6 +963,12 @@ def health():
 app.mount("/static", StaticFiles(directory=WEB), name="static")
 
 
+@app.get("/guide")
+def guide_page():
+    """The user guide, public: every feature and how to use it (web/guide.js renders it, as in the app)."""
+    return FileResponse(WEB / "guide.html", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/{path:path}")
 def web(path: str):
     return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})

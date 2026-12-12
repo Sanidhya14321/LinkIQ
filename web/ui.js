@@ -14,6 +14,9 @@ export async function api(method, path, body) {
   const isJson = (r.headers.get("content-type") || "").includes("json");
   const data = isJson ? await r.json() : await r.text();
   if (!r.ok) { const e = new Error(data?.error?.message || `Request failed (${r.status})`); e.code = data?.error?.code; e.status = r.status; throw e; }
+  // What this request cost in Superlinked SIE credits (the server measures every model call): shown under answers
+  const credits = r.headers.get("x-linkiq-sie-credits");
+  if (credits != null && data && typeof data === "object" && !Array.isArray(data)) data.sie_credits = Number(credits);
   return data;
 }
 

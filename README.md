@@ -1,7 +1,9 @@
 # LinkIQ
 
-Ask your PostgreSQL databases and your company's existing systems (MCP servers and REST APIs, over HTTPS) questions in
-plain English, merge databases into datasets, and prepare data for machine learning. The intelligence is a set of
+One platform for every backend your company runs. Connect the services and endpoints of many teams and partner
+companies (REST APIs with an OpenAPI description, MCP servers, GraphQL APIs) alongside databases, spreadsheets and files,
+and ask any of them, or all of them together, in plain English. LinkIQ picks the endpoint, fills its inputs only from the
+question and combines results across sources. It also merges sources into datasets and prepares data for machine learning. The intelligence is a set of
 **small models on [Superlinked SIE](https://superlinked.com/)**: on SIE Cloud with an API key (nothing to download), or
 on your own machine. LinkIQ only reads your
 databases. On connected systems it switches on read-only tools only; a tool that changes data needs an owner to enable it

@@ -1,6 +1,7 @@
 // LinkIQ web app (Impeccable "Operate" mode). Vanilla JS modules, no build step. Visual system: DESIGN.md.
 import { narrate } from "./narrate.js";
 import { renderLanding } from "./landing.js";
+import { guideHtml, mountGuide } from "./guide.js";
 import { themeSwitch, mountThemeSwitch, setTheme, THEME_MODES } from "./theme.js";
 import { $, $$, api, esc, human, plural, toast, modal, confirmDialog, promptDialog, spinner, skeleton, redacted, tableHtml, codeBlock, copy, ago, when, icon, fmtNum } from "./ui.js";
 
@@ -47,7 +48,7 @@ const current = () => S.me.workspaces.find(w => w.id === S.ws);
 S.seq = 0;
 const ticket = () => { const mine = S.seq; return () => mine === S.seq; };
 // The page lives in the URL (#/data), so Back and Forward move between pages, and a link or reload opens the same page.
-const routeView = () => (location.hash.match(/^#\/([a-z]+)$/) || [])[1];
+const routeView = () => ({how: "guide"})[(location.hash.match(/^#\/([a-z]+)$/) || [])[1]] || (location.hash.match(/^#\/([a-z]+)$/) || [])[1];
 function go(view, {push = true} = {}) {
   S.view = view; localStorage.setItem("linkiq:view", view);
   if (push && location.hash !== `#/${view}`) history.pushState({view}, "", `#/${view}`);
@@ -63,7 +64,7 @@ const NAV = [
   ["Workspace", [["ask", "Ask", "message-square"], ["search", "Search", "search"], ["data", "Data", "database"], ["quality", "Quality", "circle-check"], ["tools", "Saved tools", "bookmark"]]],
   ["Build", [["datasets", "Datasets", "layers"]]],
   ["Team", [["team", "Team", "users"], ["activity", "Activity", "activity"], ["org", "Organization", "boxes"]]],
-  ["Platform", [["models", "Models", "cpu"], ["ai", "Use in Claude / Cursor", "plug"], ["how", "How it works", "book-open"]]],
+  ["Platform", [["models", "Models", "cpu"], ["ai", "Use in Claude / Cursor", "plug"], ["guide", "Guide", "book-open"]]],
 ];
 const TITLES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, l]) => [k, l])));
 const NEEDS_WS = new Set(["ask", "search", "data", "quality", "tools", "team", "activity"]);
@@ -88,8 +89,8 @@ function render() {
         ${S.convs.slice(0, 12).map(c => `<button data-conv="${c.id}" class="${S.conv === c.id ? "on" : ""}" title="${esc(c.title)}">${c.pinned ? icon("pin", 12) + " " : ""}${esc(c.title)}</button>`).join("")}
       </nav>` : ""}
       <div class="foot">
-        <div class="status"><span title="${esc(sie.server)}"><span class="dot ${sie.up ? "ok" : "off"}"></span>SIE ${sie.up ? "on" : "off"}</span>
-          <span title="${esc(sie.generation)}"><span class="dot ${sie.generation_up ? "ok" : "off"}"></span>LLM ${sie.generation_up ? "on" : "off"}</span></div>
+        <div class="status"><span title="Superlinked SIE models (search, routing, personal data): ${esc(sie.server)}"><span class="dot ${sie.up ? "ok" : "off"}"></span>Superlinked SIE ${sie.up ? "on" : "off"}</span>
+          <span title="The small language model on Superlinked SIE, used only when the rules can't answer: ${esc(sie.generation)}"><span class="dot ${sie.generation_up ? "ok" : "off"}"></span>Language model ${sie.generation_up ? "on" : "off"}</span></div>
         <div class="themerow"><span>Theme</span>${themeSwitch()}</div>
         <div class="who"><span>${esc(me.name)}</span><button class="link" id="out">${icon("log-out", 14)} Sign out</button></div>
       </div></div>
@@ -118,7 +119,7 @@ function render() {
   $("[data-newconv]")?.addEventListener("click", () => { S.conv = null; S.thread = []; go("ask"); });
   if (!S.ws && NEEDS_WS.has(S.view)) return welcome();
   ({home: viewHome, ask: viewAsk, search: viewSearch, data: viewData, quality: viewQuality, datasets: viewDatasets, tools: viewTools, team: viewTeam,
-    activity: viewActivity, org: viewOrg, models: viewModels, ai: viewAI, how: viewHow})[S.view]();
+    activity: viewActivity, org: viewOrg, models: viewModels, ai: viewAI, guide: viewGuide})[S.view]();
 }
 
 function head(title, text, actions = "") {
@@ -434,7 +435,8 @@ function turnHtml(t, i) {
       <div class="evidence">
         ${t.sources.map(s => `<button class="src" data-goto="${esc(s.table)}" title="Open in Data">${icon(t.tool ? "plug-zap" : "table", 12)}${esc(s.table)}${s.rows != null ? ` · ${fmtNum(s.rows)} rows` : ""}</button>`).join("")}
         <span class="sep"></span><span>${PLANNED[t.planner] || "planned by rules"}</span><span class="sep"></span><span class="num">${fmtNum(t.ms)} ms</span>
-        ${t._sie?.credits ? `<span class="sep"></span><span class="num" title="${t._sie.calls} Superlinked SIE calls, ${t._sie.credits} credits">$${(t._sie.credits * 0.00001).toFixed(5)}</span>` : ""}
+        ${typeof t.sie_credits === "number" ? `<span class="sep"></span>${t.sie_credits === 0 ? `<span title="The rules answered: no Superlinked SIE model was called">no model call · free</span>`
+          : `<span class="num" title="${t.sie_credits.toFixed(1)} Superlinked SIE credits">Superlinked SIE · $${(t.sie_credits * 0.00001).toFixed(5)}</span>`}` : ""}
         ${t.masked?.length ? `<span class="sep"></span><span class="redact" title="Emails, phone numbers and similar spans inside these columns are masked">${icon("eye-off", 11)}${plural(t.masked.length, "column")} masked</span>` : ""}
         ${withheld.length ? `<span class="sep"></span><span class="redact" title="${esc(withheld.join(", "))}">${icon("eye-off", 11)}${plural(withheld.length, "personal column")} withheld</span>` : ""}
       </div>
@@ -566,7 +568,7 @@ const everywhere = () => (S.me?.workspaces.length || 0) > 1 && localStorage.getI
 
 async function ask(question, choice, source) {
   if (S.busy) return;
-  S.busy = true; S.thread.push({question, kind: "pending", message: everywhere() ? "Finding the right source with SIE, then answering…" : S.wsInfo?.kind === "system" ? "Choosing a tool and checking its inputs…" : "Routing with SIE, planning, running read-only…"}); viewAsk();
+  S.busy = true; S.thread.push({question, kind: "pending", message: everywhere() ? "Finding the right source with Superlinked SIE, then answering…" : S.wsInfo?.kind === "system" ? "Choosing a tool and checking its inputs…" : "Reading your question, planning, running read-only…"}); viewAsk();
   try {
     const every = everywhere() && !choice;
     const r = every ? await api("POST", "/api/ask", {question, conversation: S.conv, workspace: source || null})
@@ -1104,11 +1106,11 @@ function inviteLink(el, email, code) {
 
 function orgAuditHtml(a) {
   const credits = rows => rows.length ? rows.map(r => `<tr><td>${esc(r.org_name || "–")}${r.workspace ? `<div class="xs faint">on ${esc(r.workspace)}</div>` : ""}</td><td class="num">${fmtNum(r.calls)}</td><td class="num">${fmtNum(r.credits)}</td><td class="num">$${(r.usd || 0).toFixed(4)}</td></tr>`).join("")
-    : `<tr><td colspan="4" class="muted">No SIE calls yet.</td></tr>`;
+    : `<tr><td colspan="4" class="muted">No Superlinked SIE calls yet.</td></tr>`;
   return `<div class="grid2"><div class="card flush"><div class="cardhead"><h2>Who queries your sources</h2><p class="small muted">Questions, queries and exports on sources your organization owns, by organization.</p></div>
     <table><thead><tr><th>Organization</th><th class="num">Queries</th><th class="num">Refused</th><th class="num">People</th></tr></thead><tbody>
     ${a.by_org.map(b => `<tr><td>${esc(b.org_name)}${b.org === a.org.id ? ` <span class="pill">yours</span>` : ""}</td><td class="num">${b.queries}</td><td class="num">${b.refused}</td><td class="num">${b.people}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">No queries yet.</td></tr>`}</tbody></table></div>
-    <div class="card flush"><div class="cardhead"><h2>SIE cost per organization</h2><p class="small muted">Your organization's requests, and other organizations' requests on your sources.</p></div>
+    <div class="card flush"><div class="cardhead"><h2>Superlinked SIE cost per organization</h2><p class="small muted">Your organization's requests, and other organizations' requests on your sources.</p></div>
     <table><thead><tr><th>Organization</th><th class="num">Calls</th><th class="num">Credits</th><th class="num">Cost</th></tr></thead><tbody>${credits(a.costs)}</tbody></table></div></div>
     <div class="card flush"><div class="cardhead"><h2>Recent queries on your sources</h2></div>
     <table><thead><tr><th>When</th><th>Who</th><th>Source</th><th>What</th></tr></thead><tbody>
@@ -1343,24 +1345,9 @@ async function viewAI() {
     guard(async () => { await api("DELETE", `/api/tokens/${b.dataset.rv}`); viewAI(); }); });
 }
 
-function viewHow() {
-  const s = S.me.sie;
-  $("#view").innerHTML = `${head("How LinkIQ answers", "Cheapest step first; most questions never reach the LLM. The model never writes SQL: it fills a plan, and LinkIQ checks it against your schema and writes the SQL itself.")}
-    <div class="card"><ol class="steps">
-      <li><b>Guard.</b> Requests to change data or reveal personal data are refused by rule; GLiClass on SIE catches odd phrasings.</li>
-      <li><b>Follow-ups.</b> “only Brazil”, “by year instead”, “top 5” are expanded from your last answer, and you see how it was understood.</li>
-      <li><b>Memory.</b> The same question with the same values reuses a plan that worked; verified plans become examples for the LLM.</li>
-      <li><b>Route.</b> MiniLM embeddings (SIE <code>encode</code>) shortlist tables; a cross-encoder (SIE <code>score</code>) reranks them.</li>
-      <li><b>Filters.</b> Values profiled at connect time are matched in your question; GLiNER (SIE <code>extract</code>) spans are matched by meaning.</li>
-      <li><b>Plan.</b> Rules read measure, grouping, time grain and top-N. GLiNER2 reads wordy questions. Only then does a small Qwen model on SIE fill a plan, for the shortlisted tables only.</li>
-      <li><b>Check and run.</b> Shared tables only, personal columns refused, joins along your foreign keys, no double counting, values bound, a READ ONLY transaction with a timeout and a row cap.</li>
-      <li><b>Systems.</b> For a connected MCP server or REST API, SIE ranks its tools, the LLM fills one tool's inputs, and LinkIQ runs it only if the inputs fit the schema and every value comes from your question.</li>
-    </ol></div>
-    <div class="card flush"><div class="cardhead"><h2>Models on Superlinked SIE</h2></div><table><tbody>
-      ${Object.entries(s.models).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="mono small">${esc(v)}</td></tr>`).join("")}
-      <tr><td>SIE server</td><td class="mono small">${esc(s.server)} · ${s.up ? "up" : "down"}</td></tr>
-      <tr><td>Generation</td><td class="mono small">${esc(s.generation)} · ${s.generation_up ? "up" : "down"}</td></tr></tbody></table></div>
-    ${s.up ? "" : `<div class="warn">${icon("triangle-alert", 16)}<span>SIE is down, so LinkIQ is using keyword routing and rules only. Start it with <code>make sie</code>.</span></div>`}`;
+function viewGuide() {
+  $("#view").innerHTML = `${head("Guide", `Every feature of LinkIQ and how to use it. The models behind it run on <a href="https://superlinked.com/" rel="noopener">Superlinked SIE</a>; this page is also public at <a href="/guide">/guide</a>.`)}${guideHtml()}`;
+  mountGuide($("#view"));
 }
 
 boot();

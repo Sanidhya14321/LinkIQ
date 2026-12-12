@@ -580,3 +580,22 @@ button.danger.solid:hover { background: color-mix(in oklch, var(--bad) 88%, var(
 @media (forced-colors: active) {
   .redact, .col.withheld { border: 1px solid CanvasText; }
 }
+
+/* Guide (in the app and public at /guide) */
+.guidewrap { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s-5); align-items: start; }
+.guidetoc { position: sticky; top: var(--s-4); display: grid; gap: 2px; font-size: var(--t-small); }
+.guidetoc a { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; color: var(--muted); text-decoration: none; }
+.guidetoc a:hover, .guidetoc a:focus-visible { background: var(--hover, rgba(127,127,127,.08)); color: var(--text); }
+.guidebody { display: grid; gap: var(--s-4); min-width: 0; }
+.card.guide h2 { display: flex; align-items: center; gap: 8px; font-size: var(--t-h3, 1.15rem); margin-bottom: 8px; }
+.card.guide h3 { margin: 16px 0 6px; }
+.card.guide p, .card.guide li, .card.guide dd { line-height: var(--lh-body); max-width: 72ch; }
+.card.guide ul { padding-left: var(--s-5); display: grid; gap: 6px; }
+.card.guide table { margin-top: 8px; }
+.card.guide q { quotes: "“" "”"; }
+.faq dt { font-weight: 600; margin-top: 12px; }
+.faq dd { margin: 4px 0 0; color: var(--muted); }
+.guidetop { display: flex; align-items: center; gap: 10px; padding: 14px 24px; border-bottom: 1px solid var(--line); }
+.guidepage { max-width: 1120px; margin: 0 auto; padding: 24px; }
+@media (max-width: 860px) { .guidewrap { grid-template-columns: 1fr; } .guidetoc { position: static; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); } }
+

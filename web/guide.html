@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guide · LinkIQ</title>
+<meta name="description" content="How to use LinkIQ: connect databases, files and company systems, ask in plain English, share data across companies, and how Superlinked SIE models keep answers cheap and checked.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">
+<script src="/static/theme-init.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="guidetop"><a class="brand" href="/"><span class="mark" aria-hidden="true"></span>LinkIQ</a>
+  <span class="grow"></span><a class="btn small" href="/#login">Sign in</a><a class="btn small primary" href="/#signup">Create account</a></header>
+<main id="main" class="guidepage" tabindex="-1">
+  <div class="pagehead"><div class="grow"><h1>LinkIQ guide</h1>
+    <p>Every feature and how to use it. LinkIQ's language models run on <a href="https://superlinked.com/" rel="noopener">Superlinked SIE</a>, the Superlinked Inference Engine.</p></div></div>
+  <div id="guide"><p class="muted">Loading the guide…</p></div>
+</main>
+<script type="module">
+  import { guideHtml, mountGuide } from "/static/guide.js";
+  const root = document.getElementById("guide");
+  root.innerHTML = guideHtml();
+  mountGuide(root);
+  if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
+</script>
+</body>
+</html>

@@ -47,7 +47,7 @@ export function renderLanding(mode, onAuthed) {
     <header class="wrap bar">
         <a class="brand" href="#"><span class="mark" aria-hidden="true"></span>LinkIQ</a>
         <nav aria-label="Page">
-          <a href="#evidence">Evidence</a><a href="#how">How it works</a><a href="#systems">Systems</a><a href="#results">Results</a>
+          <a href="#evidence">Evidence</a><a href="#how">How it works</a><a href="#systems">Systems</a><a href="#results">Results</a><a href="/guide">Guide</a>
           <a href="${REPO}" rel="noopener">GitHub</a>
           ${themeSwitch()}
           <a class="btn small" href="#${mode === "signup" ? "login" : "signup"}" id="swtop">${mode === "signup" ? "Sign in" : "Create account"}</a>
@@ -57,14 +57,15 @@ export function renderLanding(mode, onAuthed) {
     <div class="wrap">
       <div class="hero">
         <div>
-          <h1>Ask your company's data in plain English. Check every answer.</h1>
-          <p class="lede">LinkIQ connects your PostgreSQL databases and the systems your company already runs, answers with
-            small models on your own machine, and shows the SQL or tool call behind every number.</p>
+          <h1>Every backend your company runs, one place to ask.</h1>
+          <p class="lede">LinkIQ connects your company's services and endpoints (REST and OpenAPI, MCP servers, GraphQL),
+            from many teams and partner companies, together with databases and files. Ask any of them in plain English:
+            small models on <a href="https://superlinked.com/" rel="noopener">Superlinked SIE</a> pick the endpoint, fill
+            its inputs from your question, and show the call behind every number.</p>
           <ul class="promises">
-            <li>${icon("circle-check", 18)}<span><b>The model never writes SQL.</b> It fills a plan; LinkIQ checks it and writes the query.</span></li>
-            <li>${icon("circle-check", 18)}<span><b>Personal data stays <span class="redact">${icon("eye-off", 11)}withheld</span>.</b> Emails, phones and addresses, for everyone, everywhere.</span></li>
-            <li>${icon("circle-check", 18)}<span><b>Read-only by design.</b> Tools that could change data need an owner and a person's confirmation.</span></li>
-            <li>${icon("circle-check", 18)}<span><b>Asking back beats guessing.</b> 0 wrong answers across 75 checked questions.</span></li>
+            <li>${icon("circle-check", 18)}<span><b>Every endpoint on one platform.</b> OpenAPI, MCP and GraphQL services next to Postgres, SQLite, Excel and Sheets.</span></li>
+            <li>${icon("circle-check", 18)}<span><b>Inputs come from your question.</b> When LinkIQ would have to guess, it shows you the form instead.</span></li>
+            <li>${icon("circle-check", 18)}<span><b>Read-only by design. Personal data <span class="redact">${icon("eye-off", 11)}withheld</span>.</b> Models never write SQL or calls; LinkIQ checks and builds them.</span></li>
           </ul>
         </div>
         <div id="authslot">${authForm(mode, invited)}</div>
@@ -103,7 +104,7 @@ export function renderLanding(mode, onAuthed) {
     <section class="band ink" id="how"><div class="wrap">
       <h2 class="display">Cheapest step first. Most questions never reach the LLM.</h2>
       <p class="intro">Every step runs on <a href="https://superlinked.com/" rel="noopener">Superlinked SIE</a>
-        on your machine, and each has a fallback, so LinkIQ still answers with rules and keywords when the models are off.</p>
+        (SIE Cloud or your own machine), and each has a fallback, so LinkIQ still answers with rules and keywords when the models are off.</p>
       <div class="pipeline">${STEPS.map(([n, d, m], i) => `<div class="${i === 7 ? "llm" : ""}"><b>${n}</b><span>${d}</span><span class="model">${m}</span></div>`).join("")}</div>
       <p class="intro after">Then the compiler checks the plan against your schema (shared tables only, personal columns
         refused, joins along foreign keys, no double counting) and runs it in a READ ONLY transaction with a timeout and a row cap.</p>
