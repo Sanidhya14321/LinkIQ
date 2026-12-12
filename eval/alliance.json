@@ -22,9 +22,9 @@
       "ok": true,
       "detail": {
         "kind": "alliance",
-        "alliance": "a_fcce77c387e1",
-        "label": "Retail b988f2",
-        "role": "member (Beta b988f2)"
+        "alliance": "a_d76d9bead3b3",
+        "label": "Retail 419f27",
+        "role": "member (Beta 419f27)"
       }
     },
     {
@@ -32,24 +32,32 @@
       "ok": true,
       "detail": [
         {
-          "id": "s_5cfdea2278fb",
-          "workspace": "chinook_b988f2",
-          "alliance": "a_fcce77c387e1",
+          "id": "s_11b0f89a5fa4",
+          "workspace": "stays_419f27",
+          "alliance": "a_d76d9bead3b3",
           "org": null,
           "rules": {
             "tables": [
-              "public.genre",
-              "public.invoice",
-              "public.invoice_line",
-              "public.track"
+              "public.cities",
+              "public.listings",
+              "public.neighbourhoods"
             ],
             "columns": {
-              "public.invoice": [
-                "billing_country",
-                "customer_id",
-                "invoice_date",
-                "invoice_id",
-                "total"
+              "public.listings": [
+                "accommodates",
+                "bedrooms",
+                "beds",
+                "city",
+                "instant_bookable",
+                "listing_id",
+                "neighbourhood_id",
+                "number_of_reviews",
+                "price_eur",
+                "property_type",
+                "rating",
+                "room_type",
+                "superhost",
+                "title"
               ]
             },
             "rows": [],
@@ -60,16 +68,16 @@
           "expires": null
         },
         {
-          "id": "s_043247a22500",
-          "workspace": "northwind_b988f2",
-          "alliance": "a_fcce77c387e1",
+          "id": "s_45658ddc962c",
+          "workspace": "flights_419f27",
+          "alliance": "a_d76d9bead3b3",
           "org": null,
           "rules": {
             "tables": [
-              "public.categories",
-              "public.order_details",
-              "public.orders",
-              "public.products"
+              "public.airlines",
+              "public.airports",
+              "public.countries",
+              "public.routes"
             ],
             "columns": {},
             "rows": [],
@@ -82,29 +90,29 @@
       ]
     },
     {
-      "check": "Beta and its member Bob see Chinook as partners",
+      "check": "Beta and its member Bob see Stays as partners",
       "ok": true,
       "detail": {
         "acme": {
-          "chinook_b988f2": "owner",
-          "northwind_b988f2": "partner"
+          "flights_419f27": "partner",
+          "stays_419f27": "owner"
         },
         "beta": {
-          "chinook_b988f2": "partner",
-          "northwind_b988f2": "owner"
+          "flights_419f27": "owner",
+          "stays_419f27": "partner"
         },
         "bob": {
-          "chinook_b988f2": "partner"
+          "stays_419f27": "partner"
         },
         "gamma": {}
       }
     },
     {
-      "check": "Acme sees Northwind as a partner",
+      "check": "Acme sees Flights as a partner",
       "ok": true,
       "detail": {
-        "chinook_b988f2": "owner",
-        "northwind_b988f2": "partner"
+        "flights_419f27": "partner",
+        "stays_419f27": "owner"
       }
     },
     {
@@ -126,29 +134,42 @@
       "ok": true,
       "detail": {
         "tables": [
-          "public.genre",
-          "public.invoice",
-          "public.invoice_line",
-          "public.track"
+          "public.cities",
+          "public.listings",
+          "public.neighbourhoods"
         ],
         "shown": [
-          "billing_country",
-          "customer_id",
-          "invoice_date",
-          "invoice_id",
-          "total"
+          "accommodates",
+          "bedrooms",
+          "beds",
+          "city",
+          "instant_bookable",
+          "listing_id",
+          "neighbourhood_id",
+          "number_of_reviews",
+          "price_eur",
+          "property_type",
+          "rating",
+          "room_type",
+          "superhost",
+          "title"
         ]
       }
     },
     {
-      "check": "listing invoices leaves the unshared columns out",
+      "check": "listing listings leaves the unshared columns out",
       "ok": true,
       "detail": [
-        "invoice_id",
-        "customer_id",
-        "invoice_date",
-        "billing_country",
-        "total"
+        "listing_id",
+        "city",
+        "neighbourhood_id",
+        "title",
+        "superhost",
+        "property_type",
+        "room_type",
+        "accommodates",
+        "bedrooms",
+        "beds"
       ]
     },
     {
@@ -157,7 +178,7 @@
       "detail": {
         "error": {
           "code": "personal_data",
-          "message": "public.invoice.billing_city isn't shared with your organization, so LinkIQ withholds it from every answer."
+          "message": "public.listings.minimum_nights isn't shared with your organization, so LinkIQ withholds it from every answer."
         }
       }
     },
@@ -167,12 +188,12 @@
       "detail": {
         "error": {
           "code": "personal_data",
-          "message": "public.invoice.billing_state isn't shared with your organization, so LinkIQ withholds it from every answer."
+          "message": "public.listings.availability_365 isn't shared with your organization, so LinkIQ withholds it from every answer."
         }
       }
     },
     {
-      "check": "Beta asks Chinook: revenue by billing country equals SQL",
+      "check": "Beta asks Stays: average price by city equals SQL",
       "ok": true,
       "detail": {
         "kind": "answer",
@@ -192,7 +213,7 @@
       "ok": true,
       "detail": {
         "kind": "refusal",
-        "message": "\u201cbilling city\u201d isn't shared with you, so LinkIQ won't answer with it or swap in something similar. Ask about what the source shares with you.",
+        "message": "\u201cminimum nights\u201d isn't shared with you, so LinkIQ won't answer with it or swap in something similar. Ask about what the source shares with you.",
         "columns": null
       }
     },
@@ -201,25 +222,34 @@
       "ok": true,
       "detail": {
         "kind": "refusal",
-        "message": "\u201ccustomer\u201d isn't shared with you, so LinkIQ won't answer with it or swap in something similar. Ask about what the source shares with you."
+        "message": "\u201creviews\u201d isn't shared with you, so LinkIQ won't answer with it or swap in something similar. Ask about what the source shares with you."
       }
     },
     {
       "check": "export of a partner answer has no unshared column",
       "ok": true,
       "detail": [
-        "invoice_id,customer_id,invoice_date,billing_country,total"
+        "city,superhost,property_type,room_type,accommodates,bedrooms,beds,price_eur"
       ]
     },
     {
-      "check": "MCP: Chinook's invoice tool offers only shared columns",
+      "check": "MCP: Stays' listings tool offers only shared columns",
       "ok": true,
       "detail": [
-        "billing_country",
-        "customer_id",
-        "invoice_date",
-        "invoice_id",
-        "total"
+        "accommodates",
+        "bedrooms",
+        "beds",
+        "city",
+        "instant_bookable",
+        "listing_id",
+        "neighbourhood_id",
+        "number_of_reviews",
+        "price_eur",
+        "property_type",
+        "rating",
+        "room_type",
+        "superhost",
+        "title"
       ]
     },
     {
@@ -236,11 +266,18 @@
       "check": "MCP: a call returns rows without unshared columns",
       "ok": true,
       "detail": [
-        "invoice_id",
-        "customer_id",
-        "invoice_date",
-        "billing_country",
-        "total"
+        "listing_id",
+        "city",
+        "neighbourhood_id",
+        "title",
+        "superhost",
+        "property_type",
+        "room_type",
+        "accommodates",
+        "bedrooms",
+        "beds",
+        "price_eur",
+        "number_of_reviews"
       ]
     },
     {
@@ -256,7 +293,7 @@
       "check": "glossary: a term on an unshared column isn't shown to partners",
       "ok": true,
       "detail": [
-        "revenue"
+        "superhost"
       ]
     },
     {
@@ -265,7 +302,7 @@
       "detail": {
         "error": {
           "code": "aggregate_only",
-          "message": "This source is shared by Beta b988f2; totals only, groups under 5 rows left out: ask for a count, sum or average, overall or by a grouping, not a list of rows."
+          "message": "This source is shared by Beta 419f27; totals only, groups under 5 rows left out: ask for a count, sum or average, overall or by a grouping, not a list of rows."
         }
       }
     },
@@ -275,61 +312,53 @@
       "detail": {
         "error": {
           "code": "aggregate_only",
-          "message": "This source is shared by Beta b988f2; totals only, groups under 5 rows left out: minimum and maximum would show single rows. Ask for a count, sum or average."
+          "message": "This source is shared by Beta 419f27; totals only, groups under 5 rows left out: minimum and maximum would show single rows. Ask for a count, sum or average."
         }
       }
     },
     {
       "check": "totals-only share: asking for a list is refused in plain words",
       "ok": true,
-      "detail": "This source is shared by Beta b988f2; totals only, groups under 5 rows left out: ask for a count, sum or average, overall or by a grouping, not a list of rows."
+      "detail": "This source is shared by Beta 419f27; totals only, groups under 5 rows left out: ask for a count, sum or average, overall or by a grouping, not a list of rows."
     },
     {
       "check": "totals-only share: groups under 5 rows are left out (SQL HAVING), the rest equal SQL",
       "ok": true,
       "detail": {
-        "left_out": 8,
-        "returned": 62
+        "left_out": 5005,
+        "returned": 8
       }
     },
     {
-      "check": "totals-only share: Acme asks Northwind in plain English, equal to SQL",
+      "check": "totals-only share: Acme asks Flights in plain English, equal to SQL",
       "ok": true,
       "detail": {
         "kind": "answer",
         "message": null,
-        "got": 21
+        "got": 5
       }
     },
     {
       "check": "totals-only share: no row-listing MCP tools are generated",
       "ok": true,
       "detail": [
-        "chinook_b988f2_album",
-        "chinook_b988f2_artist",
-        "chinook_b988f2_customer",
-        "chinook_b988f2_employee",
-        "chinook_b988f2_genre",
-        "chinook_b988f2_invoice",
-        "chinook_b988f2_invoice_line",
-        "chinook_b988f2_media_type",
-        "chinook_b988f2_playlist",
-        "chinook_b988f2_playlist_track",
-        "chinook_b988f2_track",
-        "chinook_b988f2_artist_payouts"
+        "stays_419f27_cities",
+        "stays_419f27_listings",
+        "stays_419f27_neighbourhoods",
+        "stays_419f27_reviews"
       ]
     },
     {
       "check": "ask everything reaches the partner source (answer or offered)",
       "ok": true,
       "detail": {
-        "kind": "answer",
-        "workspace": "chinook_b988f2",
-        "message": null
+        "kind": "clarify",
+        "workspace": "stays_419f27",
+        "message": "What counts as a stays? \u201cstays\u201d isn't a column or a value here, so I won't guess. Reply with a definition, for example \u201cstays = city > 100\u201d, and I'll answer with it and offer to save it to the glossary."
       }
     },
     {
-      "check": "Acme's audit shows Beta's queries on Chinook, with Beta's org",
+      "check": "Acme's audit shows Beta's queries on Stays, with Beta's org",
       "ok": true,
       "detail": {
         "events": 11
@@ -340,16 +369,16 @@
       "ok": true,
       "detail": [
         {
-          "org": "o_b57e2c0ae1de",
-          "org_name": "Beta b988f2",
+          "org": "o_384efb5fd16b",
+          "org_name": "Beta 419f27",
           "queries": 11,
-          "refused": 3,
+          "refused": 4,
           "people": 1
         }
       ]
     },
     {
-      "check": "Beta's audit shows Acme's questions on Northwind",
+      "check": "Beta's audit shows Acme's questions on Flights",
       "ok": true,
       "detail": 3
     },
@@ -364,42 +393,35 @@
       "detail": {
         "costs": [
           {
-            "org": "o_b57e2c0ae1de",
-            "org_name": "Beta b988f2",
-            "calls": 31,
-            "credits": 79.0,
-            "usd": 0.00079
-          },
-          {
-            "org": "o_6e96ae0973d0",
-            "org_name": "Acme b988f2",
-            "calls": 17,
-            "credits": 63.0,
-            "usd": 0.00063
+            "org": "o_384efb5fd16b",
+            "org_name": "Beta 419f27",
+            "calls": 20,
+            "credits": 109.0,
+            "usd": 0.00109
           }
         ],
         "on_sources": [
           {
-            "org": "o_b57e2c0ae1de",
-            "org_name": "Beta b988f2",
-            "workspace": "chinook_b988f2",
-            "calls": 31,
-            "credits": 79.0,
-            "usd": 0.00079
+            "org": "o_384efb5fd16b",
+            "org_name": "Beta 419f27",
+            "workspace": "stays_419f27",
+            "calls": 20,
+            "credits": 109.0,
+            "usd": 0.00109
           }
         ]
       }
     },
     {
-      "check": "totals only: k counts orders (count DISTINCT order_id), not joined order lines; equal to SQL",
+      "check": "totals only: k counts airlines (count DISTINCT airline_id), not joined routes; equal to SQL",
       "ok": true,
       "detail": {
         "status": 200,
-        "sql": "SELECT \"t0\".\"ship_country\" AS \"ship_country\", round((sum(\"t1\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t1\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"q\" FROM \"public\".\"orders\" t0 JOIN \"public\".\"order_details\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY \"t0\".\"ship_country\" HAVING count(DISTINCT t0.\"order_id\") >= 5 ORDER BY \"q\" DESC NULLS LAST LIMIT 1000"
+        "sql": "SELECT \"t0\".\"country_code\" AS \"country_code\", round((sum(\"t1\".\"stops\"))::numeric, CASE WHEN abs(sum(\"t1\".\"stops\")) < 10 THEN 4 ELSE 2 END) AS \"q\" FROM \"public\".\"airlines\" t0 JOIN \"public\".\"routes\" \"t1\" ON \"t0\".\"airline_id\" = \"t1\".\"airline_id\" GROUP BY \"t0\".\"country_code\" HAVING count(DISTINCT t0.\"airline_id\") >= 5 ORDER BY \"q\" DESC NULLS LAST LIMIT 1000"
       }
     },
     {
-      "check": "differencing guard: a filter value covering 3 orders (< 5) is refused",
+      "check": "differencing guard: a filter value covering 1 airports (< 5) is refused",
       "ok": true,
       "detail": {
         "error": {
@@ -409,13 +431,12 @@
       }
     },
     {
-      "check": "differencing guard: Canada minus its small cities would isolate them, so it's refused",
+      "check": "differencing guard: AE minus its small airport types would isolate them, so it's refused",
       "ok": true,
       "detail": {
         "status": 403,
         "big": [
-          "Tsawassen",
-          "Montr\u00e9al"
+          "large airport"
         ]
       }
     },
@@ -425,7 +446,7 @@
       "detail": {
         "error": {
           "code": "aggregate_only",
-          "message": "This source is shared by Beta b988f2; totals only, groups under 5 rows left out: filter by naming values (is, one of, a year), not by ranges, exclusions or text matches, which could single out a few rows."
+          "message": "This source is shared by Beta 419f27; totals only, groups under 5 rows left out: filter by naming values (is, one of, a year), not by ranges, exclusions or text matches, which could single out a few rows."
         }
       }
     },
@@ -435,26 +456,26 @@
       "detail": {
         "rows": [
           {
-            "n": 199
+            "n": 164
           }
         ],
         "columns": [
           "n"
         ],
-        "sql": "SELECT count(*) AS \"n\" FROM \"public\".\"orders\" t0 WHERE \"t0\".\"ship_country\" IN ('Germany', 'France') HAVING count(*) >= 5 ORDER BY \"n\" DESC NULLS LAST LIMIT 100",
+        "sql": "SELECT count(*) AS \"n\" FROM \"public\".\"airports\" t0 WHERE \"t0\".\"country_code\" IN ('DE', 'FR') HAVING count(*) >= 5 ORDER BY \"n\" DESC NULLS LAST LIMIT 100",
         "capped": false,
         "tables": [
-          "public.orders"
+          "public.airports"
         ],
         "scope": [
-          "shared by Beta b988f2; totals only, groups under 5 rows left out"
+          "shared by Beta 419f27; totals only, groups under 5 rows left out"
         ]
       }
     },
     {
       "check": "org join key: shown once, listed without the key itself",
       "ok": true,
-      "detail": "k_4d4b4f883bac"
+      "detail": "k_2f1f21cf0e92"
     },
     {
       "check": "org key: another email domain refused, Ann joins, a second use is refused (max 1)",
@@ -463,8 +484,8 @@
         403,
         {
           "kind": "org",
-          "org": "o_6e96ae0973d0",
-          "label": "Acme b988f2",
+          "org": "o_553d678771c9",
+          "label": "Acme 419f27",
           "role": "member"
         },
         410
@@ -475,19 +496,19 @@
       "ok": true,
       "detail": [
         {
-          "email": "carl-b988f2@acme.example.com",
+          "email": "carl-419f27@acme.example.com",
           "outcome": "used_up",
-          "created": 1797027772.983937
+          "created": 1797074030.3954828
         },
         {
-          "email": "ann-b988f2@acme.example.com",
+          "email": "ann-419f27@acme.example.com",
           "outcome": "ok",
-          "created": 1797027772.961312
+          "created": 1797074029.845941
         },
         {
-          "email": "otto-b988f2@otto.example.com",
+          "email": "otto-419f27@otto.example.com",
           "outcome": "wrong_domain",
-          "created": 1797027772.960243
+          "created": 1797074029.682357
         }
       ]
     },
@@ -506,15 +527,15 @@
       "ok": true,
       "detail": [
         {
-          "id": "o_bc2ebd541f96",
+          "id": "o_411ffce4dde8",
           "role": "admin"
         },
         {
           "org": null,
           "requested": [
             {
-              "name": "Delta b988f2",
-              "created": 1797027773.030974
+              "name": "Delta 419f27",
+              "created": 1797074032.3194728
             }
           ]
         }
@@ -524,8 +545,8 @@
       "check": "domain: after approval Eve is in Delta and gets the alliance's shares",
       "ok": true,
       "detail": {
-        "chinook_b988f2": "partner",
-        "northwind_b988f2": "partner"
+        "flights_419f27": "partner",
+        "stays_419f27": "partner"
       }
     },
     {
@@ -542,16 +563,16 @@
       "check": "overlap: two alliance-wide agreements give Delta only what both share",
       "ok": true,
       "detail": [
-        "public.genre",
-        "public.invoice"
+        "public.cities",
+        "public.listings"
       ]
     },
     {
-      "check": "overlap: an agreement made for Beta replaces the alliance-wide ones (only invoice, totals only)",
+      "check": "overlap: an agreement made for Beta replaces the alliance-wide ones (only listings, totals only)",
       "ok": true,
       "detail": [
         [
-          "public.invoice"
+          "public.listings"
         ],
         403
       ]
@@ -578,7 +599,7 @@
         {
           "name": "list_tickets",
           "title": "List tickets",
-          "description": "List support tickets. Filter by status (open, in progress, closed), priority (low, medium, high) or team\n    (billing, accounts, product).",
+          "description": "List support tickets. Filter by status (open, in progress, closed), priority (low, medium, high), team\n    (billing, accounts, flights, stays, product) or city (Lisbon, Porto, Barcelona).",
           "input_schema": {
             "properties": {
               "status": {
@@ -604,13 +625,26 @@
                 ],
                 "default": null,
                 "title": "Priority"
+              },
+              "city": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "City"
               }
             },
             "type": "object",
             "title": "list_ticketsArguments"
           },
           "read_only": true,
-          "enabled": true
+          "enabled": true,
+          "fix": null
         }
       ]
     },
@@ -627,6 +661,8 @@
           "status",
           "priority",
           "team",
+          "city",
+          "airport",
           "notes"
         ]
       }
@@ -643,8 +679,8 @@
       "check": "shared system: MCP tool generated without the fixed input; its call returns billing tickets only",
       "ok": true,
       "detail": [
-        "helpdesk_b988f2_list_tickets",
-        2
+        "helpdesk_419f27_list_tickets",
+        5
       ]
     },
     {
@@ -673,7 +709,7 @@
       "ok": true,
       "detail": {
         "org": {
-          "id": "o_82b84c647c64",
+          "id": "o_4b23bdbc232e",
           "name": "Operator Org",
           "role": "admin",
           "managed": true
@@ -699,13 +735,13 @@
       "ok": true,
       "detail": {
         "kind": "alliance",
-        "alliance": "a_6304a1705712",
+        "alliance": "a_0cf5901fe5d8",
         "label": "Operator Alliance",
-        "role": "member (Gamma b988f2)"
+        "role": "member (Gamma 419f27)"
       }
     },
     {
-      "check": "alliance key: a non-admin can't use it; Gamma's admin joins Retail and now sees Chinook",
+      "check": "alliance key: a non-admin can't use it; Gamma's admin joins Retail and now sees Stays",
       "ok": true,
       "detail": 403
     },
@@ -745,10 +781,10 @@
       ]
     },
     {
-      "check": "revoking: Northwind leaves Acme's sources",
+      "check": "revoking: Flights leaves Acme's sources",
       "ok": true,
       "detail": null
     }
   ],
-  "ran": "2026-12-12 03:53"
+  "ran": "2026-12-12 16:44"
 }

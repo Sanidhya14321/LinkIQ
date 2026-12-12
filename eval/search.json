@@ -1,44 +1,44 @@
 {
   "build": {
     "state": "ready",
-    "rows": 5259,
-    "encoded": 4368,
-    "linked": 891,
+    "rows": 28123,
+    "encoded": 26568,
+    "linked": 1555,
     "removed": 0,
-    "seconds": 175.1,
+    "seconds": 1049.0,
     "sparse": true
   },
-  "first_build_s": 8,
-  "rebuild_unchanged_s": 0.4,
+  "first_build_s": 6,
+  "rebuild_unchanged_s": 0.41,
   "rebuild": {
     "state": "ready",
-    "rows": 5259,
+    "rows": 28123,
     "encoded": 0,
     "linked": 0,
     "removed": 0,
-    "seconds": 0.0,
+    "seconds": 0.1,
     "sparse": true
   },
-  "first_search_after_restart_ms": 1446,
-  "hybrid_search_ms": 385,
+  "first_search_after_restart_ms": 1523,
+  "hybrid_search_ms": 438,
   "recall_at_5": {
     "dense": {
-      "exact": "10/11",
-      "exact_top1": "9/11",
-      "meaning": "9/10",
-      "meaning_top1": "7/10"
+      "exact": "11/11",
+      "exact_top1": "10/11",
+      "meaning": "6/10",
+      "meaning_top1": "5/10"
     },
     "sparse": {
-      "exact": "10/11",
-      "exact_top1": "10/11",
-      "meaning": "10/10",
-      "meaning_top1": "10/10"
+      "exact": "11/11",
+      "exact_top1": "11/11",
+      "meaning": "7/10",
+      "meaning_top1": "7/10"
     },
     "hybrid": {
-      "exact": "10/11",
-      "exact_top1": "10/11",
-      "meaning": "9/10",
-      "meaning_top1": "8/10"
+      "exact": "11/11",
+      "exact_top1": "11/11",
+      "meaning": "6/10",
+      "meaning_top1": "6/10"
     }
   }
 }

@@ -1,9 +1,9 @@
 """F25 end to end: three companies on one LinkIQ, real Postgres data, sharing agreements enforced on every path.
-    .venv/bin/python -m scripts.check_alliance      (needs `make dev` and Postgres with Chinook + Northwind)
+    .venv/bin/python -m scripts.check_alliance      (needs `make dev` and `make travel-data`)
 
-Acme owns Chinook and Beta owns Northwind; both are in one alliance. Gamma is a third company outside it.
-Acme shares Chinook with the alliance minus two invoice columns; Beta shares Northwind as totals only (groups of at
-least 5 rows). Ground truth is SQL on the same databases. Writes eval/alliance.json.
+Acme owns Stays and Beta owns Flights (Wayfare's real data); both are in one alliance. Gamma is a third company
+outside it. Acme shares Stays with the alliance minus two listing columns and the reviews table; Beta shares Flights as
+totals only (groups of at least 5 rows). Ground truth is SQL on the same databases. Writes eval/alliance.json.
 """
 import json
 import os
@@ -16,10 +16,10 @@ import httpx
 import psycopg
 
 BASE = os.environ.get("LINKIQ_URL", "http://127.0.0.1:8300")
-CH = "postgresql://chinook_reader@127.0.0.1:55432/chinook"
-NW = "postgresql://northwind_reader@127.0.0.1:55432/northwind"
-DEMO = os.environ.get("DEMO_SYSTEM_URL", "http://127.0.0.1:8441")  # make demo-system (DEMO_SYSTEM_PORT)
-HIDDEN = {"billing_city", "billing_state"}  # invoice columns Acme keeps to itself
+CH = "postgresql://stays_reader@127.0.0.1:55432/stays"
+NW = "postgresql://flights_reader@127.0.0.1:55432/flights"
+DEMO = os.environ.get("DEMO_SYSTEM_URL", "http://127.0.0.1:8400")  # make demo-system (DEMO_SYSTEM_PORT)
+HIDDEN = {"minimum_nights", "availability_365"}  # listing columns Acme keeps to itself
 results: list[dict] = []
 
 
@@ -71,8 +71,8 @@ def main() -> int:
     gamma, gamma_email = person("Gamma", tag)
     bob, bob_email = person("Bob", tag)
 
-    ch = api(acme, "POST", "/api/workspaces", json={"label": f"Chinook {tag}", "url": CH})["id"]
-    nw = api(beta, "POST", "/api/workspaces", json={"label": f"Northwind {tag}", "url": NW})["id"]
+    ch = api(acme, "POST", "/api/workspaces", json={"label": f"Stays {tag}", "url": CH})["id"]
+    nw = api(beta, "POST", "/api/workspaces", json={"label": f"Flights {tag}", "url": NW})["id"]
     for c, name in ((acme, "Acme"), (beta, "Beta"), (gamma, "Gamma")):
         api(c, "POST", "/api/orgs", json={"name": f"{name} {tag}"})
     check("three organizations, each with its own source", ch and nw)
@@ -90,108 +90,108 @@ def main() -> int:
     joined = api(beta, "POST", "/api/invites/accept", json={"code": code})
     check("Beta joins the alliance through its admin's link", joined.get("kind") == "alliance", joined)
 
-    invoice_cols = [c for c in ("invoice_id", "customer_id", "invoice_date", "billing_country", "total")]
+    listing_cols = list(("listing_id", "city", "neighbourhood_id", "title", "property_type", "room_type", "accommodates", "bedrooms", "beds", "price_eur", "number_of_reviews", "rating", "superhost", "instant_bookable"))
     beta_org = api(beta, "GET", "/api/me")["org"]["id"]
     s_ch = api(acme, "POST", "/api/shares", json={
-        "workspace": ch, "alliance": alliance, "tables": ["invoice", "invoice_line", "track", "genre"],
-        "columns": {"invoice": invoice_cols}})
+        "workspace": ch, "alliance": alliance, "tables": ["listings", "neighbourhoods", "cities"],
+        "columns": {"listings": listing_cols}})
     s_nw = api(beta, "POST", "/api/shares", json={
-        "workspace": nw, "alliance": alliance, "tables": ["orders", "order_details", "products", "categories"],
+        "workspace": nw, "alliance": alliance, "tables": ["routes", "airports", "airlines", "countries"],
         "aggregate_only": True})
     check("sharing agreements created (columns limited; totals only)", s_ch["id"] and s_nw["rules"]["k"] == 5, [s_ch, s_nw])
 
     # --- visibility: only alliance members --------------------------------------------------------------------------
     seen = {n: {w["id"]: w["role"] for w in api(c, "GET", "/api/me")["workspaces"]}
             for n, c in (("acme", acme), ("beta", beta), ("bob", bob), ("gamma", gamma))}
-    check("Beta and its member Bob see Chinook as partners", seen["beta"].get(ch) == "partner" and seen["bob"].get(ch) == "partner", seen)
-    check("Acme sees Northwind as a partner", seen["acme"].get(nw) == "partner", seen["acme"])
+    check("Beta and its member Bob see Stays as partners", seen["beta"].get(ch) == "partner" and seen["bob"].get(ch) == "partner", seen)
+    check("Acme sees Flights as a partner", seen["acme"].get(nw) == "partner", seen["acme"])
     check("Gamma (outside the alliance) sees neither", ch not in seen["gamma"] and nw not in seen["gamma"], seen["gamma"])
     st = [api(gamma, m, p, expect=True, **kw)[0] for m, p, kw in (
-        ("GET", f"/api/workspaces/{ch}", {}), ("POST", f"/api/workspaces/{ch}/query", {"json": {"plan": {"table": "invoice"}}}),
-        ("POST", f"/api/workspaces/{nw}/ask", {"json": {"question": "How many orders per ship country"}}))]
+        ("GET", f"/api/workspaces/{ch}", {}), ("POST", f"/api/workspaces/{ch}/query", {"json": {"plan": {"table": "listings"}}}),
+        ("POST", f"/api/workspaces/{nw}/ask", {"json": {"question": "How many airports per country"}}))]
     check("Gamma is refused on every path", all(s == 403 for s in st), st)
 
     # --- withheld columns never returned ----------------------------------------------------------------------------
     info = api(beta, "GET", f"/api/workspaces/{ch}")
-    inv = next(t for t in info["tables"] if t["table"] == "public.invoice")
+    inv = next(t for t in info["tables"] if t["table"] == "public.listings")
     shown = {c["name"] for c in inv["columns"] if not c["withheld"]}
     check("Data page: only shared tables, unshared columns marked withheld",
-          {t["table"] for t in info["tables"]} == {"public.invoice", "public.invoice_line", "public.track", "public.genre"}
+          {t["table"] for t in info["tables"]} == {"public.listings", "public.neighbourhoods", "public.cities"}
           and not (shown & HIDDEN) and info["share"]["from"].startswith("Acme"), {"tables": [t["table"] for t in info["tables"]], "shown": sorted(shown)})
-    listing = api(beta, "POST", f"/api/workspaces/{ch}/query", json={"plan": {"table": "invoice", "limit": 20}})
-    check("listing invoices leaves the unshared columns out", listing["rows"] and not (cols_seen(listing) & HIDDEN), listing["columns"])
+    listing = api(beta, "POST", f"/api/workspaces/{ch}/query", json={"plan": {"table": "listings", "limit": 20}})
+    check("listing listings leaves the unshared columns out", listing["rows"] and not (cols_seen(listing) & HIDDEN), listing["columns"])
     status, out = api(beta, "POST", f"/api/workspaces/{ch}/query", expect=True,
-                      json={"plan": {"table": "invoice", "columns": ["invoice_id", "billing_city"]}})
+                      json={"plan": {"table": "listings", "columns": ["listing_id", "minimum_nights"]}})
     check("asking for an unshared column is refused", status == 403, out)
     status, out = api(beta, "POST", f"/api/workspaces/{ch}/query", expect=True, json={"plan": {
-        "table": "invoice", "metrics": [{"op": "count", "column": "*"}], "group_by": ["billing_state"]}})
+        "table": "listings", "metrics": [{"op": "count", "column": "*"}], "group_by": ["availability_365"]}})
     check("grouping by an unshared column is refused", status == 403, out)
-    truth = {r[0]: float(r[1]) for r in sql(CH, "SELECT billing_country, round(sum(total), 2) FROM invoice GROUP BY 1")}
-    ans = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "Total revenue by billing country"})
-    got = {r.get("billing_country"): next(v for k, v in r.items() if k != "billing_country") for r in ans.get("rows", [])}
-    check("Beta asks Chinook: revenue by billing country equals SQL", ans.get("kind") == "answer" and got and
+    truth = {r[0]: float(r[1]) for r in sql(CH, "SELECT city, round(avg(price_eur), 2) FROM listings GROUP BY 1")}
+    ans = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "Average price by city"})
+    got = {r.get("city"): next(v for k, v in r.items() if k != "city") for r in ans.get("rows", [])}
+    check("Beta asks Stays: average price by city equals SQL", ans.get("kind") == "answer" and got and
           all(abs(truth[k] - float(v)) < 0.01 for k, v in got.items()), {"kind": ans.get("kind"), "message": ans.get("message")})
-    ans2 = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "List the billing cities of invoices"})
+    ans2 = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "List the minimum nights of listings"})
     check("a question about an unshared column returns none of it", not (cols_seen(ans2) & HIDDEN),
           {"kind": ans2.get("kind"), "columns": ans2.get("columns")})
-    ans3 = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "Number of invoices by billing city"})
+    ans3 = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "Number of listings by minimum nights"})
     check("a question naming a held-back column is refused in plain words, not answered with a look-alike column",
-          ans3.get("kind") == "refusal" and "billing city" in ans3.get("message", "") and "isn't shared" in ans3.get("message", ""),
+          ans3.get("kind") == "refusal" and "minimum nights" in ans3.get("message", "") and "isn't shared" in ans3.get("message", ""),
           {"kind": ans3.get("kind"), "message": ans3.get("message"), "columns": ans3.get("columns")})
-    ans4 = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "Revenue by customer"})
+    ans4 = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "How many reviews per city"})
     check("a question naming a table outside the agreement is refused (no other table swapped in)",
-          ans4.get("kind") == "refusal" and "customer" in ans4.get("message", ""), {"kind": ans4.get("kind"), "message": ans4.get("message")})
-    listed = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "List invoices"})
+          ans4.get("kind") == "refusal" and "review" in ans4.get("message", ""), {"kind": ans4.get("kind"), "message": ans4.get("message")})
+    listed = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "Show the listings"})
     if listed.get("turn"):
         csv_text = beta.get(f"/api/turns/{listed['turn']}/export", params={"format": "csv"}).text
         check("export of a partner answer has no unshared column", not (set(csv_text.splitlines()[0].split(",")) & HIDDEN),
               csv_text.splitlines()[:1])
     man = api(beta, "GET", "/api/mcp/manifest")
-    tool = next((t for t in man["tools"] if t["workspace"] == ch and t["title"].endswith(": invoice")), None)
+    tool = next((t for t in man["tools"] if t["workspace"] == ch and t["title"].endswith(": listings")), None)
     enum = set(tool["input_schema"]["properties"]["columns"]["items"]["enum"]) if tool else set()
-    check("MCP: Chinook's invoice tool offers only shared columns", tool and not (enum & HIDDEN), sorted(enum))
+    check("MCP: Stays' listings tool offers only shared columns", tool and not (enum & HIDDEN), sorted(enum))
     if tool:
-        status, out = api(beta, "POST", f"/api/mcp/tools/{tool['name']}/call", expect=True, json={"arguments": {"columns": ["billing_city"]}})
+        status, out = api(beta, "POST", f"/api/mcp/tools/{tool['name']}/call", expect=True, json={"arguments": {"columns": ["minimum_nights"]}})
         check("MCP: calling it for an unshared column is refused", status == 422, out)
         out = api(beta, "POST", f"/api/mcp/tools/{tool['name']}/call", json={"arguments": {"limit": 5}})
         check("MCP: a call returns rows without unshared columns", out["rows"] and not (cols_seen(out) & HIDDEN), out["columns"])
     st = [api(beta, "GET", p, expect=True, params=q)[0] for p, q in (
-        (f"/api/workspaces/{ch}/search", {"q": "Brazil"}), (f"/api/workspaces/{ch}/values", {"q": "Brazil"}),
-        (f"/api/workspaces/{ch}/export", {"table": "public.invoice"}))]
+        (f"/api/workspaces/{ch}/search", {"q": "Porto"}), (f"/api/workspaces/{ch}/values", {"q": "Porto"}),
+        (f"/api/workspaces/{ch}/export", {"table": "public.listings"}))]
     check("search, value lookups and whole-table export are refused for partners", all(s == 403 for s in st), st)
-    api(acme, "PUT", f"/api/workspaces/{ch}/glossary", json={"entry": {"term": "paris sales", "kind": "filter", "definition": {
-        "table": "invoice", "column": "billing_city", "op": "=", "value": "Paris"}}})
+    api(acme, "PUT", f"/api/workspaces/{ch}/glossary", json={"entry": {"term": "long stays", "kind": "filter", "definition": {
+        "table": "listings", "column": "minimum_nights", "op": ">=", "value": 30}}})
     terms = {e["term"] for e in api(beta, "GET", f"/api/workspaces/{ch}/glossary")}
-    check("glossary: a term on an unshared column isn't shown to partners", "paris sales" not in terms, sorted(terms))
-    first_conv = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "Total revenue by billing country"})["conversation"]
+    check("glossary: a term on an unshared column isn't shown to partners", "long stays" not in terms, sorted(terms))
+    first_conv = api(beta, "POST", f"/api/workspaces/{ch}/ask", json={"question": "Average price by city"})["conversation"]
 
     # --- aggregate_only ---------------------------------------------------------------------------------------------
-    status, out = api(acme, "POST", f"/api/workspaces/{nw}/query", expect=True, json={"plan": {"table": "orders", "limit": 5}})
+    status, out = api(acme, "POST", f"/api/workspaces/{nw}/query", expect=True, json={"plan": {"table": "airports", "limit": 5}})
     check("totals-only share: a row listing is refused", status == 403 and out["error"]["code"] == "aggregate_only", out)
     status, out = api(acme, "POST", f"/api/workspaces/{nw}/query", expect=True,
-                      json={"plan": {"table": "order_details", "metrics": [{"op": "max", "column": "unit_price"}]}})
+                      json={"plan": {"table": "airports", "metrics": [{"op": "max", "column": "elevation_ft"}]}})
     check("totals-only share: max (a single row's value) is refused", status == 403, out)
-    ans = api(acme, "POST", f"/api/workspaces/{nw}/ask", json={"question": "List all products"})
+    ans = api(acme, "POST", f"/api/workspaces/{nw}/ask", json={"question": "List all airlines"})
     check("totals-only share: asking for a list is refused in plain words", ans.get("kind") == "refusal", ans.get("message"))
-    truth = dict(sql(NW, "SELECT ship_city, count(*) FROM orders GROUP BY 1"))
+    truth = dict(sql(NW, "SELECT city, count(*) FROM airports GROUP BY 1"))
     out = api(acme, "POST", f"/api/workspaces/{nw}/query", json={"plan": {
-        "table": "orders", "metrics": [{"op": "count", "column": "*", "as": "n"}], "group_by": ["ship_city"], "limit": 1000}})
-    got = {r["ship_city"]: r["n"] for r in out["rows"]}
-    small = sorted(k for k, v in truth.items() if v < 5)
+        "table": "airports", "metrics": [{"op": "count", "column": "*", "as": "n"}], "group_by": ["city"], "limit": 10000}})
+    got = {r["city"]: r["n"] for r in out["rows"]}
+    small = sorted(k for k, v in truth.items() if v < 5 and k is not None)
     check("totals-only share: groups under 5 rows are left out (SQL HAVING), the rest equal SQL",
           small and not (set(got) & set(small)) and got == {k: v for k, v in truth.items() if v >= 5} and "HAVING count(*) >= 5" in out["sql"],
           {"left_out": len(small), "returned": len(got)})
-    ans = api(acme, "POST", f"/api/workspaces/{nw}/ask", json={"question": "How many orders per ship country"})
-    truth_c = dict(sql(NW, "SELECT ship_country, count(*) FROM orders GROUP BY 1 HAVING count(*) >= 5"))
-    gotc = {r.get("ship_country"): next(v for k, v in r.items() if k != "ship_country") for r in ans.get("rows", [])}
-    check("totals-only share: Acme asks Northwind in plain English, equal to SQL", ans.get("kind") == "answer" and gotc == truth_c,
+    ans = api(acme, "POST", f"/api/workspaces/{nw}/ask", json={"question": "How many airports per airport type"})
+    truth_c = dict(sql(NW, "SELECT airport_type, count(*) FROM airports GROUP BY 1 HAVING count(*) >= 5"))
+    gotc = {r.get("airport_type"): next(v for k, v in r.items() if k != "airport_type") for r in ans.get("rows", [])}
+    check("totals-only share: Acme asks Flights in plain English, equal to SQL", ans.get("kind") == "answer" and gotc == truth_c,
           {"kind": ans.get("kind"), "message": ans.get("message"), "got": len(gotc)})
     man = api(acme, "GET", "/api/mcp/manifest")
     check("totals-only share: no row-listing MCP tools are generated", not any(t["workspace"] == nw and t["source"] == "table"
                                                                               for t in man["tools"]), [t["name"] for t in man["tools"]])
 
     # --- ask everything routes to partner sources too -----------------------------------------------------------------
-    out = api(beta, "POST", "/api/ask", json={"question": "Total invoice revenue by billing country in Chinook"})
+    out = api(beta, "POST", "/api/ask", json={"question": "Average listing price by city in Stays"})
     names = [s.get("workspace") or s.get("id") for s in out.get("sources") or []] if out.get("kind") == "clarify" else []
     check("ask everything reaches the partner source (answer or offered)", out.get("workspace") == ch or ch in names,
           {"kind": out.get("kind"), "workspace": out.get("workspace"), "message": out.get("message")})
@@ -199,11 +199,11 @@ def main() -> int:
     # --- audit -------------------------------------------------------------------------------------------------------
     aud = api(acme, "GET", "/api/org/audit")
     beta_events = [e for e in aud["events"] if e["email"] == beta_email and e["workspace"] == ch]
-    check("Acme's audit shows Beta's queries on Chinook, with Beta's org", beta_events and all(
+    check("Acme's audit shows Beta's queries on Stays, with Beta's org", beta_events and all(
         e["org_name"].startswith("Beta") and e["partner"] for e in beta_events), {"events": len(aud["events"])})
     check("Acme's audit counts queries per org", any(b["org_name"].startswith("Beta") and b["queries"] >= 5 for b in aud["by_org"]), aud["by_org"])
     aud_b = api(beta, "GET", "/api/org/audit")
-    check("Beta's audit shows Acme's questions on Northwind", any(e["email"] == acme_email for e in aud_b["events"]), len(aud_b["events"]))
+    check("Beta's audit shows Acme's questions on Flights", any(e["email"] == acme_email for e in aud_b["events"]), len(aud_b["events"]))
     status, _ = api(bob, "GET", "/api/org/audit", expect=True)
     check("a member who isn't an admin can't open the audit", status == 403, status)
     priced = any(c["calls"] for c in aud["costs"])
@@ -212,29 +212,32 @@ def main() -> int:
 
     # --- totals only: base rows for k, the differencing guard -----------------------------------------------------------
     q = lambda plan: api(acme, "POST", f"/api/workspaces/{nw}/query", expect=True, json={"plan": plan})  # noqa: E731
-    truth_b = dict(sql(NW, "SELECT o.ship_country, sum(d.quantity) FROM orders o JOIN order_details d ON d.order_id=o.order_id "
-                           "GROUP BY 1 HAVING count(DISTINCT o.order_id) >= 5"))
-    status, out = q({"table": "orders", "metrics": [{"op": "sum", "column": "order_details.quantity", "as": "q"}],
-                     "group_by": ["ship_country"], "limit": 1000})
-    got = {r["ship_country"]: r["q"] for r in out.get("rows", [])} if status == 200 else {}
-    check("totals only: k counts orders (count DISTINCT order_id), not joined order lines; equal to SQL",
-          status == 200 and 'count(DISTINCT t0."order_id") >= 5' in out["sql"] and got == {k: int(v) for k, v in truth_b.items()},
+    truth_b = dict(sql(NW, "SELECT l.country_code, sum(r.stops) FROM airlines l JOIN routes r ON r.airline_id=l.airline_id "
+                           "GROUP BY 1 HAVING count(DISTINCT l.airline_id) >= 5"))
+    status, out = q({"table": "airlines", "metrics": [{"op": "sum", "column": "routes.stops", "as": "q"}],
+                     "group_by": ["country_code"], "limit": 1000})
+    got = {r["country_code"]: r["q"] for r in out.get("rows", [])} if status == 200 else {}
+    check("totals only: k counts airlines (count DISTINCT airline_id), not joined routes; equal to SQL",
+          status == 200 and 'count(DISTINCT t0."airline_id") >= 5' in out["sql"] and got == {k: int(v or 0) for k, v in truth_b.items()},
           {"status": status, "sql": out.get("sql") if isinstance(out, dict) else out})
-    cities = sql(NW, "SELECT ship_country, ship_city, count(*) FROM orders GROUP BY 1, 2")
-    small = next((c for c in cities if c[2] < 5), None)
-    status, out = q({"table": "orders", "metrics": [{"op": "count", "column": "*"}], "filters": [{"column": "ship_city", "op": "=", "value": small[1]}]})
-    check(f"differencing guard: a filter value covering {small[2]} orders (< 5) is refused", status == 403 and out["error"]["code"] == "small_group", out)
-    country = next(c[0] for c in cities if c[2] < 5 and sum(1 for x in cities if x[0] == c[0] and x[2] >= 5) >= 1)
-    big = [x[1] for x in cities if x[0] == country and x[2] >= 5]
-    status, out = q({"table": "orders", "metrics": [{"op": "count", "column": "*"}], "filters": [
-        {"column": "ship_country", "op": "=", "value": country}, {"column": "ship_city", "op": "in", "value": big}]})
-    check(f"differencing guard: {country} minus its small cities would isolate them, so it's refused",
+    cities = sql(NW, "SELECT country_code, city, count(*) FROM airports WHERE city IS NOT NULL GROUP BY 1, 2")
+    small = next((c for c in cities if c[2] < 5 and sum(1 for x in cities if x[1] == c[1]) == 1), None)
+    status, out = q({"table": "airports", "metrics": [{"op": "count", "column": "*"}], "filters": [{"column": "city", "op": "=", "value": small[1]}]})
+    check(f"differencing guard: a filter value covering {small[2]} airports (< 5) is refused", status == 403 and out["error"]["code"] == "small_group", out)
+    # a country whose airport types outside its large ones hold 1-4 airports in all: "country minus its large types" would isolate them
+    kinds = sql(NW, "SELECT country_code, airport_type, count(*) FROM airports GROUP BY 1, 2")
+    country = next(cc for cc in sorted({c[0] for c in kinds})
+                   if 0 < sum(x[2] for x in kinds if x[0] == cc and x[2] < 5) < 5 and any(x[0] == cc and x[2] >= 5 for x in kinds))
+    big = [x[1] for x in kinds if x[0] == country and x[2] >= 5]
+    status, out = q({"table": "airports", "metrics": [{"op": "count", "column": "*"}], "filters": [
+        {"column": "country_code", "op": "=", "value": country}, {"column": "airport_type", "op": "in", "value": big}]})
+    check(f"differencing guard: {country} minus its small airport types would isolate them, so it's refused",
           status == 403 and out["error"]["code"] == "small_group", {"status": status, "big": big})
-    status, out = q({"table": "orders", "metrics": [{"op": "count", "column": "*"}], "filters": [{"column": "ship_country", "op": "!=", "value": "USA"}]})
+    status, out = q({"table": "airports", "metrics": [{"op": "count", "column": "*"}], "filters": [{"column": "country_code", "op": "!=", "value": "US"}]})
     check("totals only: exclusions and ranges are refused (they carve out any set of rows)", status == 403 and out["error"]["code"] == "aggregate_only", out)
-    status, out = q({"table": "orders", "metrics": [{"op": "count", "column": "*", "as": "n"}],
-                     "filters": [{"column": "ship_country", "op": "in", "value": ["Germany", "France"]}]})
-    truth_n = sql(NW, "SELECT count(*) FROM orders WHERE ship_country IN ('Germany', 'France')")[0][0]
+    status, out = q({"table": "airports", "metrics": [{"op": "count", "column": "*", "as": "n"}],
+                     "filters": [{"column": "country_code", "op": "in", "value": ["DE", "FR"]}]})
+    truth_n = sql(NW, "SELECT count(*) FROM airports WHERE country_code IN ('DE', 'FR')")[0][0]
     check("totals only: a filter on large groups still answers, equal to SQL", status == 200 and out["rows"][0]["n"] == truth_n, out)
 
     # --- joining with keys -----------------------------------------------------------------------------------------
@@ -279,17 +282,17 @@ def main() -> int:
     check("domain: a public mail domain can't identify an org", st_pub == 422, st_pub)
 
     # --- overlapping agreements --------------------------------------------------------------------------------------
-    extra = api(acme, "POST", "/api/shares", json={"workspace": ch, "alliance": alliance, "tables": ["invoice", "genre"]})
+    extra = api(acme, "POST", "/api/shares", json={"workspace": ch, "alliance": alliance, "tables": ["listings", "cities"]})
     tabs = lambda c: {t["table"] for t in api(c, "GET", f"/api/workspaces/{ch}")["tables"]}  # noqa: E731
-    check("overlap: two alliance-wide agreements give Delta only what both share", tabs(eve) == {"public.invoice", "public.genre"}, sorted(tabs(eve)))
-    only = api(acme, "POST", "/api/shares", json={"workspace": ch, "alliance": alliance, "org": beta_org, "tables": ["invoice"],
+    check("overlap: two alliance-wide agreements give Delta only what both share", tabs(eve) == {"public.listings", "public.cities"}, sorted(tabs(eve)))
+    only = api(acme, "POST", "/api/shares", json={"workspace": ch, "alliance": alliance, "org": beta_org, "tables": ["listings"],
                                                   "aggregate_only": True})
-    status, out = api(beta, "POST", f"/api/workspaces/{ch}/query", expect=True, json={"plan": {"table": "invoice", "limit": 3}})
-    check("overlap: an agreement made for Beta replaces the alliance-wide ones (only invoice, totals only)",
-          tabs(beta) == {"public.invoice"} and status == 403 and tabs(eve) == {"public.invoice", "public.genre"}, [sorted(tabs(beta)), status])
+    status, out = api(beta, "POST", f"/api/workspaces/{ch}/query", expect=True, json={"plan": {"table": "listings", "limit": 3}})
+    check("overlap: an agreement made for Beta replaces the alliance-wide ones (only listings, totals only)",
+          tabs(beta) == {"public.listings"} and status == 403 and tabs(eve) == {"public.listings", "public.cities"}, [sorted(tabs(beta)), status])
     for s in (extra, only):
         api(acme, "DELETE", f"/api/shares/{s['id']}")
-    check("overlap: revoking them restores the original agreement", "public.track" in tabs(beta))
+    check("overlap: revoking them restores the original agreement", "public.neighbourhoods" in tabs(beta))
 
     # --- a company system shared with a fixed argument ------------------------------------------------------------------
     try:
@@ -358,7 +361,7 @@ def main() -> int:
     ak = api(acme, "POST", "/api/org/keys", json={"kind": "alliance", "alliance": alliance, "max_uses": 2})
     st_m, _ = api(ann, "POST", "/api/join", expect=True, json={"key": ak["key"]})
     api(gamma, "POST", "/api/join", json={"key": ak["key"]})
-    check("alliance key: a non-admin can't use it; Gamma's admin joins Retail and now sees Chinook",
+    check("alliance key: a non-admin can't use it; Gamma's admin joins Retail and now sees Stays",
           st_m == 403 and api(gamma, "GET", f"/api/workspaces/{ch}", expect=True)[0] == 200, st_m)
     statuses = [api(outsider, "POST", "/api/join", expect=True, json={"key": "liq_key_guess" + str(i)})[0] for i in range(12)]
     check("join keys: repeated wrong keys are rate limited (429)", statuses[-1] == 429 and statuses[0] in (404, 429), statuses)
@@ -369,7 +372,7 @@ def main() -> int:
     time.sleep(4)
     after = ch in {w["id"] for w in api(beta, "GET", "/api/me")["workspaces"]}
     status, _ = api(beta, "POST", f"/api/workspaces/{ch}/query", expect=True, json={"plan": {
-        "table": "invoice", "metrics": [{"op": "count", "column": "*"}]}})
+        "table": "listings", "metrics": [{"op": "count", "column": "*"}]}})
     ov = api(acme, "GET", "/api/org")
     check("expiry: the share works until it expires, then access stops everywhere",
           before and not after and status == 403 and any(s["id"] == s_ch["id"] and s["status"] == "expired" for s in ov["shares"]),
@@ -378,7 +381,7 @@ def main() -> int:
                                                          f"/api/conversations/{first_conv}/export?format=json")]
     check("expiry: earlier answers (stored rows) can't be reread or exported either", st == [403, 403], st)
     api(beta, "DELETE", f"/api/shares/{s_nw['id']}")
-    check("revoking: Northwind leaves Acme's sources", nw not in {w["id"] for w in api(acme, "GET", "/api/me")["workspaces"]})
+    check("revoking: Flights leaves Acme's sources", nw not in {w["id"] for w in api(acme, "GET", "/api/me")["workspaces"]})
 
     passed = sum(r["ok"] for r in results)
     out_path = Path("eval/alliance.json")

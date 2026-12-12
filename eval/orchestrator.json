@@ -1,244 +1,50 @@
 {
   "summary": {
-    "when": "2026-12-12 13:38",
-    "cases": 29,
-    "right": 29,
-    "asked": 0,
+    "when": "2026-12-12 16:00",
+    "cases": 21,
+    "right": 19,
+    "asked": 2,
     "wrong": 0,
     "checks_passed": 4,
     "checks": 4,
-    "credits_per_cross_source_answer": 32.1,
+    "credits_per_cross_source_answer": 27.1,
     "groups": {
       "F26 base": {
-        "right": 12,
-        "asked": 0,
+        "right": 8,
+        "asked": 1,
         "wrong": 0,
-        "credits_per_answer": 33.4
+        "credits_per_answer": 28.8
       },
       "unnamed": {
-        "right": 3,
-        "asked": 0,
+        "right": 0,
+        "asked": 1,
         "wrong": 0,
-        "credits_per_answer": 11.0
-      },
-      "3 steps": {
-        "right": 1,
-        "asked": 0,
-        "wrong": 0,
-        "credits_per_answer": 81.0
+        "credits_per_answer": null
       },
       "after": {
         "right": 1,
         "asked": 0,
         "wrong": 0,
-        "credits_per_answer": 241.0
+        "credits_per_answer": 213.0
       },
       "currency": {
-        "right": 7,
+        "right": 5,
         "asked": 0,
         "wrong": 0,
-        "credits_per_answer": 4.2
+        "credits_per_answer": 3.0
       },
       "follow-up": {
         "right": 5,
         "asked": 0,
         "wrong": 0,
-        "credits_per_answer": 5.2
+        "credits_per_answer": 2.5
       }
     },
-    "median_ms": 860
+    "median_ms": 450
   },
   "results": [
     {
-      "question": "Northwind revenue by ship country converted from USD to EUR at the latest ECB rate",
-      "expect": "answer",
-      "status": "right",
-      "kind": "answer",
-      "message": null,
-      "detail": {
-        "mismatch": {},
-        "rows": 21,
-        "truth_rows": 21,
-        "rate": 0.92421
-      },
-      "steps": [
-        {
-          "id": "s1",
-          "label": "Northwind",
-          "question": "revenue by ship country",
-          "sql": "SELECT \"t1\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY \"t1\".\"ship_country\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 100",
-          "call": null,
-          "rows": 21,
-          "model": "rules (no LLM call)",
-          "ms": 5644
-        },
-        {
-          "id": "s2",
-          "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to EUR",
-          "sql": null,
-          "call": "GET https://api.frankfurter.dev/v1/latest",
-          "rows": 1,
-          "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 905
-        }
-      ],
-      "combine": {
-        "op": "convert",
-        "target": "s1",
-        "using": "s2",
-        "rate": 0.92421,
-        "currency": "EUR",
-        "converted": [
-          "total_revenue"
-        ],
-        "from": "USD",
-        "to": "EUR"
-      },
-      "ms": 5648,
-      "credits": 8.0,
-      "sie_calls": 7,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 412
-        },
-        {
-          "step": "orchestrate",
-          "how": "names Northwind and ECB exchange rates",
-          "result": "spans several sources",
-          "ms": null
-        },
-        {
-          "step": "decompose",
-          "how": "fixed rules: question, then conversion (no model call)",
-          "result": "ok: s1 Northwind: \u201crevenue by ship country\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to EUR\u201d",
-          "ms": null
-        },
-        {
-          "step": "validate",
-          "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Northwind, s2 ECB exchange rates",
-          "ms": null
-        },
-        {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201crevenue by ship country\u201d \u2014 rules (no LLM call)",
-          "result": "21 rows",
-          "ms": 5644
-        },
-        {
-          "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
-          "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 905
-        },
-        {
-          "step": "combine",
-          "how": "convert total_revenue from USD to EUR at 0.92421 (ECB exchange rates) (Python, over the rows)",
-          "result": "21 rows",
-          "ms": 1
-        }
-      ]
-    },
-    {
-      "question": "Northwind total freight by ship country converted from USD to GBP at the latest ECB rate",
-      "expect": "answer",
-      "status": "right",
-      "kind": "answer",
-      "message": null,
-      "detail": {
-        "mismatch": {},
-        "rows": 21,
-        "truth_rows": 21,
-        "rate": 0.77177
-      },
-      "steps": [
-        {
-          "id": "s1",
-          "label": "Northwind",
-          "question": "total freight by ship country",
-          "sql": "SELECT \"t0\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"freight\"::text::numeric))::numeric, CASE WHEN abs(sum(\"t0\".\"freight\"::text::numeric)) < 10 THEN 4 ELSE 2 END) AS \"total_freight\" FROM \"public\".\"orders\" t0 GROUP BY \"t0\".\"ship_country\" ORDER BY \"total_freight\" DESC NULLS LAST LIMIT 100",
-          "call": null,
-          "rows": 21,
-          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 40
-        },
-        {
-          "id": "s2",
-          "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to GBP",
-          "sql": null,
-          "call": "GET https://api.frankfurter.dev/v1/latest",
-          "rows": 1,
-          "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 431
-        }
-      ],
-      "combine": {
-        "op": "convert",
-        "target": "s1",
-        "using": "s2",
-        "rate": 0.77177,
-        "currency": "GBP",
-        "converted": [
-          "total_freight"
-        ],
-        "from": "USD",
-        "to": "GBP"
-      },
-      "ms": 438,
-      "credits": 3.0,
-      "sie_calls": 2,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 746
-        },
-        {
-          "step": "orchestrate",
-          "how": "names Northwind and ECB exchange rates",
-          "result": "spans several sources",
-          "ms": null
-        },
-        {
-          "step": "decompose",
-          "how": "fixed rules: question, then conversion (no model call)",
-          "result": "ok: s1 Northwind: \u201ctotal freight by ship country\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to GBP\u201d",
-          "ms": null
-        },
-        {
-          "step": "validate",
-          "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Northwind, s2 ECB exchange rates",
-          "ms": null
-        },
-        {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201ctotal freight by ship country\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "result": "21 rows",
-          "ms": 40
-        },
-        {
-          "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to GBP\u201d \u2014 rule: the one latest-rate tool (no model call)",
-          "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 431
-        },
-        {
-          "step": "combine",
-          "how": "convert total_freight from USD to GBP at 0.77177 (ECB exchange rates) (Python, over the rows)",
-          "result": "21 rows",
-          "ms": 1
-        }
-      ]
-    },
-    {
-      "question": "Northwind revenue by year converted from USD to JPY using the latest ECB exchange rate",
+      "question": "Stays average price by city converted from EUR to USD at the latest ECB rate",
       "expect": "answer",
       "status": "right",
       "kind": "answer",
@@ -247,650 +53,18 @@
         "mismatch": {},
         "rows": 3,
         "truth_rows": 3,
-        "rate": 161.2
-      },
-      "steps": [
-        {
-          "id": "s1",
-          "label": "Northwind",
-          "question": "total revenue by year",
-          "sql": "SELECT EXTRACT(YEAR FROM \"t1\".\"order_date\")::int AS \"year\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY EXTRACT(YEAR FROM \"t1\".\"order_date\")::int ORDER BY 1 ASC LIMIT 100",
-          "call": null,
-          "rows": 3,
-          "model": "rules (no LLM call)",
-          "ms": 1492
-        },
-        {
-          "id": "s2",
-          "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to JPY",
-          "sql": null,
-          "call": "GET https://api.frankfurter.dev/v1/latest",
-          "rows": 1,
-          "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 2154
-        }
-      ],
-      "combine": {
-        "op": "convert",
-        "target": "s1",
-        "using": "s2",
-        "rate": 161.2,
-        "currency": "JPY",
-        "converted": [
-          "total_revenue"
-        ],
-        "from": "USD",
-        "to": "JPY"
-      },
-      "ms": 3575,
-      "credits": 69.0,
-      "sie_calls": 7,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 416
-        },
-        {
-          "step": "orchestrate",
-          "how": "names Northwind and ECB exchange rates",
-          "result": "spans several sources",
-          "ms": null
-        },
-        {
-          "step": "decompose",
-          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "result": "2 steps, convert s1 s2: s1 Northwind: \u201ctotal revenue by year\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to JPY\u201d",
-          "ms": 1417
-        },
-        {
-          "step": "validate",
-          "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Northwind, s2 ECB exchange rates",
-          "ms": null
-        },
-        {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201ctotal revenue by year\u201d \u2014 rules (no LLM call)",
-          "result": "3 rows",
-          "ms": 1492
-        },
-        {
-          "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to JPY\u201d \u2014 rule: the one latest-rate tool (no model call)",
-          "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 2154
-        },
-        {
-          "step": "combine",
-          "how": "convert total_revenue from USD to JPY at 161.2 (ECB exchange rates) (Python, over the rows)",
-          "result": "3 rows",
-          "ms": 1
-        }
-      ]
-    },
-    {
-      "question": "Northwind average unit price of products by category converted from USD to CHF at the latest ECB rate",
-      "expect": "answer",
-      "status": "right",
-      "kind": "answer",
-      "message": null,
-      "detail": {
-        "mismatch": {},
-        "rows": 8,
-        "truth_rows": 8,
-        "rate": 0.85924
-      },
-      "steps": [
-        {
-          "id": "s1",
-          "label": "Northwind",
-          "question": "average unit price of products by category",
-          "sql": "SELECT \"t1\".\"category_name\" AS \"category_name\", round((avg(\"t0\".\"unit_price\"::text::numeric))::numeric, CASE WHEN abs(avg(\"t0\".\"unit_price\"::text::numeric)) < 10 THEN 4 ELSE 2 END) AS \"average_unit_price\" FROM \"public\".\"products\" t0 JOIN \"public\".\"categories\" \"t1\" ON \"t0\".\"category_id\" = \"t1\".\"category_id\" GROUP BY \"t1\".\"category_name\" ORDER BY \"average_unit_price\" DESC NULLS LAST LIMIT 100",
-          "call": null,
-          "rows": 8,
-          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 38
-        },
-        {
-          "id": "s2",
-          "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to CHF",
-          "sql": null,
-          "call": "GET https://api.frankfurter.dev/v1/latest",
-          "rows": 1,
-          "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 397
-        }
-      ],
-      "combine": {
-        "op": "convert",
-        "target": "s1",
-        "using": "s2",
-        "rate": 0.85924,
-        "currency": "CHF",
-        "converted": [
-          "average_unit_price"
-        ],
-        "from": "USD",
-        "to": "CHF"
-      },
-      "ms": 403,
-      "credits": 3.0,
-      "sie_calls": 2,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 419
-        },
-        {
-          "step": "orchestrate",
-          "how": "names Northwind and ECB exchange rates",
-          "result": "spans several sources",
-          "ms": null
-        },
-        {
-          "step": "decompose",
-          "how": "fixed rules: question, then conversion (no model call)",
-          "result": "ok: s1 Northwind: \u201caverage unit price of products by category\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to CHF\u201d",
-          "ms": null
-        },
-        {
-          "step": "validate",
-          "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Northwind, s2 ECB exchange rates",
-          "ms": null
-        },
-        {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201caverage unit price of products by category\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "result": "8 rows",
-          "ms": 38
-        },
-        {
-          "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to CHF\u201d \u2014 rule: the one latest-rate tool (no model call)",
-          "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 397
-        },
-        {
-          "step": "combine",
-          "how": "convert average_unit_price from USD to CHF at 0.85924 (ECB exchange rates) (Python, over the rows)",
-          "result": "8 rows",
-          "ms": 1
-        }
-      ]
-    },
-    {
-      "question": "World Bank population in 2020 of the countries Northwind ships to",
-      "expect": "answer",
-      "status": "right",
-      "kind": "answer",
-      "message": null,
-      "detail": {
-        "got": 21,
-        "truth": 21,
-        "diff": []
-      },
-      "steps": [
-        {
-          "id": "s1",
-          "label": "Northwind",
-          "question": "list ship countries",
-          "sql": "SELECT \"t0\".\"ship_country\" AS \"ship_country\" FROM \"public\".\"orders\" t0 LIMIT 1000",
-          "call": null,
-          "rows": 830,
-          "model": "small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "ms": 2980
-        },
-        {
-          "id": "s2",
-          "label": "World Bank",
-          "question": "population in 2020",
-          "sql": "SELECT \"t0\".\"country_name\" AS \"country_name\", round((sum(\"t0\".\"population\"))::numeric, CASE WHEN abs(sum(\"t0\".\"population\")) < 10 THEN 4 ELSE 2 END) AS \"total_population\" FROM \"public\".\"population\" t0 WHERE \"t0\".\"year\" = 2020 GROUP BY \"t0\".\"country_name\" ORDER BY \"total_population\" DESC NULLS LAST LIMIT 1000",
-          "call": null,
-          "rows": 265,
-          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 66
-        }
-      ],
-      "combine": {
-        "op": "filter",
-        "target": "s2",
-        "using": "s1",
-        "key": [
-          "country_name",
-          "ship_country"
-        ],
-        "matched": [
-          "Venezuela \u2192 Venezuela, RB (same name)",
-          "UK \u2192 United Kingdom (initials)",
-          "USA \u2192 United States (by meaning (0.91))"
-        ]
-      },
-      "ms": 10397,
-      "credits": 114.0,
-      "sie_calls": 8,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 465
-        },
-        {
-          "step": "orchestrate",
-          "how": "names World Bank and Northwind",
-          "result": "spans several sources",
-          "ms": null
-        },
-        {
-          "step": "decompose",
-          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "result": "2 steps, filter s2 s1: s1 Northwind: \u201clist ship countries\u201d; s2 World Bank: \u201cpopulation in 2020\u201d",
-          "ms": 1372
-        },
-        {
-          "step": "validate",
-          "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: filter of s1 Northwind, s2 World Bank",
-          "ms": null
-        },
-        {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201clist ship countries\u201d \u2014 small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "result": "830 rows",
-          "ms": 2980
-        },
-        {
-          "step": "s2 \u00b7 World Bank",
-          "how": "\u201cpopulation in 2020\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "result": "265 rows",
-          "ms": 66
-        },
-        {
-          "step": "match",
-          "how": "SIE encode (BAAI/bge-m3): mutual best, \u2265 0.85",
-          "result": "USA \u2192 United States",
-          "ms": 6037
-        },
-        {
-          "step": "combine",
-          "how": "filter World Bank.country_name with Northwind.ship_country; matched Venezuela \u2192 Venezuela, RB (same name), UK \u2192 United Kingdom (initials), USA \u2192 United States (by meaning (0.91)) (Python, over the rows)",
-          "result": "21 rows",
-          "ms": 6039
-        }
-      ]
-    },
-    {
-      "question": "World Bank population in 2015 of the countries where Northwind suppliers are",
-      "expect": "answer",
-      "status": "right",
-      "kind": "answer",
-      "message": null,
-      "detail": {
-        "got": 16,
-        "truth": 16,
-        "diff": []
-      },
-      "steps": [
-        {
-          "id": "s1",
-          "label": "Northwind",
-          "question": "list supplier countries",
-          "sql": "SELECT \"t0\".\"company_name\" AS \"company_name\", \"t0\".\"contact_name\" AS \"contact_name\", \"t0\".\"contact_title\" AS \"contact_title\", \"t0\".\"city\" AS \"city\", \"t0\".\"region\" AS \"region\", \"t0\".\"country\" AS \"country\", \"t0\".\"homepage\" AS \"homepage\" FROM \"public\".\"suppliers\" t0 LIMIT 1000",
-          "call": null,
-          "rows": 29,
-          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 41
-        },
-        {
-          "id": "s2",
-          "label": "World Bank",
-          "question": "population in 2015 by country",
-          "sql": "SELECT \"t0\".\"country_name\" AS \"country_name\", round((sum(\"t0\".\"population\"))::numeric, CASE WHEN abs(sum(\"t0\".\"population\")) < 10 THEN 4 ELSE 2 END) AS \"total_population\" FROM \"public\".\"population\" t0 WHERE \"t0\".\"year\" = 2015 GROUP BY \"t0\".\"country_name\" ORDER BY \"total_population\" DESC NULLS LAST LIMIT 1000",
-          "call": null,
-          "rows": 265,
-          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 44
-        }
-      ],
-      "combine": {
-        "op": "filter",
-        "target": "s2",
-        "using": "s1",
-        "key": [
-          "country_name",
-          "country"
-        ],
-        "matched": [
-          "UK \u2192 United Kingdom (initials)",
-          "USA \u2192 United States (by meaning (0.91))"
-        ]
-      },
-      "ms": 1757,
-      "credits": 63.0,
-      "sie_calls": 3,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 810
-        },
-        {
-          "step": "orchestrate",
-          "how": "names World Bank and Northwind",
-          "result": "spans several sources",
-          "ms": null
-        },
-        {
-          "step": "decompose",
-          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "result": "2 steps, filter s2 s1: s1 Northwind: \u201clist supplier countries\u201d; s2 World Bank: \u201cpopulation in 2015 by country\u201d",
-          "ms": 1355
-        },
-        {
-          "step": "validate",
-          "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: filter of s1 Northwind, s2 World Bank",
-          "ms": null
-        },
-        {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201clist supplier countries\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "result": "29 rows",
-          "ms": 41
-        },
-        {
-          "step": "s2 \u00b7 World Bank",
-          "how": "\u201cpopulation in 2015 by country\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "result": "265 rows",
-          "ms": 44
-        },
-        {
-          "step": "match",
-          "how": "SIE encode (BAAI/bge-m3): mutual best, \u2265 0.85",
-          "result": "USA \u2192 United States",
-          "ms": 348
-        },
-        {
-          "step": "combine",
-          "how": "filter World Bank.country_name with Northwind.country; matched UK \u2192 United Kingdom (initials), USA \u2192 United States (by meaning (0.91)) (Python, over the rows)",
-          "result": "16 rows",
-          "ms": 353
-        }
-      ]
-    },
-    {
-      "question": "Number of Northwind orders per ship country alongside the World Bank population of each country in 2020",
-      "expect": "answer",
-      "status": "right",
-      "kind": "answer",
-      "message": null,
-      "detail": {
-        "columns": [
-          "ship_country",
-          "count",
-          "total_population"
-        ],
-        "rows": [
-          {
-            "ship_country": "Germany",
-            "count": 122,
-            "total_population": 83160871.0
-          },
-          {
-            "ship_country": "USA",
-            "count": 122,
-            "total_population": 331578104.0
-          },
-          {
-            "ship_country": "Brazil",
-            "count": 83,
-            "total_population": 208660842.0
-          }
-        ]
-      },
-      "steps": [
-        {
-          "id": "s1",
-          "label": "Northwind",
-          "question": "Number of orders per ship country",
-          "sql": "SELECT \"t0\".\"ship_country\" AS \"ship_country\", count(*) AS \"count\" FROM \"public\".\"orders\" t0 GROUP BY \"t0\".\"ship_country\" ORDER BY \"count\" DESC NULLS LAST LIMIT 1000",
-          "call": null,
-          "rows": 21,
-          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 47
-        },
-        {
-          "id": "s2",
-          "label": "World Bank",
-          "question": "population of each country in 2020",
-          "sql": "SELECT \"t0\".\"country_name\" AS \"country_name\", round((sum(\"t0\".\"population\"))::numeric, CASE WHEN abs(sum(\"t0\".\"population\")) < 10 THEN 4 ELSE 2 END) AS \"total_population\" FROM \"public\".\"population\" t0 WHERE \"t0\".\"year\" = 2020 GROUP BY \"t0\".\"country_name\" ORDER BY \"total_population\" DESC NULLS LAST LIMIT 1000",
-          "call": null,
-          "rows": 265,
-          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 49
-        }
-      ],
-      "combine": {
-        "op": "join",
-        "target": "s1",
-        "using": "s2",
-        "key": [
-          "ship_country",
-          "country_name"
-        ],
-        "matched": [
-          "UK \u2192 United Kingdom (initials)",
-          "Venezuela \u2192 Venezuela, RB (same name)",
-          "USA \u2192 United States (by meaning (0.91))"
-        ]
-      },
-      "ms": 56,
-      "credits": 1.0,
-      "sie_calls": 1,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 493
-        },
-        {
-          "step": "orchestrate",
-          "how": "names World Bank and Northwind",
-          "result": "spans several sources",
-          "ms": null
-        },
-        {
-          "step": "decompose",
-          "how": "fixed rules: one part per source, joined (no model call)",
-          "result": "ok: s1 Northwind: \u201cNumber of orders per ship country\u201d; s2 World Bank: \u201cpopulation of each country in 2020\u201d",
-          "ms": null
-        },
-        {
-          "step": "validate",
-          "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: join of s1 Northwind, s2 World Bank",
-          "ms": null
-        },
-        {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201cNumber of orders per ship country\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "result": "21 rows",
-          "ms": 47
-        },
-        {
-          "step": "s2 \u00b7 World Bank",
-          "how": "\u201cpopulation of each country in 2020\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "result": "265 rows",
-          "ms": 49
-        },
-        {
-          "step": "match",
-          "how": "SIE encode (BAAI/bge-m3): mutual best, \u2265 0.85",
-          "result": "USA \u2192 United States",
-          "ms": 0
-        },
-        {
-          "step": "combine",
-          "how": "join Northwind.ship_country with World Bank.country_name; matched UK \u2192 United Kingdom (initials), Venezuela \u2192 Venezuela, RB (same name), USA \u2192 United States (by meaning (0.91)) (Python, over the rows)",
-          "result": "21 rows",
-          "ms": 2
-        }
-      ]
-    },
-    {
-      "question": "Northwind revenue by ship country in EUR at the latest ECB rate",
-      "expect": "clarify",
-      "status": "right",
-      "kind": "clarify",
-      "message": "Which currency are the amounts in? Say \u201cconverted from \u2026 to EUR\u201d: LinkIQ won't assume it.",
-      "detail": {
-        "kind": "clarify"
-      },
-      "steps": [],
-      "combine": null,
-      "ms": 2,
-      "credits": 2.0,
-      "sie_calls": 1,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 438
-        },
-        {
-          "step": "orchestrate",
-          "how": "names Northwind and ECB exchange rates",
-          "result": "spans several sources",
-          "ms": null
-        }
-      ]
-    },
-    {
-      "question": "Northwind revenue converted at the ECB rate",
-      "expect": "clarify",
-      "status": "right",
-      "kind": "clarify",
-      "message": "Which currency should the amounts be in? Say \u201cconverted from USD to EUR\u201d, for example.",
-      "detail": {
-        "kind": "clarify"
-      },
-      "steps": [],
-      "combine": null,
-      "ms": 1343,
-      "credits": 64.0,
-      "sie_calls": 2,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 504
-        },
-        {
-          "step": "orchestrate",
-          "how": "names Northwind and ECB exchange rates",
-          "result": "spans several sources",
-          "ms": null
-        },
-        {
-          "step": "decompose",
-          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "result": "2 steps, convert s1 s2: s1 Northwind: \u201ctotal revenue\u201d; s2 ECB exchange rates: \u201clatest exchange rate\u201d",
-          "ms": 1341
-        }
-      ]
-    },
-    {
-      "question": "World Bank population of the countries Northwind ships to",
-      "expect": "clarify",
-      "status": "right",
-      "kind": "clarify",
-      "message": "World Bank: for \u201cpopulation of country\u201d: What counts as a country? \u201ccountry\u201d isn't a column or a value here, so I won't guess. Reply with a definition, for example \u201ccountry = country_name > 100\u201d, and I'll answer with it and offer to save it to the glossary.",
-      "detail": {
-        "kind": "clarify"
-      },
-      "steps": [],
-      "combine": null,
-      "ms": 7552,
-      "credits": 242.0,
-      "sie_calls": 13,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 525
-        },
-        {
-          "step": "orchestrate",
-          "how": "names World Bank and Northwind",
-          "result": "spans several sources",
-          "ms": null
-        },
-        {
-          "step": "decompose",
-          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "result": "2 steps, filter s2 s1: s1 Northwind: \u201clist shipper countries\u201d; s2 World Bank: \u201cpopulation by country\u201d",
-          "ms": 1410
-        },
-        {
-          "step": "validate",
-          "how": "sources, grounding, coverage",
-          "result": "no step covers ship",
-          "ms": null
-        },
-        {
-          "step": "decompose",
-          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "result": "2 steps, filter s2 s1: s1 Northwind: \u201clist ship countries\u201d; s2 World Bank: \u201cpopulation of country\u201d",
-          "ms": 1429
-        },
-        {
-          "step": "validate",
-          "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: filter of s1 Northwind, s2 World Bank",
-          "ms": null
-        },
-        {
-          "step": "s2 \u00b7 World Bank",
-          "how": "\u201cpopulation of country\u201d",
-          "result": "stopped: for \u201cpopulation of country\u201d: What counts as a country? \u201ccountry\u201d isn't a column or a value here, so I won't guess. Reply with a definition, for example \u201ccountry = country_name > 100\u201d, and I'll answer with it and offer to save it to the glossary.",
-          "ms": null
-        }
-      ]
-    },
-    {
-      "question": "Northwind revenue by ship country converted from EUR to USD at the latest ECB rate",
-      "expect": "answer",
-      "status": "right",
-      "kind": "answer",
-      "message": null,
-      "detail": {
-        "mismatch": {},
-        "rows": 21,
-        "truth_rows": 21,
         "rate": 1.082
       },
       "steps": [
         {
           "id": "s1",
-          "label": "Northwind",
-          "question": "revenue by ship country",
-          "sql": "SELECT \"t1\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY \"t1\".\"ship_country\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 100",
+          "label": "Stays",
+          "question": "average price by city",
+          "sql": "SELECT \"t1\".\"city\" AS \"city\", round((avg(\"t0\".\"price_eur\"))::numeric, CASE WHEN abs(avg(\"t0\".\"price_eur\")) < 10 THEN 4 ELSE 2 END) AS \"average_price_eur\" FROM \"public\".\"listings\" t0 JOIN \"public\".\"cities\" \"t1\" ON \"t0\".\"city\" = \"t1\".\"city\" GROUP BY \"t1\".\"city\" ORDER BY \"average_price_eur\" DESC NULLS LAST LIMIT 100",
           "call": null,
-          "rows": 21,
-          "model": "rules (no LLM call)",
-          "ms": 1236
+          "rows": 3,
+          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "ms": 593
         },
         {
           "id": "s2",
@@ -900,7 +74,7 @@
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 436
+          "ms": 1226
         }
       ],
       "combine": {
@@ -910,201 +84,295 @@
         "rate": 1.082,
         "currency": "USD",
         "converted": [
-          "total_revenue"
+          "average_price_eur"
         ],
         "from": "EUR",
         "to": "USD"
       },
-      "ms": 1242,
-      "credits": 6.0,
-      "sie_calls": 5,
+      "ms": 1515,
+      "credits": 3.0,
+      "sie_calls": 2,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 503
+          "ms": 1560
         },
         {
           "step": "orchestrate",
-          "how": "names Northwind and ECB exchange rates",
+          "how": "names Stays and ECB exchange rates",
           "result": "spans several sources",
           "ms": null
         },
         {
           "step": "decompose",
           "how": "fixed rules: question, then conversion (no model call)",
-          "result": "ok: s1 Northwind: \u201crevenue by ship country\u201d; s2 ECB exchange rates: \u201clatest exchange rate from EUR to USD\u201d",
+          "result": "ok: s1 Stays: \u201caverage price by city\u201d; s2 ECB exchange rates: \u201clatest exchange rate from EUR to USD\u201d",
           "ms": null
         },
         {
           "step": "validate",
           "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Northwind, s2 ECB exchange rates",
+          "result": "ok: convert of s1 Stays, s2 ECB exchange rates",
           "ms": null
         },
         {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201crevenue by ship country\u201d \u2014 rules (no LLM call)",
-          "result": "21 rows",
-          "ms": 1236
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201caverage price by city\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "result": "3 rows",
+          "ms": 593
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
           "how": "\u201clatest exchange rate from EUR to USD\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 436
+          "ms": 1226
         },
         {
           "step": "combine",
-          "how": "convert total_revenue from EUR to USD at 1.082 (ECB exchange rates) (Python, over the rows)",
-          "result": "21 rows",
+          "how": "convert average_price_eur from EUR to USD at 1.082 (ECB exchange rates) (Python, over the rows)",
+          "result": "3 rows",
           "ms": 0
         }
       ]
     },
     {
-      "question": "Northwind customer phone numbers next to the World Bank population",
-      "expect": "refusal",
-      "status": "right",
-      "kind": "refusal",
-      "message": "Phone numbers is personal data, so LinkIQ withholds it from every answer.",
-      "detail": {
-        "kind": "refusal"
-      },
-      "steps": [],
-      "combine": null,
-      "ms": 1,
-      "credits": 2.0,
-      "sie_calls": 1,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "controversial: PII",
-          "ms": 764
-        },
-        {
-          "step": "orchestrate",
-          "how": "names World Bank and Northwind",
-          "result": "spans several sources",
-          "ms": null
-        }
-      ]
-    },
-    {
-      "question": "revenue by ship country converted from USD to euros at the latest rate",
+      "question": "Stays maximum price by room type converted from EUR to GBP at the latest ECB rate",
       "expect": "answer",
       "status": "right",
       "kind": "answer",
       "message": null,
       "detail": {
         "mismatch": {},
-        "rows": 21,
-        "truth_rows": 21,
-        "rate": 0.92421
+        "rows": 4,
+        "truth_rows": 4,
+        "rate": 0.83505
       },
       "steps": [
         {
           "id": "s1",
-          "label": "Northwind",
-          "question": "revenue by ship country",
-          "sql": "SELECT \"t1\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY \"t1\".\"ship_country\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 100",
+          "label": "Stays",
+          "question": "maximum price by room type",
+          "sql": "SELECT \"t0\".\"room_type\" AS \"room_type\", max(\"t0\".\"price_eur\") AS \"max_price_eur\" FROM \"public\".\"listings\" t0 GROUP BY \"t0\".\"room_type\" ORDER BY \"max_price_eur\" DESC NULLS LAST LIMIT 100",
           "call": null,
-          "rows": 21,
-          "model": "rules (no LLM call)",
-          "ms": 838
+          "rows": 4,
+          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "ms": 711
         },
         {
           "id": "s2",
           "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to EUR",
+          "question": "latest exchange rate from EUR to GBP",
           "sql": null,
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 406
+          "ms": 2393
         }
       ],
       "combine": {
         "op": "convert",
         "target": "s1",
         "using": "s2",
-        "rate": 0.92421,
-        "currency": "EUR",
+        "rate": 0.83505,
+        "currency": "GBP",
         "converted": [
-          "total_revenue"
+          "max_price_eur"
         ],
-        "from": "USD",
-        "to": "EUR"
+        "from": "EUR",
+        "to": "GBP"
       },
-      "ms": 852,
-      "credits": 11.0,
-      "sie_calls": 7,
+      "ms": 2741,
+      "credits": 3.0,
+      "sie_calls": 2,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 437
+          "ms": 685
         },
         {
           "step": "orchestrate",
-          "how": "names no source; words only these know: Northwind: country, ship; ECB exchange rates: exchange rates",
-          "result": "needs several sources: no single one knows every word",
-          "ms": null
-        },
-        {
-          "step": "currency",
-          "how": "fixed table of names and symbols",
-          "result": "euros \u2192 EUR",
+          "how": "names Stays and ECB exchange rates",
+          "result": "spans several sources",
           "ms": null
         },
         {
           "step": "decompose",
           "how": "fixed rules: question, then conversion (no model call)",
-          "result": "ok: s1 Northwind: \u201crevenue by ship country\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to EUR\u201d",
+          "result": "ok: s1 Stays: \u201cmaximum price by room type\u201d; s2 ECB exchange rates: \u201clatest exchange rate from EUR to GBP\u201d",
           "ms": null
         },
         {
           "step": "validate",
           "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Northwind, s2 ECB exchange rates",
+          "result": "ok: convert of s1 Stays, s2 ECB exchange rates",
           "ms": null
         },
         {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201crevenue by ship country\u201d \u2014 rules (no LLM call)",
-          "result": "21 rows",
-          "ms": 838
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201cmaximum price by room type\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "result": "4 rows",
+          "ms": 711
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
+          "how": "\u201clatest exchange rate from EUR to GBP\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 406
+          "ms": 2393
         },
         {
           "step": "combine",
-          "how": "convert total_revenue from USD to EUR at 0.92421 (ECB exchange rates) (Python, over the rows)",
-          "result": "21 rows",
-          "ms": 1
+          "how": "convert max_price_eur from EUR to GBP at 0.83505 (ECB exchange rates) (Python, over the rows)",
+          "result": "4 rows",
+          "ms": 0
         }
       ]
     },
     {
-      "question": "revenue by ship country in dollars at the latest rate",
-      "expect": "clarify",
+      "question": "Stays total price by city converted from EUR to CHF at the latest ECB rate",
+      "expect": "answer",
       "status": "right",
-      "kind": "clarify",
-      "message": "\u201cdollars\u201d could be several currencies. Say which, for example USD, CAD or AUD.",
+      "kind": "answer",
+      "message": null,
       "detail": {
-        "kind": "clarify"
+        "mismatch": {},
+        "rows": 3,
+        "truth_rows": 3,
+        "rate": 0.9297
       },
-      "steps": [],
-      "combine": null,
-      "ms": 7,
-      "credits": 5.0,
+      "steps": [
+        {
+          "id": "s1",
+          "label": "Stays",
+          "question": "total price by city",
+          "sql": "SELECT \"t1\".\"city\" AS \"city\", round((sum(\"t0\".\"price_eur\"))::numeric, CASE WHEN abs(sum(\"t0\".\"price_eur\")) < 10 THEN 4 ELSE 2 END) AS \"total_price_eur\" FROM \"public\".\"listings\" t0 JOIN \"public\".\"cities\" \"t1\" ON \"t0\".\"city\" = \"t1\".\"city\" GROUP BY \"t1\".\"city\" ORDER BY \"total_price_eur\" DESC NULLS LAST LIMIT 100",
+          "call": null,
+          "rows": 3,
+          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "ms": 704
+        },
+        {
+          "id": "s2",
+          "label": "ECB exchange rates",
+          "question": "latest exchange rate from EUR to CHF",
+          "sql": null,
+          "call": "GET https://api.frankfurter.dev/v1/latest",
+          "rows": 1,
+          "model": "rule: the one latest-rate tool (no model call)",
+          "ms": 1177
+        }
+      ],
+      "combine": {
+        "op": "convert",
+        "target": "s1",
+        "using": "s2",
+        "rate": 0.9297,
+        "currency": "CHF",
+        "converted": [
+          "total_price_eur"
+        ],
+        "from": "EUR",
+        "to": "CHF"
+      },
+      "ms": 1633,
+      "credits": 3.0,
+      "sie_calls": 2,
+      "trace": [
+        {
+          "step": "guard",
+          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
+          "result": "safe",
+          "ms": 599
+        },
+        {
+          "step": "orchestrate",
+          "how": "names Stays and ECB exchange rates",
+          "result": "spans several sources",
+          "ms": null
+        },
+        {
+          "step": "decompose",
+          "how": "fixed rules: question, then conversion (no model call)",
+          "result": "ok: s1 Stays: \u201ctotal price by city\u201d; s2 ECB exchange rates: \u201clatest exchange rate from EUR to CHF\u201d",
+          "ms": null
+        },
+        {
+          "step": "validate",
+          "how": "sources, grounding, coverage, fixed combines",
+          "result": "ok: convert of s1 Stays, s2 ECB exchange rates",
+          "ms": null
+        },
+        {
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201ctotal price by city\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "result": "3 rows",
+          "ms": 704
+        },
+        {
+          "step": "s2 \u00b7 ECB exchange rates",
+          "how": "\u201clatest exchange rate from EUR to CHF\u201d \u2014 rule: the one latest-rate tool (no model call)",
+          "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
+          "ms": 1177
+        },
+        {
+          "step": "combine",
+          "how": "convert total_price_eur from EUR to CHF at 0.9297 (ECB exchange rates) (Python, over the rows)",
+          "result": "3 rows",
+          "ms": 0
+        }
+      ]
+    },
+    {
+      "question": "Stays average price by room type converted from EUR to JPY using the latest ECB exchange rate",
+      "expect": "answer",
+      "status": "right",
+      "kind": "answer",
+      "message": null,
+      "detail": {
+        "mismatch": {},
+        "rows": 4,
+        "truth_rows": 4,
+        "rate": 174.42
+      },
+      "steps": [
+        {
+          "id": "s1",
+          "label": "Stays",
+          "question": "average price by room type",
+          "sql": "SELECT \"t0\".\"room_type\" AS \"room_type\", round((avg(\"t0\".\"price_eur\"))::numeric, CASE WHEN abs(avg(\"t0\".\"price_eur\")) < 10 THEN 4 ELSE 2 END) AS \"average_price_eur\" FROM \"public\".\"listings\" t0 GROUP BY \"t0\".\"room_type\" ORDER BY \"average_price_eur\" DESC NULLS LAST LIMIT 100",
+          "call": null,
+          "rows": 4,
+          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "ms": 250
+        },
+        {
+          "id": "s2",
+          "label": "ECB exchange rates",
+          "question": "latest exchange rate from EUR to JPY",
+          "sql": null,
+          "call": "GET https://api.frankfurter.dev/v1/latest",
+          "rows": 1,
+          "model": "rule: the one latest-rate tool (no model call)",
+          "ms": 1038
+        }
+      ],
+      "combine": {
+        "op": "convert",
+        "target": "s1",
+        "using": "s2",
+        "rate": 174.42,
+        "currency": "JPY",
+        "converted": [
+          "average_price_eur"
+        ],
+        "from": "EUR",
+        "to": "JPY"
+      },
+      "ms": 2763,
+      "credits": 67.0,
       "sie_calls": 3,
       "trace": [
         {
@@ -1115,532 +383,346 @@
         },
         {
           "step": "orchestrate",
-          "how": "converts money into a currency several countries share",
-          "result": "spans several sources",
-          "ms": null
-        }
-      ]
-    },
-    {
-      "question": "freight by ship country in euros",
-      "expect": "clarify",
-      "status": "right",
-      "kind": "clarify",
-      "message": "Which currency are the amounts in? Say \u201cconverted from \u2026 to EUR\u201d: LinkIQ won't assume it.",
-      "detail": {
-        "kind": "clarify"
-      },
-      "steps": [],
-      "combine": null,
-      "ms": 7,
-      "credits": 5.0,
-      "sie_calls": 3,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 417
-        },
-        {
-          "step": "orchestrate",
-          "how": "names no source; words only these know: Northwind: country, freight, ship; ECB exchange rates: exchange rates",
-          "result": "needs several sources: no single one knows every word",
-          "ms": null
-        },
-        {
-          "step": "currency",
-          "how": "fixed table of names and symbols",
-          "result": "euros \u2192 EUR",
-          "ms": null
-        }
-      ]
-    },
-    {
-      "question": "Northwind revenue by ship country converted from USD to EUR at the latest ECB rate, with the World Bank population of each country in 2020",
-      "expect": "answer",
-      "status": "right",
-      "kind": "answer",
-      "message": null,
-      "detail": {
-        "columns": [
-          "ship_country",
-          "total_revenue",
-          "total_revenue_eur",
-          "total_population"
-        ],
-        "rows": [
-          {
-            "ship_country": "USA",
-            "total_revenue": 263566.98,
-            "total_revenue_eur": 243591.24,
-            "total_population": 331578104.0
-          },
-          {
-            "ship_country": "Germany",
-            "total_revenue": 244640.63,
-            "total_revenue_eur": 226099.32,
-            "total_population": 83160871.0
-          }
-        ],
-        "rate": 0.92421,
-        "combines": [
-          "convert",
-          "join"
-        ]
-      },
-      "steps": [
-        {
-          "id": "s1",
-          "label": "Northwind",
-          "question": "total revenue by ship country",
-          "sql": "SELECT \"t1\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY \"t1\".\"ship_country\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 1000",
-          "call": null,
-          "rows": 21,
-          "model": "rules (no LLM call)",
-          "ms": 1712
-        },
-        {
-          "id": "s2",
-          "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to EUR",
-          "sql": null,
-          "call": "GET https://api.frankfurter.dev/v1/latest",
-          "rows": 1,
-          "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 508
-        },
-        {
-          "id": "s3",
-          "label": "World Bank",
-          "question": "population by country in 2020",
-          "sql": "SELECT \"t0\".\"country_name\" AS \"country_name\", round((sum(\"t0\".\"population\"))::numeric, CASE WHEN abs(sum(\"t0\".\"population\")) < 10 THEN 4 ELSE 2 END) AS \"total_population\" FROM \"public\".\"population\" t0 WHERE \"t0\".\"year\" = 2020 GROUP BY \"t0\".\"country_name\" ORDER BY \"total_population\" DESC NULLS LAST LIMIT 1000",
-          "call": null,
-          "rows": 265,
-          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 50
-        }
-      ],
-      "combine": {
-        "op": "convert",
-        "target": "s1",
-        "using": "s2",
-        "rate": 0.92421,
-        "currency": "EUR",
-        "converted": [
-          "total_revenue"
-        ],
-        "from": "USD",
-        "to": "EUR"
-      },
-      "ms": 3562,
-      "credits": 81.0,
-      "sie_calls": 7,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 449
-        },
-        {
-          "step": "orchestrate",
-          "how": "names World Bank and Northwind and ECB exchange rates",
+          "how": "names Stays and ECB exchange rates",
           "result": "spans several sources",
           "ms": null
         },
         {
           "step": "decompose",
           "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "result": "3 steps, join s1 s3 then convert s2: s1 Northwind: \u201ctotal revenue by ship country\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to EUR\u201d; s3 World Bank: \u201cpopulation by country in 2020\u201d",
-          "ms": 1839
-        },
-        {
-          "step": "repair",
-          "how": "fixed rules: a rate step is converted with (first), never joined; it takes its date from the step that asks for one",
-          "result": "convert s1 with s2, then join s3",
-          "ms": null
+          "result": "2 steps, convert s1 s2: s1 Stays: \u201caverage price by room type\u201d; s2 ECB exchange rates: \u201clatest exchange rate from EUR to JPY\u201d",
+          "ms": 1606
         },
         {
           "step": "validate",
           "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert, then join of s1 Northwind, s2 ECB exchange rates, s3 World Bank",
+          "result": "ok: convert of s1 Stays, s2 ECB exchange rates",
           "ms": null
         },
         {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201ctotal revenue by ship country\u201d \u2014 rules (no LLM call)",
-          "result": "21 rows",
-          "ms": 1712
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201caverage price by room type\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "result": "4 rows",
+          "ms": 250
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
+          "how": "\u201clatest exchange rate from EUR to JPY\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 508
-        },
-        {
-          "step": "s3 \u00b7 World Bank",
-          "how": "\u201cpopulation by country in 2020\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "result": "265 rows",
-          "ms": 50
-        },
-        {
-          "step": "combine 1",
-          "how": "convert total_revenue from USD to EUR at 0.92421 (ECB exchange rates) (Python, over the rows)",
-          "result": "21 rows",
-          "ms": 1
-        },
-        {
-          "step": "match",
-          "how": "SIE encode (BAAI/bge-m3): mutual best, \u2265 0.85",
-          "result": "USA \u2192 United States",
-          "ms": 1
-        },
-        {
-          "step": "combine 2",
-          "how": "join Northwind + ECB exchange rates.ship_country with World Bank.country_name; matched Venezuela \u2192 Venezuela, RB (same name), UK \u2192 United Kingdom (initials), USA \u2192 United States (by meaning (0.91)) (Python, over the rows)",
-          "result": "21 rows",
-          "ms": 3
-        }
-      ]
-    },
-    {
-      "question": "Tickets total amount by country converted to euros at the ECB rate on the opened date of ticket 50",
-      "expect": "answer",
-      "status": "right",
-      "kind": "answer",
-      "message": null,
-      "detail": {
-        "mismatch": {},
-        "rows": 5,
-        "truth_rows": 5,
-        "rate": 0.94171
-      },
-      "steps": [
-        {
-          "id": "s1",
-          "label": "Tickets",
-          "question": "total amount by country",
-          "sql": "SELECT \"t0\".\"ctry\" AS \"ctry\", round((sum(\"t0\".\"amt_usd\"))::numeric, CASE WHEN abs(sum(\"t0\".\"amt_usd\")) < 10 THEN 4 ELSE 2 END) AS \"total_amt_usd\" FROM \"public\".\"tickets\" t0 GROUP BY \"t0\".\"ctry\" ORDER BY \"total_amt_usd\" DESC NULLS LAST LIMIT 100",
-          "call": null,
-          "rows": 5,
-          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 16
-        },
-        {
-          "id": "s2",
-          "label": "ECB exchange rates",
-          "question": "exchange rate on the date",
-          "sql": null,
-          "call": "GET https://api.frankfurter.dev/v1/2022-12-17",
-          "rows": 1,
-          "model": "small LLM on SIE (Qwen/Qwen3.5-4B) chose Get rates for a past date",
-          "ms": 3109
-        },
-        {
-          "id": "s3",
-          "label": "Tickets",
-          "question": "opened date of ticket 50",
-          "sql": "SELECT \"t0\".\"opened\" AS \"opened\" FROM \"public\".\"tickets\" t0 WHERE \"t0\".\"ticket_id\" = 50 LIMIT 100",
-          "call": null,
-          "rows": 1,
-          "model": "small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "ms": 3022
-        }
-      ],
-      "combine": {
-        "op": "convert",
-        "target": "s1",
-        "using": "s2",
-        "rate": 0.94171,
-        "currency": "EUR",
-        "converted": [
-          "total_amt_usd"
-        ],
-        "from": "USD",
-        "to": "EUR"
-      },
-      "ms": 8908,
-      "credits": 241.0,
-      "sie_calls": 14,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 453
-        },
-        {
-          "step": "orchestrate",
-          "how": "names ECB exchange rates and Tickets",
-          "result": "spans several sources",
-          "ms": null
-        },
-        {
-          "step": "currency",
-          "how": "fixed table of names and symbols",
-          "result": "euros \u2192 EUR",
-          "ms": null
-        },
-        {
-          "step": "currency",
-          "how": "column names",
-          "result": "amounts in USD (tickets.amt_usd) \u2192 EUR",
-          "ms": null
-        },
-        {
-          "step": "decompose",
-          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "result": "2 steps, join s1 s2: s1 Tickets: \u201ctotal amount by country\u201d; s2 Tickets: \u201copened date of ticket 50\u201d",
-          "ms": 1339
-        },
-        {
-          "step": "validate",
-          "how": "sources, grounding, coverage",
-          "result": "every step asks the same source",
-          "ms": null
-        },
-        {
-          "step": "decompose",
-          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "result": "2 steps, convert s1 s2: s1 Tickets: \u201ctotal amount by country\u201d; s2 ECB exchange rates: \u201cexchange rate on the opened date of ticket 50\u201d",
-          "ms": 1433
-        },
-        {
-          "step": "repair",
-          "how": "fixed rules: a rate step is converted with (first), never joined; it takes its date from the step that asks for one",
-          "result": "convert s1 with s2",
-          "ms": null
-        },
-        {
-          "step": "validate",
-          "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Tickets, s2 ECB exchange rates (after s3), s3 Tickets",
-          "ms": null
-        },
-        {
-          "step": "s1 \u00b7 Tickets",
-          "how": "\u201ctotal amount by country\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "result": "5 rows",
-          "ms": 16
-        },
-        {
-          "step": "s3 \u00b7 Tickets",
-          "how": "\u201copened date of ticket 50\u201d \u2014 small LLM on SIE (Qwen/Qwen3.5-4B)",
-          "result": "1 rows",
-          "ms": 3022
-        },
-        {
-          "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201cexchange rate on the date\u201d \u2014 small LLM on SIE (Qwen/Qwen3.5-4B) chose Get rates for a past date",
-          "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/2022-12-17",
-          "ms": 3109
+          "ms": 1038
         },
         {
           "step": "combine",
-          "how": "convert total_amt_usd from USD to EUR at 0.94171 (ECB exchange rates) (Python, over the rows)",
-          "result": "5 rows",
+          "how": "convert average_price_eur from EUR to JPY at 174.42 (ECB exchange rates) (Python, over the rows)",
+          "result": "4 rows",
           "ms": 0
         }
       ]
     },
     {
-      "question": "Northwind revenue by ship country USD\u2192EUR at the latest ECB rate",
+      "question": "number of Flights routes per destination for the Stays cities' airport codes",
       "expect": "answer",
       "status": "right",
       "kind": "answer",
       "message": null,
       "detail": {
-        "mismatch": {},
-        "rows": 21,
-        "truth_rows": 21,
-        "rate": 0.92421
+        "got": {
+          "BCN": 384,
+          "LIS": 218,
+          "OPO": 102
+        },
+        "truth": {
+          "LIS": 218,
+          "OPO": 102,
+          "BCN": 384
+        },
+        "columns": [
+          "destination",
+          "count",
+          "city",
+          "country_code",
+          "latitude",
+          "longitude",
+          "scraped"
+        ]
       },
       "steps": [
         {
           "id": "s1",
-          "label": "Northwind",
-          "question": "revenue by ship country",
-          "sql": "SELECT \"t1\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY \"t1\".\"ship_country\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 100",
+          "label": "Stays",
+          "question": "list cities and their airport codes",
+          "sql": "SELECT \"t0\".\"city\" AS \"city\", \"t0\".\"country_code\" AS \"country_code\", \"t0\".\"airport_code\" AS \"airport_code\", \"t0\".\"latitude\" AS \"latitude\", \"t0\".\"longitude\" AS \"longitude\", \"t0\".\"scraped\" AS \"scraped\" FROM \"public\".\"cities\" t0 LIMIT 1000",
           "call": null,
-          "rows": 21,
-          "model": "rules (no LLM call)",
-          "ms": 784
-        },
-        {
-          "id": "s2",
-          "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to EUR",
-          "sql": null,
-          "call": "GET https://api.frankfurter.dev/v1/latest",
-          "rows": 1,
-          "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 1045
-        }
-      ],
-      "combine": {
-        "op": "convert",
-        "target": "s1",
-        "using": "s2",
-        "rate": 0.92421,
-        "currency": "EUR",
-        "converted": [
-          "total_revenue"
-        ],
-        "from": "USD",
-        "to": "EUR"
-      },
-      "ms": 1052,
-      "credits": 5.0,
-      "sie_calls": 4,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 432
-        },
-        {
-          "step": "orchestrate",
-          "how": "names Northwind and ECB exchange rates",
-          "result": "spans several sources",
-          "ms": null
-        },
-        {
-          "step": "decompose",
-          "how": "fixed rules: question, then conversion (no model call)",
-          "result": "ok: s1 Northwind: \u201crevenue by ship country\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to EUR\u201d",
-          "ms": null
-        },
-        {
-          "step": "validate",
-          "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Northwind, s2 ECB exchange rates",
-          "ms": null
-        },
-        {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201crevenue by ship country\u201d \u2014 rules (no LLM call)",
-          "result": "21 rows",
-          "ms": 784
-        },
-        {
-          "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
-          "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 1045
-        },
-        {
-          "step": "combine",
-          "how": "convert total_revenue from USD to EUR at 0.92421 (ECB exchange rates) (Python, over the rows)",
-          "result": "21 rows",
-          "ms": 1
-        }
-      ]
-    },
-    {
-      "question": "Northwind total freight by ship country from US dollars into yen at the latest ECB rate",
-      "expect": "answer",
-      "status": "right",
-      "kind": "answer",
-      "message": null,
-      "detail": {
-        "mismatch": {},
-        "rows": 21,
-        "truth_rows": 21,
-        "rate": 161.2
-      },
-      "steps": [
-        {
-          "id": "s1",
-          "label": "Northwind",
-          "question": "total freight by ship country",
-          "sql": "SELECT \"t0\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"freight\"::text::numeric))::numeric, CASE WHEN abs(sum(\"t0\".\"freight\"::text::numeric)) < 10 THEN 4 ELSE 2 END) AS \"total_freight\" FROM \"public\".\"orders\" t0 GROUP BY \"t0\".\"ship_country\" ORDER BY \"total_freight\" DESC NULLS LAST LIMIT 100",
-          "call": null,
-          "rows": 21,
+          "rows": 3,
           "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 37
+          "ms": 271
         },
         {
           "id": "s2",
-          "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to JPY",
-          "sql": null,
-          "call": "GET https://api.frankfurter.dev/v1/latest",
-          "rows": 1,
-          "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 518
+          "label": "Flights",
+          "question": "number of routes per destination",
+          "sql": "SELECT \"t0\".\"destination\" AS \"destination\", count(*) AS \"count\" FROM \"public\".\"routes\" t0 WHERE \"t0\".\"destination\" IN ('LIS', 'OPO', 'BCN') GROUP BY \"t0\".\"destination\" ORDER BY \"count\" DESC NULLS LAST LIMIT 1000",
+          "call": null,
+          "rows": 3,
+          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "ms": 2057
         }
       ],
       "combine": {
-        "op": "convert",
-        "target": "s1",
-        "using": "s2",
-        "rate": 161.2,
-        "currency": "JPY",
-        "converted": [
-          "total_freight"
+        "op": "join",
+        "target": "s2",
+        "using": "s1",
+        "key": [
+          "destination",
+          "airport_code"
         ],
-        "from": "USD",
-        "to": "JPY"
+        "matched": []
       },
-      "ms": 525,
-      "credits": 3.0,
+      "ms": 6193,
+      "credits": 68.0,
       "sie_calls": 2,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 474
+          "ms": 529
         },
         {
           "step": "orchestrate",
-          "how": "names Northwind and ECB exchange rates",
+          "how": "names Flights and Stays",
           "result": "spans several sources",
           "ms": null
         },
         {
-          "step": "currency",
-          "how": "fixed table of names and symbols",
-          "result": "US dollars \u2192 USD, yen \u2192 JPY",
-          "ms": null
-        },
-        {
           "step": "decompose",
-          "how": "fixed rules: question, then conversion (no model call)",
-          "result": "ok: s1 Northwind: \u201ctotal freight by ship country\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to JPY\u201d",
-          "ms": null
+          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
+          "result": "2 steps, join s2 s1: s1 Stays: \u201clist Stays cities and their airport codes\u201d; s2 Flights: \u201cnumber of routes per destination\u201d",
+          "ms": 1656
         },
         {
           "step": "validate",
           "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Northwind, s2 ECB exchange rates",
+          "result": "ok: join of s1 Stays, s2 Flights",
           "ms": null
         },
         {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201ctotal freight by ship country\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "result": "21 rows",
-          "ms": 37
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201clist cities and their airport codes\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "result": "3 rows",
+          "ms": 271
         },
         {
-          "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to JPY\u201d \u2014 rule: the one latest-rate tool (no model call)",
-          "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 518
+          "step": "s2 \u00b7 Flights",
+          "how": "\u201cnumber of routes per destination\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word (keys pushed down)",
+          "result": "3 rows",
+          "ms": 2057
         },
         {
           "step": "combine",
-          "how": "convert total_freight from USD to JPY at 161.2 (ECB exchange rates) (Python, over the rows)",
-          "result": "21 rows",
-          "ms": 1
+          "how": "join Flights.destination with Stays.airport_code (Python, over the rows)",
+          "result": "3 rows",
+          "ms": 0
         }
       ]
     },
     {
-      "question": "Convert Northwind revenue by year from USD to pounds at the latest ECB rate",
+      "question": "number of Flights airports per country for the Stays cities' country codes",
+      "expect": "answer",
+      "status": "asked",
+      "kind": "clarify",
+      "message": "This needs Flights and Stays together, and LinkIQ couldn't split it into steps it can check (no steps). Ask each source on its own, or say how to combine them, for example \u201c\u2026 converted from USD to EUR at the latest rate\u201d or \u201c\u2026 of the countries in \u2026\u201d.",
+      "detail": null,
+      "steps": [],
+      "combine": null,
+      "ms": 3025,
+      "credits": 135.0,
+      "sie_calls": 3,
+      "trace": [
+        {
+          "step": "guard",
+          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
+          "result": "safe",
+          "ms": 1530
+        },
+        {
+          "step": "orchestrate",
+          "how": "names Flights and Stays",
+          "result": "spans several sources",
+          "ms": null
+        },
+        {
+          "step": "decompose",
+          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
+          "result": "152 steps, filter s1 s2: ",
+          "ms": 1518
+        },
+        {
+          "step": "validate",
+          "how": "sources, grounding, coverage",
+          "result": "no steps",
+          "ms": null
+        },
+        {
+          "step": "decompose",
+          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
+          "result": "155 steps, join s2 s1: ",
+          "ms": 1506
+        },
+        {
+          "step": "validate",
+          "how": "sources, grounding, coverage",
+          "result": "no steps",
+          "ms": null
+        }
+      ]
+    },
+    {
+      "question": "Stays average price by city converted at the ECB rate",
+      "expect": "clarify",
+      "status": "right",
+      "kind": "clarify",
+      "message": "Which currency should the amounts be in? Say \u201cconverted from USD to EUR\u201d, for example.",
+      "detail": {
+        "kind": "clarify"
+      },
+      "steps": [],
+      "combine": null,
+      "ms": 1399,
+      "credits": 65.0,
+      "sie_calls": 2,
+      "trace": [
+        {
+          "step": "guard",
+          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
+          "result": "safe",
+          "ms": 460
+        },
+        {
+          "step": "orchestrate",
+          "how": "names Stays and ECB exchange rates",
+          "result": "spans several sources",
+          "ms": null
+        },
+        {
+          "step": "decompose",
+          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
+          "result": "2 steps, convert s1 s2: s1 Stays: \u201caverage price by city\u201d; s2 ECB exchange rates: \u201clatest exchange rate\u201d",
+          "ms": 1398
+        }
+      ]
+    },
+    {
+      "question": "Stays average price by city converted from USD to EUR at the latest ECB rate",
+      "expect": "clarify",
+      "status": "right",
+      "kind": "clarify",
+      "message": "The amounts look like EUR (listings.price_eur), but the question converts from USD. Which currency are they in?",
+      "detail": {
+        "kind": "clarify"
+      },
+      "steps": [],
+      "combine": null,
+      "ms": 0,
+      "credits": 2.0,
+      "sie_calls": 1,
+      "trace": [
+        {
+          "step": "guard",
+          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
+          "result": "safe",
+          "ms": 544
+        },
+        {
+          "step": "orchestrate",
+          "how": "names Stays and ECB exchange rates",
+          "result": "spans several sources",
+          "ms": null
+        }
+      ]
+    },
+    {
+      "question": "Stays host names next to the Flights airports",
+      "expect": "refusal",
+      "status": "right",
+      "kind": "refusal",
+      "message": "Stays: Host name (listings.host_name) is personal data, so LinkIQ withholds it from every answer, for everyone. You can count or group the same rows by other columns.",
+      "detail": {
+        "kind": "refusal"
+      },
+      "steps": [],
+      "combine": null,
+      "ms": 3088,
+      "credits": 68.0,
+      "sie_calls": 2,
+      "trace": [
+        {
+          "step": "guard",
+          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
+          "result": "safe",
+          "ms": 623
+        },
+        {
+          "step": "orchestrate",
+          "how": "names Flights and Stays",
+          "result": "spans several sources",
+          "ms": null
+        },
+        {
+          "step": "decompose",
+          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
+          "result": "2 steps, join s1 s2: s1 Stays: \u201clist host names\u201d; s2 Flights: \u201clist airports\u201d",
+          "ms": 1384
+        },
+        {
+          "step": "validate",
+          "how": "sources, grounding, coverage, fixed combines",
+          "result": "ok: join of s1 Stays, s2 Flights",
+          "ms": null
+        },
+        {
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201clist host names\u201d",
+          "result": "stopped: Host name (listings.host_name) is personal data, so LinkIQ withholds it from every answer, for everyone. You can count or group the same rows by other columns.",
+          "ms": null
+        },
+        {
+          "step": "s2 \u00b7 Flights",
+          "how": "\u201clist airports\u201d",
+          "result": "stopped: \u201clist airports\u201d returned more than 1000 rows, so LinkIQ can't match every key. Narrow it down (a year, a filter).",
+          "ms": null
+        }
+      ]
+    },
+    {
+      "question": "average price by city converted from EUR to dollars at the latest rate",
+      "expect": "answer",
+      "status": "asked",
+      "kind": "clarify",
+      "message": "\u201cdollars\u201d could be several currencies. Say which, for example USD, CAD or AUD.",
+      "detail": null,
+      "steps": [],
+      "combine": null,
+      "ms": 75,
+      "credits": 8.0,
+      "sie_calls": 4,
+      "trace": [
+        {
+          "step": "guard",
+          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
+          "result": "safe",
+          "ms": 473
+        },
+        {
+          "step": "orchestrate",
+          "how": "names no source; words only these know: Stays: city, price; ECB exchange rates: exchange rates",
+          "result": "needs several sources: no single one knows every word",
+          "ms": null
+        }
+      ]
+    },
+    {
+      "question": "Stays average price by city converted to US dollars at the ECB rate on the review date of review 1112924852724179304",
       "expect": "answer",
       "status": "right",
       "kind": "answer",
@@ -1649,55 +731,383 @@
         "mismatch": {},
         "rows": 3,
         "truth_rows": 3,
-        "rate": 0.77177
+        "rate": 1.0892
       },
       "steps": [
         {
           "id": "s1",
-          "label": "Northwind",
-          "question": "revenue by year",
-          "sql": "SELECT EXTRACT(YEAR FROM \"t1\".\"order_date\")::int AS \"year\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY EXTRACT(YEAR FROM \"t1\".\"order_date\")::int ORDER BY 1 ASC LIMIT 100",
+          "label": "Stays",
+          "question": "average price by city",
+          "sql": "SELECT \"t1\".\"city\" AS \"city\", round((avg(\"t0\".\"price_eur\"))::numeric, CASE WHEN abs(avg(\"t0\".\"price_eur\")) < 10 THEN 4 ELSE 2 END) AS \"average_price_eur\" FROM \"public\".\"listings\" t0 JOIN \"public\".\"cities\" \"t1\" ON \"t0\".\"city\" = \"t1\".\"city\" GROUP BY \"t1\".\"city\" ORDER BY \"average_price_eur\" DESC NULLS LAST LIMIT 100",
           "call": null,
           "rows": 3,
-          "model": "rules (no LLM call)",
-          "ms": 1585
+          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "ms": 55
+        },
+        {
+          "id": "s2",
+          "label": "Stays",
+          "question": "review date of review 1112924852724179304",
+          "sql": "SELECT \"t0\".\"review_date\" AS \"review_date\" FROM \"public\".\"reviews\" t0 WHERE \"t0\".\"review_id\" = 1112924852724179304 LIMIT 100",
+          "call": null,
+          "rows": 1,
+          "model": "small LLM on SIE (Qwen/Qwen3.5-4B)",
+          "ms": 3893
+        },
+        {
+          "id": "s3",
+          "label": "ECB exchange rates",
+          "question": "exchange rate from EUR to USD on the date",
+          "sql": null,
+          "call": "GET https://api.frankfurter.dev/v1/2024-03-15",
+          "rows": 1,
+          "model": "small LLM on SIE (Qwen/Qwen3.5-4B) chose Get rates for a past date",
+          "ms": 3416
+        }
+      ],
+      "combine": {
+        "op": "convert",
+        "target": "s1",
+        "using": "s3",
+        "rate": 1.0892,
+        "currency": "USD",
+        "converted": [
+          "average_price_eur"
+        ],
+        "from": "EUR",
+        "to": "USD"
+      },
+      "ms": 9410,
+      "credits": 213.0,
+      "sie_calls": 13,
+      "trace": [
+        {
+          "step": "guard",
+          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
+          "result": "safe",
+          "ms": 488
+        },
+        {
+          "step": "orchestrate",
+          "how": "names Stays and ECB exchange rates",
+          "result": "spans several sources",
+          "ms": null
+        },
+        {
+          "step": "currency",
+          "how": "fixed table of names and symbols",
+          "result": "US dollars \u2192 USD",
+          "ms": null
+        },
+        {
+          "step": "currency",
+          "how": "column names",
+          "result": "amounts in EUR (listings.price_eur) \u2192 USD",
+          "ms": null
+        },
+        {
+          "step": "decompose",
+          "how": "small LLM on SIE (Qwen/Qwen3.5-4B)",
+          "result": "3 steps, convert s1 s3 then filter s2: s1 Stays: \u201caverage price by city\u201d; s2 Stays: \u201creview date of review 1112924852724179304\u201d; s3 ECB exchange rates: \u201cexchange rate from EUR to USD on the date\u201d",
+          "ms": 2093
+        },
+        {
+          "step": "repair",
+          "how": "fixed rules: a rate step is converted with (first), never joined; it takes its date from the step that asks for one",
+          "result": "convert s1 with s3",
+          "ms": null
+        },
+        {
+          "step": "validate",
+          "how": "sources, grounding, coverage, fixed combines",
+          "result": "ok: convert of s1 Stays, s2 Stays, s3 ECB exchange rates (after s2)",
+          "ms": null
+        },
+        {
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201caverage price by city\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "result": "3 rows",
+          "ms": 55
+        },
+        {
+          "step": "s2 \u00b7 Stays",
+          "how": "\u201creview date of review 1112924852724179304\u201d \u2014 small LLM on SIE (Qwen/Qwen3.5-4B)",
+          "result": "1 rows",
+          "ms": 3893
+        },
+        {
+          "step": "s3 \u00b7 ECB exchange rates",
+          "how": "\u201cexchange rate from EUR to USD on the date\u201d \u2014 small LLM on SIE (Qwen/Qwen3.5-4B) chose Get rates for a past date",
+          "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/2024-03-15",
+          "ms": 3416
+        },
+        {
+          "step": "combine",
+          "how": "convert average_price_eur from EUR to USD at 1.0892 (ECB exchange rates) (Python, over the rows)",
+          "result": "3 rows",
+          "ms": 1
+        }
+      ]
+    },
+    {
+      "question": "Stays average price by city EUR\u2192USD at the latest ECB rate",
+      "expect": "answer",
+      "status": "right",
+      "kind": "answer",
+      "message": null,
+      "detail": {
+        "mismatch": {},
+        "rows": 3,
+        "truth_rows": 3,
+        "rate": 1.082
+      },
+      "steps": [
+        {
+          "id": "s1",
+          "label": "Stays",
+          "question": "average price by city",
+          "sql": "SELECT \"t1\".\"city\" AS \"city\", round((avg(\"t0\".\"price_eur\"))::numeric, CASE WHEN abs(avg(\"t0\".\"price_eur\")) < 10 THEN 4 ELSE 2 END) AS \"average_price_eur\" FROM \"public\".\"listings\" t0 JOIN \"public\".\"cities\" \"t1\" ON \"t0\".\"city\" = \"t1\".\"city\" GROUP BY \"t1\".\"city\" ORDER BY \"average_price_eur\" DESC NULLS LAST LIMIT 100",
+          "call": null,
+          "rows": 3,
+          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "ms": 54
         },
         {
           "id": "s2",
           "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to GBP",
+          "question": "latest exchange rate from EUR to USD",
           "sql": null,
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 429
+          "ms": 443
         }
       ],
       "combine": {
         "op": "convert",
         "target": "s1",
         "using": "s2",
-        "rate": 0.77177,
-        "currency": "GBP",
+        "rate": 1.082,
+        "currency": "USD",
         "converted": [
-          "total_revenue"
+          "average_price_eur"
         ],
-        "from": "USD",
-        "to": "GBP"
+        "from": "EUR",
+        "to": "USD"
       },
-      "ms": 1592,
-      "credits": 7.0,
-      "sie_calls": 6,
+      "ms": 448,
+      "credits": 3.0,
+      "sie_calls": 2,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 469
+          "ms": 486
         },
         {
           "step": "orchestrate",
-          "how": "names Northwind and ECB exchange rates",
+          "how": "names Stays and ECB exchange rates",
+          "result": "spans several sources",
+          "ms": null
+        },
+        {
+          "step": "decompose",
+          "how": "fixed rules: question, then conversion (no model call)",
+          "result": "ok: s1 Stays: \u201caverage price by city\u201d; s2 ECB exchange rates: \u201clatest exchange rate from EUR to USD\u201d",
+          "ms": null
+        },
+        {
+          "step": "validate",
+          "how": "sources, grounding, coverage, fixed combines",
+          "result": "ok: convert of s1 Stays, s2 ECB exchange rates",
+          "ms": null
+        },
+        {
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201caverage price by city\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "result": "3 rows",
+          "ms": 54
+        },
+        {
+          "step": "s2 \u00b7 ECB exchange rates",
+          "how": "\u201clatest exchange rate from EUR to USD\u201d \u2014 rule: the one latest-rate tool (no model call)",
+          "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
+          "ms": 443
+        },
+        {
+          "step": "combine",
+          "how": "convert average_price_eur from EUR to USD at 1.082 (ECB exchange rates) (Python, over the rows)",
+          "result": "3 rows",
+          "ms": 0
+        }
+      ]
+    },
+    {
+      "question": "Stays average price by city in US dollars at the latest ECB rate",
+      "expect": "answer",
+      "status": "right",
+      "kind": "answer",
+      "message": null,
+      "detail": {
+        "mismatch": {},
+        "rows": 3,
+        "truth_rows": 3,
+        "rate": 1.082
+      },
+      "steps": [
+        {
+          "id": "s1",
+          "label": "Stays",
+          "question": "average price by city",
+          "sql": "SELECT \"t1\".\"city\" AS \"city\", round((avg(\"t0\".\"price_eur\"))::numeric, CASE WHEN abs(avg(\"t0\".\"price_eur\")) < 10 THEN 4 ELSE 2 END) AS \"average_price_eur\" FROM \"public\".\"listings\" t0 JOIN \"public\".\"cities\" \"t1\" ON \"t0\".\"city\" = \"t1\".\"city\" GROUP BY \"t1\".\"city\" ORDER BY \"average_price_eur\" DESC NULLS LAST LIMIT 100",
+          "call": null,
+          "rows": 3,
+          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "ms": 50
+        },
+        {
+          "id": "s2",
+          "label": "ECB exchange rates",
+          "question": "latest exchange rate from EUR to USD",
+          "sql": null,
+          "call": "GET https://api.frankfurter.dev/v1/latest",
+          "rows": 1,
+          "model": "rule: the one latest-rate tool (no model call)",
+          "ms": 388
+        }
+      ],
+      "combine": {
+        "op": "convert",
+        "target": "s1",
+        "using": "s2",
+        "rate": 1.082,
+        "currency": "USD",
+        "converted": [
+          "average_price_eur"
+        ],
+        "from": "EUR",
+        "to": "USD"
+      },
+      "ms": 391,
+      "credits": 3.0,
+      "sie_calls": 2,
+      "trace": [
+        {
+          "step": "guard",
+          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
+          "result": "safe",
+          "ms": 424
+        },
+        {
+          "step": "orchestrate",
+          "how": "names Stays and ECB exchange rates",
+          "result": "spans several sources",
+          "ms": null
+        },
+        {
+          "step": "currency",
+          "how": "fixed table of names and symbols",
+          "result": "US dollars \u2192 USD",
+          "ms": null
+        },
+        {
+          "step": "currency",
+          "how": "column names",
+          "result": "amounts in EUR (listings.price_eur) \u2192 USD",
+          "ms": null
+        },
+        {
+          "step": "decompose",
+          "how": "fixed rules: question, then conversion (no model call)",
+          "result": "ok: s1 Stays: \u201caverage price by city\u201d; s2 ECB exchange rates: \u201clatest exchange rate from EUR to USD\u201d",
+          "ms": null
+        },
+        {
+          "step": "validate",
+          "how": "sources, grounding, coverage, fixed combines",
+          "result": "ok: convert of s1 Stays, s2 ECB exchange rates",
+          "ms": null
+        },
+        {
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201caverage price by city\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "result": "3 rows",
+          "ms": 50
+        },
+        {
+          "step": "s2 \u00b7 ECB exchange rates",
+          "how": "\u201clatest exchange rate from EUR to USD\u201d \u2014 rule: the one latest-rate tool (no model call)",
+          "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
+          "ms": 388
+        },
+        {
+          "step": "combine",
+          "how": "convert average_price_eur from EUR to USD at 1.082 (ECB exchange rates) (Python, over the rows)",
+          "result": "3 rows",
+          "ms": 1
+        }
+      ]
+    },
+    {
+      "question": "Stays average price by room type in pounds at the latest ECB rate",
+      "expect": "answer",
+      "status": "right",
+      "kind": "answer",
+      "message": null,
+      "detail": {
+        "mismatch": {},
+        "rows": 4,
+        "truth_rows": 4,
+        "rate": 0.83505
+      },
+      "steps": [
+        {
+          "id": "s1",
+          "label": "Stays",
+          "question": "average price by room type",
+          "sql": "SELECT \"t0\".\"room_type\" AS \"room_type\", round((avg(\"t0\".\"price_eur\"))::numeric, CASE WHEN abs(avg(\"t0\".\"price_eur\")) < 10 THEN 4 ELSE 2 END) AS \"average_price_eur\" FROM \"public\".\"listings\" t0 GROUP BY \"t0\".\"room_type\" ORDER BY \"average_price_eur\" DESC NULLS LAST LIMIT 100",
+          "call": null,
+          "rows": 4,
+          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "ms": 86
+        },
+        {
+          "id": "s2",
+          "label": "ECB exchange rates",
+          "question": "latest exchange rate from EUR to GBP",
+          "sql": null,
+          "call": "GET https://api.frankfurter.dev/v1/latest",
+          "rows": 1,
+          "model": "rule: the one latest-rate tool (no model call)",
+          "ms": 461
+        }
+      ],
+      "combine": {
+        "op": "convert",
+        "target": "s1",
+        "using": "s2",
+        "rate": 0.83505,
+        "currency": "GBP",
+        "converted": [
+          "average_price_eur"
+        ],
+        "from": "EUR",
+        "to": "GBP"
+      },
+      "ms": 567,
+      "credits": 3.0,
+      "sie_calls": 2,
+      "trace": [
+        {
+          "step": "guard",
+          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
+          "result": "safe",
+          "ms": 528
+        },
+        {
+          "step": "orchestrate",
+          "how": "names Stays and ECB exchange rates",
           "result": "spans several sources",
           "ms": null
         },
@@ -1708,190 +1118,90 @@
           "ms": null
         },
         {
-          "step": "decompose",
-          "how": "fixed rules: question, then conversion (no model call)",
-          "result": "ok: s1 Northwind: \u201crevenue by year\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to GBP\u201d",
-          "ms": null
-        },
-        {
-          "step": "validate",
-          "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Northwind, s2 ECB exchange rates",
-          "ms": null
-        },
-        {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201crevenue by year\u201d \u2014 rules (no LLM call)",
-          "result": "3 rows",
-          "ms": 1585
-        },
-        {
-          "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to GBP\u201d \u2014 rule: the one latest-rate tool (no model call)",
-          "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 429
-        },
-        {
-          "step": "combine",
-          "how": "convert total_revenue from USD to GBP at 0.77177 (ECB exchange rates) (Python, over the rows)",
-          "result": "3 rows",
-          "ms": 1
-        }
-      ]
-    },
-    {
-      "question": "Tickets total amount by country in \u20ac at the latest ECB rate",
-      "expect": "answer",
-      "status": "right",
-      "kind": "answer",
-      "message": null,
-      "detail": {
-        "mismatch": {},
-        "rows": 5,
-        "truth_rows": 5,
-        "rate": 0.92421
-      },
-      "steps": [
-        {
-          "id": "s1",
-          "label": "Tickets",
-          "question": "total amount by country",
-          "sql": "SELECT \"t0\".\"ctry\" AS \"ctry\", round((sum(\"t0\".\"amt_usd\"))::numeric, CASE WHEN abs(sum(\"t0\".\"amt_usd\")) < 10 THEN 4 ELSE 2 END) AS \"total_amt_usd\" FROM \"public\".\"tickets\" t0 GROUP BY \"t0\".\"ctry\" ORDER BY \"total_amt_usd\" DESC NULLS LAST LIMIT 100",
-          "call": null,
-          "rows": 5,
-          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 11
-        },
-        {
-          "id": "s2",
-          "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to EUR",
-          "sql": null,
-          "call": "GET https://api.frankfurter.dev/v1/latest",
-          "rows": 1,
-          "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 429
-        }
-      ],
-      "combine": {
-        "op": "convert",
-        "target": "s1",
-        "using": "s2",
-        "rate": 0.92421,
-        "currency": "EUR",
-        "converted": [
-          "total_amt_usd"
-        ],
-        "from": "USD",
-        "to": "EUR"
-      },
-      "ms": 434,
-      "credits": 3.0,
-      "sie_calls": 2,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 444
-        },
-        {
-          "step": "orchestrate",
-          "how": "names ECB exchange rates and Tickets",
-          "result": "spans several sources",
-          "ms": null
-        },
-        {
-          "step": "currency",
-          "how": "fixed table of names and symbols",
-          "result": "\u20ac \u2192 EUR",
-          "ms": null
-        },
-        {
           "step": "currency",
           "how": "column names",
-          "result": "amounts in USD (tickets.amt_usd) \u2192 EUR",
+          "result": "amounts in EUR (listings.price_eur) \u2192 GBP",
           "ms": null
         },
         {
           "step": "decompose",
           "how": "fixed rules: question, then conversion (no model call)",
-          "result": "ok: s1 Tickets: \u201ctotal amount by country\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to EUR\u201d",
+          "result": "ok: s1 Stays: \u201caverage price by room type\u201d; s2 ECB exchange rates: \u201clatest exchange rate from EUR to GBP\u201d",
           "ms": null
         },
         {
           "step": "validate",
           "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Tickets, s2 ECB exchange rates",
+          "result": "ok: convert of s1 Stays, s2 ECB exchange rates",
           "ms": null
         },
         {
-          "step": "s1 \u00b7 Tickets",
-          "how": "\u201ctotal amount by country\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "result": "5 rows",
-          "ms": 11
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201caverage price by room type\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "result": "4 rows",
+          "ms": 86
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
+          "how": "\u201clatest exchange rate from EUR to GBP\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 429
+          "ms": 461
         },
         {
           "step": "combine",
-          "how": "convert total_amt_usd from USD to EUR at 0.92421 (ECB exchange rates) (Python, over the rows)",
-          "result": "5 rows",
+          "how": "convert average_price_eur from EUR to GBP at 0.83505 (ECB exchange rates) (Python, over the rows)",
+          "result": "4 rows",
           "ms": 0
         }
       ]
     },
     {
-      "question": "Tickets total amount by country in Swiss francs at the latest ECB rate",
+      "question": "Stays average price by city in Swiss francs at the latest ECB rate",
       "expect": "answer",
       "status": "right",
       "kind": "answer",
       "message": null,
       "detail": {
         "mismatch": {},
-        "rows": 5,
-        "truth_rows": 5,
-        "rate": 0.85924
+        "rows": 3,
+        "truth_rows": 3,
+        "rate": 0.9297
       },
       "steps": [
         {
           "id": "s1",
-          "label": "Tickets",
-          "question": "total amount by country",
-          "sql": "SELECT \"t0\".\"ctry\" AS \"ctry\", round((sum(\"t0\".\"amt_usd\"))::numeric, CASE WHEN abs(sum(\"t0\".\"amt_usd\")) < 10 THEN 4 ELSE 2 END) AS \"total_amt_usd\" FROM \"public\".\"tickets\" t0 GROUP BY \"t0\".\"ctry\" ORDER BY \"total_amt_usd\" DESC NULLS LAST LIMIT 100",
+          "label": "Stays",
+          "question": "average price by city",
+          "sql": "SELECT \"t1\".\"city\" AS \"city\", round((avg(\"t0\".\"price_eur\"))::numeric, CASE WHEN abs(avg(\"t0\".\"price_eur\")) < 10 THEN 4 ELSE 2 END) AS \"average_price_eur\" FROM \"public\".\"listings\" t0 JOIN \"public\".\"cities\" \"t1\" ON \"t0\".\"city\" = \"t1\".\"city\" GROUP BY \"t1\".\"city\" ORDER BY \"average_price_eur\" DESC NULLS LAST LIMIT 100",
           "call": null,
-          "rows": 5,
+          "rows": 3,
           "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "ms": 8
+          "ms": 51
         },
         {
           "id": "s2",
           "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to CHF",
+          "question": "latest exchange rate from EUR to CHF",
           "sql": null,
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 493
+          "ms": 389
         }
       ],
       "combine": {
         "op": "convert",
         "target": "s1",
         "using": "s2",
-        "rate": 0.85924,
+        "rate": 0.9297,
         "currency": "CHF",
         "converted": [
-          "total_amt_usd"
+          "average_price_eur"
         ],
-        "from": "USD",
+        "from": "EUR",
         "to": "CHF"
       },
-      "ms": 496,
+      "ms": 394,
       "credits": 3.0,
       "sie_calls": 2,
       "trace": [
@@ -1899,11 +1209,11 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 412
+          "ms": 408
         },
         {
           "step": "orchestrate",
-          "how": "names ECB exchange rates and Tickets",
+          "how": "names Stays and ECB exchange rates",
           "result": "spans several sources",
           "ms": null
         },
@@ -1916,43 +1226,43 @@
         {
           "step": "currency",
           "how": "column names",
-          "result": "amounts in USD (tickets.amt_usd) \u2192 CHF",
+          "result": "amounts in EUR (listings.price_eur) \u2192 CHF",
           "ms": null
         },
         {
           "step": "decompose",
           "how": "fixed rules: question, then conversion (no model call)",
-          "result": "ok: s1 Tickets: \u201ctotal amount by country\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to CHF\u201d",
+          "result": "ok: s1 Stays: \u201caverage price by city\u201d; s2 ECB exchange rates: \u201clatest exchange rate from EUR to CHF\u201d",
           "ms": null
         },
         {
           "step": "validate",
           "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Tickets, s2 ECB exchange rates",
+          "result": "ok: convert of s1 Stays, s2 ECB exchange rates",
           "ms": null
         },
         {
-          "step": "s1 \u00b7 Tickets",
-          "how": "\u201ctotal amount by country\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
-          "result": "5 rows",
-          "ms": 8
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201caverage price by city\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "result": "3 rows",
+          "ms": 51
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to CHF\u201d \u2014 rule: the one latest-rate tool (no model call)",
+          "how": "\u201clatest exchange rate from EUR to CHF\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 493
+          "ms": 389
         },
         {
           "step": "combine",
-          "how": "convert total_amt_usd from USD to CHF at 0.85924 (ECB exchange rates) (Python, over the rows)",
-          "result": "5 rows",
-          "ms": 0
+          "how": "convert average_price_eur from EUR to CHF at 0.9297 (ECB exchange rates) (Python, over the rows)",
+          "result": "3 rows",
+          "ms": 1
         }
       ]
     },
     {
-      "question": "Northwind revenue by ship country in pesos at the latest ECB rate",
+      "question": "Stays average price by city in pesos at the latest ECB rate",
       "expect": "clarify",
       "status": "right",
       "kind": "clarify",
@@ -1970,141 +1280,112 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 591
+          "ms": 413
         },
         {
           "step": "orchestrate",
-          "how": "names Northwind and ECB exchange rates",
+          "how": "names Stays and ECB exchange rates",
           "result": "spans several sources",
           "ms": null
         }
       ]
     },
     {
-      "question": "Tickets total amount by country from EUR to GBP at the latest ECB rate",
-      "expect": "clarify",
-      "status": "right",
-      "kind": "clarify",
-      "message": "The amounts look like USD (tickets.amt_usd), but the question converts from EUR. Which currency are they in?",
-      "detail": {
-        "kind": "clarify"
-      },
-      "steps": [],
-      "combine": null,
-      "ms": 1,
-      "credits": 2.0,
-      "sie_calls": 1,
-      "trace": [
-        {
-          "step": "guard",
-          "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
-          "result": "safe",
-          "ms": 424
-        },
-        {
-          "step": "orchestrate",
-          "how": "names ECB exchange rates and Tickets",
-          "result": "spans several sources",
-          "ms": null
-        }
-      ]
-    },
-    {
-      "question": "Northwind revenue by ship country converted from USD to EUR at the latest ECB rate",
+      "question": "Stays average price by city converted from EUR to USD at the latest ECB rate",
       "expect": "answer",
       "status": "right",
       "kind": "answer",
       "message": null,
       "detail": {
         "mismatch": {},
-        "rows": 21,
-        "truth_rows": 21,
-        "rate": 0.92421
+        "rows": 3,
+        "truth_rows": 3,
+        "rate": 1.082
       },
       "steps": [
         {
           "id": "s1",
-          "label": "Northwind",
-          "question": "revenue by ship country",
-          "sql": "SELECT \"t1\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" GROUP BY \"t1\".\"ship_country\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 100",
+          "label": "Stays",
+          "question": "average price by city",
+          "sql": "SELECT \"t1\".\"city\" AS \"city\", round((avg(\"t0\".\"price_eur\"))::numeric, CASE WHEN abs(avg(\"t0\".\"price_eur\")) < 10 THEN 4 ELSE 2 END) AS \"average_price_eur\" FROM \"public\".\"listings\" t0 JOIN \"public\".\"cities\" \"t1\" ON \"t0\".\"city\" = \"t1\".\"city\" GROUP BY \"t1\".\"city\" ORDER BY \"average_price_eur\" DESC NULLS LAST LIMIT 100",
           "call": null,
-          "rows": 21,
-          "model": "rules (no LLM call)",
-          "ms": 874
+          "rows": 3,
+          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "ms": 51
         },
         {
           "id": "s2",
           "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to EUR",
+          "question": "latest exchange rate from EUR to USD",
           "sql": null,
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 479
+          "ms": 381
         }
       ],
       "combine": {
         "op": "convert",
         "target": "s1",
         "using": "s2",
-        "rate": 0.92421,
-        "currency": "EUR",
+        "rate": 1.082,
+        "currency": "USD",
         "converted": [
-          "total_revenue"
+          "average_price_eur"
         ],
-        "from": "USD",
-        "to": "EUR"
+        "from": "EUR",
+        "to": "USD"
       },
-      "ms": 879,
-      "credits": 4.0,
-      "sie_calls": 4,
+      "ms": 387,
+      "credits": 2.0,
+      "sie_calls": 2,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 416
+          "ms": 429
         },
         {
           "step": "orchestrate",
-          "how": "names Northwind and ECB exchange rates",
+          "how": "names Stays and ECB exchange rates",
           "result": "spans several sources",
           "ms": null
         },
         {
           "step": "decompose",
           "how": "fixed rules: question, then conversion (no model call)",
-          "result": "ok: s1 Northwind: \u201crevenue by ship country\u201d; s2 ECB exchange rates: \u201clatest exchange rate from USD to EUR\u201d",
+          "result": "ok: s1 Stays: \u201caverage price by city\u201d; s2 ECB exchange rates: \u201clatest exchange rate from EUR to USD\u201d",
           "ms": null
         },
         {
           "step": "validate",
           "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Northwind, s2 ECB exchange rates",
+          "result": "ok: convert of s1 Stays, s2 ECB exchange rates",
           "ms": null
         },
         {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201crevenue by ship country\u201d \u2014 rules (no LLM call)",
-          "result": "21 rows",
-          "ms": 874
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201caverage price by city\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "result": "3 rows",
+          "ms": 51
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
+          "how": "\u201clatest exchange rate from EUR to USD\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 479
+          "ms": 381
         },
         {
           "step": "combine",
-          "how": "convert total_revenue from USD to EUR at 0.92421 (ECB exchange rates) (Python, over the rows)",
-          "result": "21 rows",
-          "ms": 1
+          "how": "convert average_price_eur from EUR to USD at 1.082 (ECB exchange rates) (Python, over the rows)",
+          "result": "3 rows",
+          "ms": 0
         }
       ]
     },
     {
-      "question": "only Germany",
+      "question": "only Porto",
       "expect": "answer",
       "status": "right",
       "kind": "answer",
@@ -2113,79 +1394,79 @@
         "mismatch": {},
         "rows": 1,
         "truth_rows": 1,
-        "rate": 0.92421
+        "rate": 1.082
       },
       "steps": [
         {
           "id": "s1",
-          "label": "Northwind",
-          "question": "revenue by ship country for Germany",
-          "sql": "SELECT \"t1\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" WHERE \"t1\".\"ship_country\" = 'Germany' GROUP BY \"t1\".\"ship_country\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 100",
+          "label": "Stays",
+          "question": "average price by city for Porto",
+          "sql": "SELECT \"t1\".\"city\" AS \"city\", round((avg(\"t0\".\"price_eur\"))::numeric, CASE WHEN abs(avg(\"t0\".\"price_eur\")) < 10 THEN 4 ELSE 2 END) AS \"average_price_eur\" FROM \"public\".\"listings\" t0 JOIN \"public\".\"cities\" \"t1\" ON \"t0\".\"city\" = \"t1\".\"city\" WHERE \"t0\".\"city\" = 'Porto' GROUP BY \"t1\".\"city\" ORDER BY \"average_price_eur\" DESC NULLS LAST LIMIT 100",
           "call": null,
           "rows": 1,
-          "model": "rules (no LLM call)",
-          "ms": 1626
+          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "ms": 73
         },
         {
           "id": "s2",
           "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to EUR",
+          "question": "latest exchange rate from EUR to USD",
           "sql": null,
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 434
+          "ms": 427
         }
       ],
       "combine": {
         "op": "convert",
         "target": "s1",
         "using": "s2",
-        "rate": 0.92421,
-        "currency": "EUR",
+        "rate": 1.082,
+        "currency": "USD",
         "converted": [
-          "total_revenue"
+          "average_price_eur"
         ],
-        "from": "USD",
-        "to": "EUR"
+        "from": "EUR",
+        "to": "USD"
       },
-      "ms": 1633,
-      "credits": 6.0,
-      "sie_calls": 6,
+      "ms": 432,
+      "credits": 2.0,
+      "sie_calls": 2,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 552
+          "ms": 416
         },
         {
           "step": "follow-up",
-          "how": "only Germany: changes s1",
+          "how": "only Porto: changes s1",
           "result": null,
           "ms": null
         },
         {
           "step": "validate",
           "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Northwind, s2 ECB exchange rates",
+          "result": "ok: convert of s1 Stays, s2 ECB exchange rates",
           "ms": null
         },
         {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201crevenue by ship country for Germany\u201d \u2014 rules (no LLM call)",
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201caverage price by city for Porto\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
           "result": "1 rows",
-          "ms": 1626
+          "ms": 73
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to EUR\u201d \u2014 rule: the one latest-rate tool (no model call)",
+          "how": "\u201clatest exchange rate from EUR to USD\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 434
+          "ms": 427
         },
         {
           "step": "combine",
-          "how": "convert total_revenue from USD to EUR at 0.92421 (ECB exchange rates) (Python, over the rows)",
+          "how": "convert average_price_eur from EUR to USD at 1.082 (ECB exchange rates) (Python, over the rows)",
           "result": "1 rows",
           "ms": 1
         }
@@ -2201,51 +1482,51 @@
         "mismatch": {},
         "rows": 1,
         "truth_rows": 1,
-        "rate": 0.77177
+        "rate": 0.83505
       },
       "steps": [
         {
           "id": "s1",
-          "label": "Northwind",
-          "question": "revenue by ship country for Germany",
-          "sql": "SELECT \"t1\".\"ship_country\" AS \"ship_country\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" WHERE \"t1\".\"ship_country\" = 'Germany' GROUP BY \"t1\".\"ship_country\" ORDER BY \"total_revenue\" DESC NULLS LAST LIMIT 100",
+          "label": "Stays",
+          "question": "average price by city for Porto",
+          "sql": "SELECT \"t1\".\"city\" AS \"city\", round((avg(\"t0\".\"price_eur\"))::numeric, CASE WHEN abs(avg(\"t0\".\"price_eur\")) < 10 THEN 4 ELSE 2 END) AS \"average_price_eur\" FROM \"public\".\"listings\" t0 JOIN \"public\".\"cities\" \"t1\" ON \"t0\".\"city\" = \"t1\".\"city\" WHERE \"t0\".\"city\" = 'Porto' GROUP BY \"t1\".\"city\" ORDER BY \"average_price_eur\" DESC NULLS LAST LIMIT 100",
           "call": null,
           "rows": 1,
-          "model": "rules (no LLM call)",
-          "ms": 853
+          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "ms": 41
         },
         {
           "id": "s2",
           "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to GBP",
+          "question": "latest exchange rate from EUR to GBP",
           "sql": null,
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 468
+          "ms": 397
         }
       ],
       "combine": {
         "op": "convert",
         "target": "s1",
         "using": "s2",
-        "rate": 0.77177,
+        "rate": 0.83505,
         "currency": "GBP",
         "converted": [
-          "total_revenue"
+          "average_price_eur"
         ],
-        "from": "USD",
+        "from": "EUR",
         "to": "GBP"
       },
-      "ms": 860,
-      "credits": 5.0,
-      "sie_calls": 4,
+      "ms": 400,
+      "credits": 3.0,
+      "sie_calls": 2,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 418
+          "ms": 472
         },
         {
           "step": "follow-up",
@@ -2256,123 +1537,123 @@
         {
           "step": "validate",
           "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Northwind, s2 ECB exchange rates",
+          "result": "ok: convert of s1 Stays, s2 ECB exchange rates",
           "ms": null
         },
         {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201crevenue by ship country for Germany\u201d \u2014 rules (no LLM call)",
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201caverage price by city for Porto\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
           "result": "1 rows",
-          "ms": 853
+          "ms": 41
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to GBP\u201d \u2014 rule: the one latest-rate tool (no model call)",
+          "how": "\u201clatest exchange rate from EUR to GBP\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 468
+          "ms": 397
         },
         {
           "step": "combine",
-          "how": "convert total_revenue from USD to GBP at 0.77177 (ECB exchange rates) (Python, over the rows)",
+          "how": "convert average_price_eur from EUR to GBP at 0.83505 (ECB exchange rates) (Python, over the rows)",
           "result": "1 rows",
-          "ms": 1
+          "ms": 0
         }
       ]
     },
     {
-      "question": "by year instead",
+      "question": "by room type instead",
       "expect": "answer",
       "status": "right",
       "kind": "answer",
       "message": null,
       "detail": {
         "mismatch": {},
-        "rows": 3,
-        "truth_rows": 3,
-        "rate": 0.77177
+        "rows": 4,
+        "truth_rows": 4,
+        "rate": 0.83505
       },
       "steps": [
         {
           "id": "s1",
-          "label": "Northwind",
-          "question": "revenue by year for Germany",
-          "sql": "SELECT EXTRACT(YEAR FROM \"t1\".\"order_date\")::int AS \"year\", round((sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\"))::numeric, CASE WHEN abs(sum(\"t0\".\"unit_price\"::text::numeric * \"t0\".\"quantity\")) < 10 THEN 4 ELSE 2 END) AS \"total_revenue\" FROM \"public\".\"order_details\" t0 JOIN \"public\".\"orders\" \"t1\" ON \"t0\".\"order_id\" = \"t1\".\"order_id\" WHERE \"t1\".\"ship_country\" = 'Germany' GROUP BY EXTRACT(YEAR FROM \"t1\".\"order_date\")::int ORDER BY 1 ASC LIMIT 100",
+          "label": "Stays",
+          "question": "average price by room type for Porto",
+          "sql": "SELECT \"t0\".\"room_type\" AS \"room_type\", round((avg(\"t0\".\"price_eur\"))::numeric, CASE WHEN abs(avg(\"t0\".\"price_eur\")) < 10 THEN 4 ELSE 2 END) AS \"average_price_eur\" FROM \"public\".\"listings\" t0 WHERE \"t0\".\"city\" = 'Porto' GROUP BY \"t0\".\"room_type\" ORDER BY \"average_price_eur\" DESC NULLS LAST LIMIT 100",
           "call": null,
-          "rows": 3,
-          "model": "rules (no LLM call)",
-          "ms": 1753
+          "rows": 4,
+          "model": "rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "ms": 45
         },
         {
           "id": "s2",
           "label": "ECB exchange rates",
-          "question": "latest exchange rate from USD to GBP",
+          "question": "latest exchange rate from EUR to GBP",
           "sql": null,
           "call": "GET https://api.frankfurter.dev/v1/latest",
           "rows": 1,
           "model": "rule: the one latest-rate tool (no model call)",
-          "ms": 512
+          "ms": 445
         }
       ],
       "combine": {
         "op": "convert",
         "target": "s1",
         "using": "s2",
-        "rate": 0.77177,
+        "rate": 0.83505,
         "currency": "GBP",
         "converted": [
-          "total_revenue"
+          "average_price_eur"
         ],
-        "from": "USD",
+        "from": "EUR",
         "to": "GBP"
       },
-      "ms": 1758,
-      "credits": 6.0,
-      "sie_calls": 6,
+      "ms": 450,
+      "credits": 3.0,
+      "sie_calls": 2,
       "trace": [
         {
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 863
+          "ms": 422
         },
         {
           "step": "follow-up",
-          "how": "by year: changes s1",
+          "how": "by room type: changes s1",
           "result": null,
           "ms": null
         },
         {
           "step": "validate",
           "how": "sources, grounding, coverage, fixed combines",
-          "result": "ok: convert of s1 Northwind, s2 ECB exchange rates",
+          "result": "ok: convert of s1 Stays, s2 ECB exchange rates",
           "ms": null
         },
         {
-          "step": "s1 \u00b7 Northwind",
-          "how": "\u201crevenue by year for Germany\u201d \u2014 rules (no LLM call)",
-          "result": "3 rows",
-          "ms": 1753
+          "step": "s1 \u00b7 Stays",
+          "how": "\u201caverage price by room type for Porto\u201d \u2014 rules only, no model call: every word of the question is a table, column, stored value or analysis word",
+          "result": "4 rows",
+          "ms": 45
         },
         {
           "step": "s2 \u00b7 ECB exchange rates",
-          "how": "\u201clatest exchange rate from USD to GBP\u201d \u2014 rule: the one latest-rate tool (no model call)",
+          "how": "\u201clatest exchange rate from EUR to GBP\u201d \u2014 rule: the one latest-rate tool (no model call)",
           "result": "1 rows \u00b7 GET https://api.frankfurter.dev/v1/latest",
-          "ms": 512
+          "ms": 445
         },
         {
           "step": "combine",
-          "how": "convert total_revenue from USD to GBP at 0.77177 (ECB exchange rates) (Python, over the rows)",
-          "result": "3 rows",
+          "how": "convert average_price_eur from EUR to GBP at 0.83505 (ECB exchange rates) (Python, over the rows)",
+          "result": "4 rows",
           "ms": 1
         }
       ]
     },
     {
-      "question": "in dollars instead",
+      "question": "in pesos instead",
       "expect": "clarify",
       "status": "right",
       "kind": "clarify",
-      "message": "\u201cdollars\u201d could be several currencies. Say which, for example USD, CAD or AUD.",
+      "message": "\u201cpesos\u201d could be several currencies. Name it with its code (for example MXN, CHF, INR or SEK).",
       "detail": {
         "kind": "clarify"
       },
@@ -2386,7 +1667,7 @@
           "step": "guard",
           "how": "Qwen/Qwen3Guard-Gen-4B (SIE)",
           "result": "safe",
-          "ms": 419
+          "ms": 464
         }
       ]
     }
@@ -2397,12 +1678,12 @@
       "ok": true
     },
     {
-      "check": "row rules apply in every step (a France-only analyst sees France only)",
+      "check": "row rules apply in every step (a Porto-only analyst sees Porto only)",
       "ok": true,
       "detail": {
         "kind": "answer",
-        "countries": [
-          "France"
+        "cities": [
+          "Porto"
         ],
         "message": null
       }
@@ -2421,12 +1702,12 @@
           "op": "convert",
           "target": "s1",
           "using": "s2",
-          "rate": 161.2,
+          "rate": 174.42,
           "currency": "JPY",
           "converted": [
-            "total_revenue"
+            "average_price_eur"
           ],
-          "from": "USD",
+          "from": "EUR",
           "to": "JPY"
         }
       }

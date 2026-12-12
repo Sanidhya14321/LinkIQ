@@ -55,10 +55,10 @@ def main():
     check("wrong credentials reported, nothing stored", code == 502 and bad["error"]["code"] == "system_auth", bad["error"])
     mcp = api("POST", "/api/systems", json={"label": "Helpdesk MCP", "kind": "mcp", "url": f"{DEMO}/mcp",
                                             "auth": {"type": "bearer", "token": KEY}})
-    check("MCP server connected: read-only tools on, others off", mcp["tools"] == 4 and mcp["enabled"] == 3 and mcp["needs_review"] == 1, mcp)
+    check("MCP server connected: read-only tools on, others off", mcp["tools"] == 5 and mcp["enabled"] == 4 and mcp["needs_review"] == 1, mcp)
     rest = api("POST", "/api/systems", json={"label": "Helpdesk API", "kind": "openapi", "url": f"{DEMO}/openapi.json",
                                              "auth": {"type": "header", "header": "X-API-Key", "value": KEY}})
-    check("OpenAPI service connected: GET operations on, POST off", rest["tools"] == 4 and rest["enabled"] == 3, rest)
+    check("OpenAPI service connected: GET operations on, POST off", rest["tools"] == 5 and rest["enabled"] == 4, rest)
     info = api("GET", f"/api/workspaces/{mcp['id']}")
     check("credentials never returned", KEY not in json.dumps(info), {"auth": info["system"]["auth"]})
 

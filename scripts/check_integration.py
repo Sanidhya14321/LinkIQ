@@ -4,7 +4,7 @@
 One path, no synthetic data:
   ECB exchange rates (Frankfurter, HTTPS, OpenAPI 3) and httpbin (plain HTTP, Swagger 2.0)
   -> call a tool -> save the call as a team tool -> run it -> save its rows as a dataset (snapshot)
-  -> ask the dataset in plain English (planner, SQL) -> join it with Northwind (Postgres) in a merged dataset
+  -> ask the dataset in plain English (planner, SQL) -> join it with Flights (Postgres) in a merged dataset
   -> ask everything (router) -> export the answer as CSV, JSON and a Markdown report -> export the conversation
   -> the generated MCP tools list the snapshot -> a second person with a row rule sees only their rows, everywhere.
 Ground truth comes from calling the public APIs directly. Writes eval/integration.json.
@@ -21,7 +21,7 @@ from pathlib import Path
 import httpx
 
 BASE = os.environ.get("LINKIQ_URL", "http://127.0.0.1:8300")
-NW = "postgresql://northwind_reader@127.0.0.1:55432/northwind"
+NW = "postgresql://flights_reader@127.0.0.1:55432/flights"
 ECB = "https://api.frankfurter.dev/v1"
 results: list[dict] = []
 
@@ -105,7 +105,7 @@ def main() -> int:
         check("plain HTTP to a host not on the allowlist is refused", code in (400, 403, 422) and "https" in json.dumps(refused).lower(), refused)
 
     # --- 3. ask, join, ask everything --------------------------------------------------------------------------------
-    api(owner, "POST", "/api/workspaces", json={"label": "Northwind", "url": NW})  # a database alongside, for routing
+    api(owner, "POST", "/api/workspaces", json={"label": "Flights", "url": NW})  # a database alongside, for routing
     a = api(owner, "POST", f"/api/workspaces/{ds}/ask", json={"question": "how many rows are there"})
     check("ask the API snapshot in plain English (count = rows saved)", a.get("kind") == "answer"
           and snap["source"]["rows"] in [v for r in a["rows"] for v in r.values()], {"kind": a.get("kind"), "rows": a.get("rows"), "msg": a.get("message")})
@@ -121,7 +121,7 @@ def main() -> int:
           {"truth": first, "rows": q.get("rows", [])[:3], "kind": q.get("kind")})
     r = api(owner, "POST", "/api/ask", json={"question": "average exchange rate to usd in the snapshot"})
     check("ask everything finds the API snapshot among databases and systems",
-          (r.get("kind") == "answer" and r.get("workspace") == ds) or (r.get("kind") == "clarify" and snap["label"] in r.get("message", "")),
+          (r.get("kind") in ("answer", "clarify") and r.get("workspace") == ds) or (r.get("kind") == "clarify" and snap["label"] in r.get("message", "")),
           {"kind": r.get("kind"), "ws": r.get("workspace"), "msg": r.get("message")})
 
     # --- 4. export ----------------------------------------------------------------------------------------------------

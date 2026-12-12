@@ -23,11 +23,11 @@
    "check": "MCP server connected: read-only tools on, others off",
    "ok": true,
    "evidence": {
-    "id": "helpdesk_mcp",
+    "id": "helpdesk_mcp_2",
     "label": "Helpdesk MCP",
     "kind": "system",
-    "tools": 4,
-    "enabled": 3,
+    "tools": 5,
+    "enabled": 4,
     "needs_review": 1
    }
   },
@@ -35,11 +35,11 @@
    "check": "OpenAPI service connected: GET operations on, POST off",
    "ok": true,
    "evidence": {
-    "id": "helpdesk_api",
+    "id": "helpdesk_api_2",
     "label": "Helpdesk API",
     "kind": "system",
-    "tools": 4,
-    "enabled": 3,
+    "tools": 5,
+    "enabled": 4,
     "needs_review": 1
    }
   },
@@ -57,7 +57,13 @@
     "ids": [
      101,
      102,
-     105
+     104,
+     109,
+     112,
+     113,
+     115,
+     117,
+     119
     ]
    }
   },
@@ -80,7 +86,13 @@
     "ids": [
      101,
      102,
-     105
+     104,
+     109,
+     112,
+     113,
+     115,
+     117,
+     119
     ]
    }
   },
@@ -134,15 +146,15 @@
    "evidence": [
     {
      "status": "closed",
-     "tickets": 2
+     "tickets": 7
     },
     {
      "status": "in progress",
-     "tickets": 1
+     "tickets": 4
     },
     {
      "status": "open",
-     "tickets": 3
+     "tickets": 9
     }
    ]
   },
@@ -151,11 +163,13 @@
    "ok": true,
    "evidence": {
     "id": 106,
-    "subject": "Feature request: dark mode",
+    "subject": "Host cancelled two days before check-in",
     "status": "closed",
-    "priority": "low",
-    "team": "product",
-    "notes": "Shipped."
+    "priority": "high",
+    "team": "stays",
+    "city": "Barcelona",
+    "airport": "BCN",
+    "notes": "Looking for a similar listing in Eixample."
    }
   },
   {

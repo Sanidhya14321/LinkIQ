@@ -3,74 +3,76 @@
  "total": 15,
  "checks": [
   {
-   "check": "notes is a masked column",
+   "check": "notes is a masked column, customer_email withheld",
    "ok": true,
    "evidence": {
-    "public.tickets": [
-     "notes"
-    ]
+    "masked": {
+     "ds_support_tickets_ba4a.support_tickets_ba4a": [
+      "notes"
+     ]
+    },
+    "withheld": {
+     "ds_support_tickets_ba4a.support_tickets_ba4a": [
+      "customer_email"
+     ]
+    }
    }
   },
   {
    "check": "CSV export masks emails and phones inside notes",
    "ok": true,
    "evidence": {
-    "bytes": 3817,
-    "masked_spans": 3
+    "bytes": 2441,
+    "masked_spans": 4
    }
   },
   {
    "check": "value lookup (MCP match_values) skips masked columns",
    "ok": true,
    "evidence": [
-    "cat=login",
-    "cat=shipping",
-    "cat=billing",
-    "ctry=USA"
+    "team=accounts",
+    "status=open",
+    "subject=Feature request: price alerts for Porto",
+    "status=in progress"
    ]
   },
   {
    "check": "masked values aren't stored in LinkIQ's own store",
    "ok": true,
    "evidence": {
-    "meta_bytes": 1184
+    "meta_bytes": 2593
    }
   },
   {
    "check": "dataset copies carry masked notes, not the raw ones",
    "ok": true,
    "evidence": {
-    "rows": 50,
-    "sample": "Package arrived late, [person] unhappy"
+    "rows": 20,
+    "sample": "[person] asked to be called on [phone number] about the refund."
    }
   },
   {
    "check": "ML scaling fitted on train rows (train mean 0, sd 1)",
    "ok": true,
    "evidence": {
-    "train_mean": -0.0,
+    "train_mean": 0.0,
     "train_sd": 1.0,
-    "train": 42,
-    "test": 8
+    "train": 1606,
+    "test": 394
    }
   },
   {
    "check": "Python recipe reproduces the train-fitted values",
    "ok": true,
    "evidence": {
-    "lines": 29
+    "lines": 21
    }
   },
   {
    "check": "search index has one entry per row (primary-key identity)",
    "ok": true,
    "evidence": {
-    "state": "ready",
-    "rows": 50,
-    "encoded": 50,
-    "removed": 0,
-    "seconds": 3.9,
-    "sparse": true
+    "state": "not built"
    }
   },
   {
@@ -94,8 +96,8 @@
    "check": "link + invited email joins the workspace",
    "ok": true,
    "evidence": {
-    "workspace": "tickets",
-    "label": "Tickets",
+    "workspace": "support_tickets_ba4a",
+    "label": "Support tickets ba4a",
     "role": "analyst"
    }
   },
@@ -123,7 +125,7 @@
    "check": "health answers while a slow connect is running",
    "ok": true,
    "evidence": {
-    "health_ms": 6,
+    "health_ms": 11,
     "slow_connect_s": 8.0,
     "slow_status": 422
    }

@@ -1,5 +1,5 @@
 {
-  "when": "2026-12-11 06:18",
+  "when": "2026-12-12 16:46",
   "passed": 21,
   "total": 21,
   "checks": [
@@ -7,7 +7,7 @@
       "check": "HTTPS: connect ECB exchange rates (OpenAPI 3)",
       "ok": true,
       "detail": {
-        "id": "ecb_rates_6",
+        "id": "ecb_rates_2",
         "label": "ECB rates",
         "kind": "system",
         "tools": 5,
@@ -20,22 +20,22 @@
       "ok": true,
       "detail": {
         "truth": {
-          "CHF": 0.9324,
-          "GBP": 0.83418,
-          "INR": 100.7088,
-          "JPY": 174.98,
-          "USD": 1.0855
+          "CHF": 0.9297,
+          "GBP": 0.83505,
+          "INR": 100.004,
+          "JPY": 174.42,
+          "USD": 1.082
         },
         "rows": [
           {
             "amount": 1.0,
             "base": "EUR",
-            "date": "2026-12-10",
-            "rates.CHF": 0.9324,
-            "rates.GBP": 0.83418,
-            "rates.INR": 100.7088,
-            "rates.JPY": 174.98,
-            "rates.USD": 1.0855
+            "date": "2026-12-11",
+            "rates.CHF": 0.9297,
+            "rates.GBP": 0.83505,
+            "rates.INR": 100.004,
+            "rates.JPY": 174.42,
+            "rates.USD": 1.082
           }
         ],
         "cols": [
@@ -58,12 +58,12 @@
           {
             "amount": 1.0,
             "base": "EUR",
-            "date": "2026-12-10",
-            "rates.CHF": 0.9324,
-            "rates.GBP": 0.83418,
-            "rates.INR": 100.7088,
-            "rates.JPY": 174.98,
-            "rates.USD": 1.0855
+            "date": "2026-12-11",
+            "rates.CHF": 0.9297,
+            "rates.GBP": 0.83505,
+            "rates.INR": 100.004,
+            "rates.JPY": 174.42,
+            "rates.USD": 1.082
           }
         ]
       }
@@ -84,7 +84,7 @@
       "detail": {
         "rows": 64,
         "days": 64,
-        "ws": "ecb_q1_e1f1"
+        "ws": "ecb_q1_c67e"
       }
     },
     {
@@ -92,14 +92,15 @@
       "ok": true,
       "detail": {
         "kind": "dataset",
-        "label": "ECB Q1 e1f1",
+        "label": "ECB Q1 c67e",
         "tables": [
           {
-            "table": "ds_ecb_q1_e1f1.ecb_q1_e1f1",
+            "table": "ds_ecb_q1_c67e.ecb_q1_c67e",
             "rows": 64,
+            "view": false,
             "columns": [
               {
-                "name": "ecb_q1_e1f1_id",
+                "name": "ecb_q1_c67e_id",
                 "type": "bigint",
                 "withheld": false,
                 "masked": false
@@ -155,7 +156,7 @@
       "check": "plain HTTP: connect httpbin.org over http:// (Swagger 2.0 converted; host on the admin allowlist)",
       "ok": true,
       "detail": {
-        "id": "httpbin_4",
+        "id": "httpbin_2",
         "label": "httpbin",
         "kind": "system",
         "tools": 73,
@@ -240,8 +241,8 @@
       "ok": true,
       "detail": {
         "kind": "clarify",
-        "ws": null,
-        "msg": "Which source should answer this? It could be ECB Q1 e1f1 or ECB rates or httpbin."
+        "ws": "ecb_q1_c67e",
+        "msg": "What counts as an exchange? \u201cexchange\u201d (and \u201crate\u201d, \u201csnapshot\u201d) isn't a column or a value here, so I won't guess. Reply with a definition, for example \u201cexchange = date > 100\u201d, and I'll answer with it and offer to save it to the glossary."
       }
     },
     {
@@ -274,18 +275,21 @@
         "masked",
         "scope",
         "capped",
-        "created"
+        "created",
+        "steps",
+        "combine",
+        "combines"
       ]
     },
     {
       "check": "export Markdown report (table, SQL, source)",
       "ok": true,
-      "detail": "# how many rows are there\n\n| count |\n|---|\n| 64 |\n\n**Source:** ECB Q1 e1f1 (ds_ecb_q1_e1f1.ecb_q1_e1f1)\n\n```sql\nSELECT count(*) AS \"count\" FROM \"ds_ecb_q1_e1f1\".\"ecb_q1_e1f1\" t0 ORDER BY \"count\" DESC NULLS LAST LIMIT 1000\n```\n\n_Read-only. Personal columns withheld; personal details inside text maske"
+      "detail": "# how many rows are there\n\n| count |\n|---|\n| 64 |\n\n**Source:** ECB Q1 c67e (ds_ecb_q1_c67e.ecb_q1_c67e)\n\n```sql\nSELECT count(*) AS \"count\" FROM \"ds_ecb_q1_c67e\".\"ecb_q1_c67e\" t0 ORDER BY \"count\" DESC NULLS LAST LIMIT 1000\n```\n\n_Read-only. Personal columns withheld; personal details inside text maske"
     },
     {
       "check": "export a whole conversation as a report",
       "ok": true,
-      "detail": "# how many rows are there\n\n## how many rows are there\n\n| count |\n|---|\n| 64 |\n\n**Source:** ECB Q1 e1f1 (ds_ecb_q1_e1f1.ecb_q1_e1f1)\n\n```sql\nSELECT count(*) AS \"count\" FROM \"ds_ecb_q1_e1f1\".\"ecb_q1_e1f"
+      "detail": "# how many rows are there\n\n## how many rows are there\n\n| count |\n|---|\n| 64 |\n\n**Source:** ECB Q1 c67e (ds_ecb_q1_c67e.ecb_q1_c67e)\n\n```sql\nSELECT count(*) AS \"count\" FROM \"ds_ecb_q1_c67e\".\"ecb_q1_c67"
     },
     {
       "check": "someone else can't export your answer",
@@ -296,12 +300,17 @@
       "check": "generated MCP tools include the snapshot table, the saved API call and the live API tools",
       "ok": true,
       "detail": [
-        "ecb_q1_e1f1_ecb_q1_e1f1",
+        "ecb_q1_c67e_ecb_q1_c67e",
         "ecb_rates_get_latest",
         "ecb_rates_get_date",
         "ecb_rates_get_start_date",
         "ecb_rates_get_start_date_end_date",
         "ecb_rates_get_currencies",
+        "flights_airlines",
+        "flights_airports",
+        "flights_countries",
+        "flights_regions",
+        "flights_routes",
         "httpbin_get_absolute_redirect_n",
         "httpbin_get_anything",
         "httpbin_get_anything_anything",
@@ -310,18 +319,13 @@
         "httpbin_get_bearer",
         "httpbin_get_brotli",
         "httpbin_get_bytes_n",
-        "httpbin_get_cache",
-        "httpbin_get_cache_value",
-        "httpbin_get_cookies",
-        "httpbin_get_cookies_delete",
-        "httpbin_get_cookies_set",
-        "httpbin_get_cookies_set_name_value"
+        "httpbin_get_cache"
       ]
     },
     {
       "check": "export over a personal token (what the MCP export_answer tool calls)",
       "ok": true,
-      "detail": "# how many rows are there\n\n| count |\n|---|\n| 64 |\n\n**Source:** ECB Q1 e1f1 (ds_ecb_q1_e1f1.ecb_q1_e1f1)\n\n```sql\nSELECT count(*) AS \"count\" FROM \"ds_ecb_q1_e1f1\".\"ecb_q1_e1f1\" t0 ORDER BY \"count\" DESC "
+      "detail": "# how many rows are there\n\n| count |\n|---|\n| 64 |\n\n**Source:** ECB Q1 c67e (ds_ecb_q1_c67e.ecb_q1_c67e)\n\n```sql\nSELECT count(*) AS \"count\" FROM \"ds_ecb_q1_c67e\".\"ecb_q1_c67e\" t0 ORDER BY \"count\" DESC "
     }
   ]
 }

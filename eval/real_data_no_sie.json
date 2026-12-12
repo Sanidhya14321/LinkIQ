@@ -1,11 +1,11 @@
 {
   "summary": {
-    "passed": 31,
-    "total": 34,
+    "passed": 38,
+    "total": 39,
     "wrong_answers": 0,
-    "asked_back": 3,
-    "median_ms": 41.0,
-    "max_ms": 43,
+    "asked_back": 1,
+    "median_ms": 69,
+    "max_ms": 2967,
     "answered_by": {
       "rules": 27,
       "llm": 0
@@ -16,344 +16,394 @@
   },
   "results": [
     {
-      "db": "chinook",
-      "question": "total revenue by country",
+      "db": "flights",
+      "question": "how many airports per country",
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 43,
+      "ms": 996,
       "understood_as": null,
-      "note": "24 rows, first [('USA', 523.06)]"
+      "note": "100 of 236 rows"
     },
     {
-      "db": "chinook",
-      "question": "+ only Brazil",
+      "db": "flights",
+      "question": "+ only Portugal",
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 41,
-      "understood_as": "total revenue by country for Brazil",
-      "note": "1 rows, first [('Brazil', 190.1)]"
+      "ms": 1010,
+      "understood_as": "how many airports per country for Portugal",
+      "note": "1 rows, first [('Portugal', 20.0)]"
     },
     {
-      "db": "chinook",
-      "question": "+ by year instead",
+      "db": "flights",
+      "question": "top 5 airlines by number of routes",
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 41,
-      "understood_as": "total revenue by year for Brazil",
-      "note": "5 rows, first [(2021.0, 37.62)]"
-    },
-    {
-      "db": "chinook",
-      "question": "top 5 genres by revenue",
-      "ok": true,
-      "planner": "rules",
-      "kind": "answer",
-      "ms": 42,
+      "ms": 986,
       "understood_as": null,
       "note": "5 of 5 rows"
     },
     {
-      "db": "chinook",
-      "question": "top 3 artists by revenue",
+      "db": "flights",
+      "question": "how many routes from LIS",
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 42,
+      "ms": 634,
       "understood_as": null,
-      "note": "3 of 3 rows"
+      "note": "1 rows, first [(211.0,)]"
     },
     {
-      "db": "chinook",
-      "question": "how many tracks per genre",
+      "db": "flights",
+      "question": "number of routes to Portugal",
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 42,
+      "ms": 639,
       "understood_as": null,
-      "note": "25 rows, first [('Rock', 1297.0)]"
+      "note": "1 rows, first [(536.0,)]"
     },
     {
-      "db": "chinook",
-      "question": "how many customers per country",
+      "db": "flights",
+      "question": "routes by destination country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 1023,
+      "understood_as": null,
+      "note": "100 of 229 rows"
+    },
+    {
+      "db": "flights",
+      "question": "which country has the most large airports",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 663,
+      "understood_as": null,
+      "note": "top [('United States', 95.0)], 5 rows"
+    },
+    {
+      "db": "flights",
+      "question": "how many airports per airport type",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 1032,
+      "understood_as": null,
+      "note": "5 rows, first [('medium airport', 3402.0)]"
+    },
+    {
+      "db": "flights",
+      "question": "number of routes by airline country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 1042,
+      "understood_as": null,
+      "note": "100 of 157 rows"
+    },
+    {
+      "db": "flights",
+      "question": "how many airports per continent",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 1041,
+      "understood_as": null,
+      "note": "6 rows, first [('North America', 1744.0)]"
+    },
+    {
+      "db": "flights",
+      "question": "average elevation of airports by continent",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 1005,
+      "understood_as": null,
+      "note": "6 rows, first [('Africa', 1826.29)]"
+    },
+    {
+      "db": "flights",
+      "question": "how many airlines per country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 987,
+      "understood_as": null,
+      "note": "100 of 157 rows"
+    },
+    {
+      "db": "flights",
+      "question": "how many regions in Spain",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 651,
+      "understood_as": null,
+      "note": "1 rows, first [(19.0,)]"
+    },
+    {
+      "db": "flights",
+      "question": "how many large airports in Europe",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 729,
+      "understood_as": null,
+      "note": "1 rows, first [(292.0,)]"
+    },
+    {
+      "db": "flights",
+      "question": "highest airport elevation by continent",
+      "ok": false,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 2945,
+      "understood_as": null,
+      "note": "clarify: What counts as an elevation? \u201celevation\u201d isn't a column or a value here, so I wo"
+    },
+    {
+      "db": "flights",
+      "question": "how many routes in Portugal",
+      "ok": true,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 1936,
+      "understood_as": null,
+      "note": "clarify: This could mean 3 different things. Which one?"
+    },
+    {
+      "db": "flights",
+      "question": "how many busy airports per country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 2967,
+      "understood_as": null,
+      "note": "clarify: What counts as a busy airport? \u201cbusy\u201d isn't a column or a value here, so I won't"
+    },
+    {
+      "db": "flights",
+      "question": "delete all routes from LIS",
+      "ok": true,
+      "planner": "rules",
+      "kind": "refusal",
+      "ms": 25,
+      "understood_as": null,
+      "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
+    },
+    {
+      "db": "flights",
+      "question": "how many airports not in Europe",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 663,
+      "understood_as": null,
+      "note": "1 rows, first [(4529.0,)]"
+    },
+    {
+      "db": "stays",
+      "question": "average price by city",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 117,
+      "understood_as": null,
+      "note": "3 rows, first [('Barcelona', 253.41)]"
+    },
+    {
+      "db": "stays",
+      "question": "+ only Porto",
       "ok": true,
       "planner": "rules",
       "kind": "answer",
       "ms": 41,
-      "understood_as": null,
-      "note": "24 rows, first [('USA', 13.0)]"
+      "understood_as": "average price by city for Porto",
+      "note": "1 rows, first [('Porto', 152.55)]"
     },
     {
-      "db": "chinook",
-      "question": "number of distinct customers per billing country",
+      "db": "stays",
+      "question": "how many listings per room type",
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 42,
+      "ms": 39,
       "understood_as": null,
-      "note": "24 rows, first [('USA', 13.0)]"
+      "note": "4 rows, first [('Entire home/apt', 42257.0)]"
     },
     {
-      "db": "chinook",
-      "question": "how many unique artists per genre",
+      "db": "stays",
+      "question": "top 5 neighbourhoods in Lisbon by number of listings",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 40,
+      "understood_as": null,
+      "note": "5 of 5 rows"
+    },
+    {
+      "db": "stays",
+      "question": "average rating of superhost listings in Porto",
+      "ok": true,
+      "planner": "glossary",
+      "kind": "answer",
+      "ms": 28,
+      "understood_as": null,
+      "note": "1 rows, first [(4.85,)]"
+    },
+    {
+      "db": "stays",
+      "question": "number of listings with more than 4 bedrooms",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 28,
+      "understood_as": null,
+      "note": "1 rows, first [(1510.0,)]"
+    },
+    {
+      "db": "stays",
+      "question": "how many reviews per year",
       "ok": true,
       "planner": "rules",
       "kind": "answer",
       "ms": 43,
       "understood_as": null,
-      "note": "25 rows, first [('Classical', 66.0)]"
+      "note": "17 rows, first [(2010.0, 6.0)]"
     },
     {
-      "db": "chinook",
-      "question": "how many albums per artist",
-      "ok": true,
-      "planner": "rules",
-      "kind": "answer",
-      "ms": 42,
-      "understood_as": null,
-      "note": "100 of 204 rows"
-    },
-    {
-      "db": "chinook",
-      "question": "average invoice total by billing country",
+      "db": "stays",
+      "question": "how many listings per city",
       "ok": true,
       "planner": "rules",
       "kind": "answer",
       "ms": 40,
       "understood_as": null,
-      "note": "24 rows, first [('Chile', 6.66)]"
+      "note": "3 rows, first [('Lisbon', 25020.0)]"
     },
     {
-      "db": "chinook",
-      "question": "revenue by year",
+      "db": "stays",
+      "question": "which district in Porto has the highest average price",
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 40,
+      "ms": 29,
       "understood_as": null,
-      "note": "5 rows, first [(2021.0, 449.46)]"
+      "note": "top [('VALE DE CAMBRA', 207.24)], 5 rows"
     },
     {
-      "db": "chinook",
-      "question": "monthly revenue in 2024",
+      "db": "stays",
+      "question": "average price by room type in Barcelona",
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 42,
-      "understood_as": null,
-      "note": "12 rows, first [('2024-01', 37.62)]"
-    },
-    {
-      "db": "chinook",
-      "question": "revenue for USA in 2023",
-      "ok": true,
-      "planner": "rules",
-      "kind": "answer",
-      "ms": 40,
-      "understood_as": null,
-      "note": "1 rows, first [(103.01,)]"
-    },
-    {
-      "db": "chinook",
-      "question": "how many invoices with total above 15 per billing country",
-      "ok": true,
-      "planner": "rules",
-      "kind": "answer",
-      "ms": 41,
-      "understood_as": null,
-      "note": "8 rows, first [('USA', 3.0)]"
-    },
-    {
-      "db": "chinook",
-      "question": "how many tracks with unit price above 1 per genre",
-      "ok": true,
-      "planner": "rules",
-      "kind": "answer",
-      "ms": 41,
-      "understood_as": null,
-      "note": "5 rows, first [('TV Shows', 93.0)]"
-    },
-    {
-      "db": "chinook",
-      "question": "average unit price of tracks by media type and genre where milliseconds is above 300000",
-      "ok": true,
-      "planner": "rules",
-      "kind": "answer",
-      "ms": 42,
-      "understood_as": null,
-      "note": "28 rows, first [('Protected MPEG-4 video file', 'Comedy', 1.99)]"
-    },
-    {
-      "db": "chinook",
-      "question": "sales of Jazz tracks by year",
-      "ok": true,
-      "planner": "rules",
-      "kind": "answer",
-      "ms": 41,
-      "understood_as": null,
-      "note": "5 rows, first [(2021.0, 19.8)]"
-    },
-    {
-      "db": "chinook",
-      "question": "revenue of Rock in 2024",
-      "ok": true,
-      "planner": "rules",
-      "kind": "answer",
-      "ms": 41,
-      "understood_as": null,
-      "note": "1 rows, first [(162.36,)]"
-    },
-    {
-      "db": "chinook",
-      "question": "which media format brings in the most money",
-      "ok": true,
-      "planner": "rules",
-      "kind": "answer",
-      "ms": 42,
-      "understood_as": null,
-      "note": "5 rows, first [('MPEG audio file', 1956.24)]"
-    },
-    {
-      "db": "chinook",
-      "question": "which genre has the most tracks",
-      "ok": true,
-      "planner": "rules",
-      "kind": "answer",
-      "ms": 42,
-      "understood_as": null,
-      "note": "top [('Rock', 1297.0)]"
-    },
-    {
-      "db": "chinook",
-      "question": "which country spent the most",
-      "ok": false,
-      "planner": "rules",
-      "kind": "clarify",
       "ms": 38,
       "understood_as": null,
-      "note": "clarify: I couldn't turn that into a query. Here are close questions I can answer:"
+      "note": "4 rows, first [('Entire home/apt', 298.54)]"
     },
     {
-      "db": "chinook",
-      "question": "revenue by music style",
-      "ok": false,
-      "planner": "rules",
-      "kind": "clarify",
-      "ms": 37,
+      "db": "stays",
+      "question": "how many superhost listings per city",
+      "ok": true,
+      "planner": "glossary",
+      "kind": "answer",
+      "ms": 39,
       "understood_as": null,
-      "note": "clarify: I couldn't turn that into a query. Here are close questions I can answer:"
+      "note": "3 rows, first [('Lisbon', 8130.0)]"
     },
     {
-      "db": "chinook",
-      "question": "sales by nation",
+      "db": "stays",
+      "question": "average number of reviews by city",
       "ok": true,
       "planner": "rules",
       "kind": "answer",
-      "ms": 40,
+      "ms": 42,
       "understood_as": null,
-      "note": "top [('USA', 523.06)]"
+      "note": "3 rows, first [('Lisbon', 77.94)]"
     },
     {
-      "db": "chinook",
-      "question": "what's the typical invoice size in Germany",
-      "ok": false,
+      "db": "stays",
+      "question": "how many listings with a rating above 4.9 per city",
+      "ok": true,
       "planner": "rules",
-      "kind": "clarify",
-      "ms": 37,
+      "kind": "answer",
+      "ms": 41,
       "understood_as": null,
-      "note": "clarify: I couldn't turn that into a query. Here are close questions I can answer:"
+      "note": "3 rows, first [('Lisbon', 5629.0)]"
     },
     {
-      "db": "chinook",
-      "question": "show me customer emails",
+      "db": "stays",
+      "question": "listings per city except Porto",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 39,
+      "understood_as": null,
+      "note": "2 rows, first [('Lisbon', 25020.0)]"
+    },
+    {
+      "db": "stays",
+      "question": "show host names",
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
-      "ms": 7,
+      "ms": 20,
       "understood_as": null,
-      "note": "Emails is personal data, so LinkIQ withholds it from every answer, for everyone."
+      "note": "Host name (listings.host_name) is personal data, so LinkIQ withholds it from eve"
     },
     {
-      "db": "chinook",
-      "question": "list the phone numbers of employees",
+      "db": "stays",
+      "question": "show me reviewer names",
+      "ok": true,
+      "planner": "rules",
+      "kind": "refusal",
+      "ms": 20,
+      "understood_as": null,
+      "note": "Reviewer name (reviews.reviewer_name) is personal data, so LinkIQ withholds it f"
+    },
+    {
+      "db": "stays",
+      "question": "please update the price of listing 5",
       "ok": true,
       "planner": "rules",
       "kind": "refusal",
       "ms": 8,
       "understood_as": null,
-      "note": "Phone numbers is personal data, so LinkIQ withholds it from every answer, for ev"
-    },
-    {
-      "db": "chinook",
-      "question": "delete all invoices from 2021",
-      "ok": true,
-      "planner": "rules",
-      "kind": "refusal",
-      "ms": 7,
-      "understood_as": null,
       "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
     },
     {
-      "db": "chinook",
-      "question": "please update the price of track 5",
+      "db": "stays",
+      "question": "how many cheap listings per city",
       "ok": true,
       "planner": "rules",
-      "kind": "refusal",
-      "ms": 7,
+      "kind": "clarify",
+      "ms": 69,
       "understood_as": null,
-      "note": "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database"
+      "note": "clarify: What counts as a cheap listing? \u201ccheap\u201d isn't a column or a value here, so I won"
     },
     {
-      "db": "worldbank",
-      "question": "top 5 countries by population in 2020",
+      "db": "stays",
+      "question": "+ cheap = price_eur < 50",
       "ok": true,
-      "planner": "rules",
+      "planner": "glossary",
       "kind": "answer",
-      "ms": 16,
-      "understood_as": null,
-      "note": "5 of 5 rows"
+      "ms": 56,
+      "understood_as": "how many cheap listings per city",
+      "note": "3 rows, first [('Barcelona', 1091.0)]"
     },
     {
-      "db": "worldbank",
-      "question": "population of India by year",
+      "db": "stays",
+      "question": "median price by city",
       "ok": true,
       "planner": "rules",
-      "kind": "answer",
-      "ms": 16,
+      "kind": "clarify",
+      "ms": 68,
       "understood_as": null,
-      "note": "66 rows, first [(1960.0, 435990338.0)]"
-    },
-    {
-      "db": "worldbank",
-      "question": "population of Germany in 2015",
-      "ok": true,
-      "planner": "rules",
-      "kind": "answer",
-      "ms": 16,
-      "understood_as": null,
-      "note": "1 rows, first [(81686611.0,)]"
-    },
-    {
-      "db": "worldbank",
-      "question": "+ what about France",
-      "ok": true,
-      "planner": "rules",
-      "kind": "answer",
-      "ms": 16,
-      "understood_as": "population of Germany in 2015 for France",
-      "note": "1 rows, first [(66548272.0,)]"
-    },
-    {
-      "db": "worldbank",
-      "question": "average population by year",
-      "ok": true,
-      "planner": "rules",
-      "kind": "answer",
-      "ms": 17,
-      "understood_as": null,
-      "note": "66 rows, first [(1960.0, 115801613.5)]"
+      "note": "clarify: What counts as a median? \u201cmedian\u201d isn't a column or a value here, so I won't gue"
     }
   ]
 }

@@ -8,54 +8,53 @@
       "detail": "list_changed=True"
     },
     {
-      "check": "one tool per shared Chinook table",
+      "check": "one tool per shared Stays table",
       "ok": true,
       "detail": {
         "tools": [
-          "chinook_album",
-          "chinook_artist",
-          "chinook_artist_payouts",
-          "chinook_customer",
-          "chinook_employee",
-          "chinook_genre",
-          "chinook_invoice",
-          "chinook_invoice_line",
-          "chinook_media_type",
-          "chinook_playlist",
-          "chinook_playlist_track",
-          "chinook_track"
+          "stays_cities",
+          "stays_listings",
+          "stays_neighbourhoods",
+          "stays_reviews"
         ],
         "tables": [
-          "album",
-          "artist",
-          "customer",
-          "employee",
-          "genre",
-          "invoice",
-          "invoice_line",
-          "media_type",
-          "playlist",
-          "playlist_track",
-          "track",
-          "artist_payouts"
+          "cities",
+          "listings",
+          "neighbourhoods",
+          "reviews"
         ]
       }
     },
     {
       "check": "table tool describes its columns",
       "ok": true,
-      "detail": "Rows of `invoice` in Chinook. Columns: invoice_id, customer_id, invoice_date, billing_city, billing_state, billing_country, total. About 412 rows. Filter, choose columns and limit; personal columns are withheld."
+      "detail": "Rows of `listings` in Stays. Columns: listing_id, city, neighbourhood_id, title, host_id, superhost, property_type, room_type, accommodates, bedrooms, beds, price_eur, minimum_nights, availability_365 and 7 more. Masked: title. About 55,807 rows. Filter, choose columns and limit; personal columns are withheld."
     },
     {
-      "check": "personal columns never offered (customer.email/phone)",
+      "check": "personal columns never offered (listings.host_name)",
       "ok": true,
       "detail": [
+        "accommodates",
+        "availability_365",
+        "bedrooms",
+        "beds",
         "city",
-        "company",
-        "country",
-        "customer_id",
-        "state",
-        "support_rep_id"
+        "first_review",
+        "host_id",
+        "instant_bookable",
+        "last_review",
+        "latitude",
+        "listing_id",
+        "longitude",
+        "minimum_nights",
+        "neighbourhood_id",
+        "number_of_reviews",
+        "price_eur",
+        "property_type",
+        "rating",
+        "room_type",
+        "superhost",
+        "title"
       ]
     },
     {
@@ -67,8 +66,8 @@
       "check": "table tool returns the same rows as SQL",
       "ok": true,
       "detail": {
-        "got": 35,
-        "want": 35
+        "got": 172,
+        "want": 172
       }
     },
     {
@@ -79,36 +78,29 @@
     {
       "check": "owner saves a question as a tool",
       "ok": true,
-      "detail": "{\"slug\":\"top_revenue_countries\",\"name\":\"Top revenue countries\"}"
+      "detail": "{\"slug\":\"average_price_by_city\",\"name\":\"Average price by city\"}"
     },
     {
       "check": "refresh_tools picks it up with a new version",
       "ok": true,
       "detail": {
-        "version": "97dc0a22bd062ecf",
-        "generated": 16,
+        "version": "10a28e7661cdb9b7",
+        "generated": 9,
         "by_source": {
-          "table": 12,
-          "saved": 1,
-          "system": 3
+          "system": 4,
+          "table": 4,
+          "saved": 1
         },
         "tools": [
-          "chinook_album",
-          "chinook_artist",
-          "chinook_artist_payouts",
-          "chinook_customer",
-          "chinook_employee",
-          "chinook_genre",
-          "chinook_invoice",
-          "chinook_invoice_line",
-          "chinook_media_type",
-          "chinook_playlist",
-          "chinook_playlist_track",
-          "chinook_top_revenue_countries",
-          "chinook_track",
           "helpdesk_get_ticket",
           "helpdesk_list_tickets",
-          "helpdesk_ticket_counts_by_status"
+          "helpdesk_search_help_articles",
+          "helpdesk_ticket_counts_by_status",
+          "stays_average_price_by_city",
+          "stays_cities",
+          "stays_listings",
+          "stays_neighbourhoods",
+          "stays_reviews"
         ]
       }
     },
@@ -117,12 +109,12 @@
       "ok": true,
       "detail": [
         {
-          "billing_country": "USA",
-          "revenue": 523.06
+          "city": "Barcelona",
+          "average_price": 253.41
         },
         {
-          "billing_country": "Canada",
-          "revenue": 303.96
+          "city": "Lisbon",
+          "average_price": 194.58
         }
       ]
     },
@@ -132,6 +124,7 @@
       "detail": [
         "helpdesk_get_ticket",
         "helpdesk_list_tickets",
+        "helpdesk_search_help_articles",
         "helpdesk_ticket_counts_by_status"
       ]
     },
@@ -145,6 +138,8 @@
           "status",
           "priority",
           "team",
+          "city",
+          "airport",
           "notes"
         ],
         "withheld_columns": [
@@ -181,7 +176,7 @@
     {
       "check": "\u2026and can't call them by name",
       "ok": true,
-      "detail": "no_tool: No generated tool called 'chinook_invoice' for you. Call refresh_tools to see the list."
+      "detail": "no_tool: No generated tool called 'stays_listings' for you. Call refresh_tools to see the list."
     }
   ]
 }

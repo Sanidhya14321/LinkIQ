@@ -1,10 +1,11 @@
-"""Every answer checked against hand-written SQL on real data (Chinook, World Bank population).
+"""Every answer checked against hand-written SQL on real data: Wayfare's Flights (OurAirports, OpenFlights) and Stays
+(Inside Airbnb) databases.
 
 Runs the whole service in-process with a throwaway state folder: connect, ask (with follow-ups), and compare the
 answer's rows with an independent query. Reports which planner answered (rules or the small LLM on SIE) and timings,
 and writes eval/real_data.json.
 
-    make check-real                 # needs local Postgres with chinook_reader and worldbank_reader
+    make check-real                 # needs make travel-data (flights_reader and stays_reader in local Postgres)
 """
 from __future__ import annotations
 
@@ -26,62 +27,55 @@ from linkiq.store import Store
 from linkiq.workspaces import Workspaces
 
 PG = os.environ.get("LINKIQ_PG", "postgresql://linkiq@127.0.0.1:55432/")
-CHINOOK = os.environ.get("CHINOOK_URL", "postgresql://chinook_reader@127.0.0.1:55432/chinook")
-WORLDBANK = os.environ.get("WORLDBANK_URL", "postgresql://worldbank_reader@127.0.0.1:55432/worldbank")
+FLIGHTS = os.environ.get("FLIGHTS_URL", "postgresql://flights_reader@127.0.0.1:55432/flights")
+STAYS = os.environ.get("STAYS_URL", "postgresql://stays_reader@127.0.0.1:55432/stays")
+SOURCES = {"flights": ("Flights", FLIGHTS), "stays": ("Stays", STAYS)}
+DEST = "routes r join airports a on a.iata_code=r.destination join countries c on c.code=a.country_code"
 
 # (question, ground-truth SQL, how to compare). Follow-ups ("+ ...") continue the previous question's conversation.
 CASES = {
-    "chinook": [
-        ("total revenue by country", "select billing_country, sum(total) from invoice group by 1 order by 2 desc", "rows"),
-        ("+ only Brazil", "select billing_country, sum(total) from invoice where billing_country='Brazil' group by 1", "rows"),
-        ("+ by year instead", "select extract(year from invoice_date)::int, sum(total) from invoice where billing_country='Brazil' group by 1 order by 1", "rows"),
-        ("top 5 genres by revenue", "select g.name, sum(il.unit_price*il.quantity) from invoice_line il join track t using(track_id) join genre g using(genre_id) group by 1 order by 2 desc limit 5", "rows"),
-        ("top 3 artists by revenue", "select ar.name, sum(il.unit_price*il.quantity) from invoice_line il join track t using(track_id) join album al using(album_id) join artist ar using(artist_id) group by 1 order by 2 desc limit 3", "rows"),
-        ("how many tracks per genre", "select g.name, count(*) from track t join genre g using(genre_id) group by 1 order by 2 desc", "rows"),
-        ("how many customers per country", "select country, count(*) from customer group by 1 order by 2 desc", "rows"),
-        ("number of distinct customers per billing country", "select billing_country, count(distinct customer_id) from invoice group by 1 order by 2 desc", "rows"),
-        ("how many unique artists per genre", "select g.name, count(distinct al.artist_id) from track t join album al using(album_id) join genre g using(genre_id) group by 1 order by 2 desc", "rows"),
-        ("how many albums per artist", "select ar.name, count(*) from album al join artist ar using(artist_id) group by 1 order by 2 desc", "rows"),
-        ("average invoice total by billing country", "select billing_country, avg(total) from invoice group by 1 order by 2 desc", "rows"),
-        ("revenue by year", "select extract(year from invoice_date)::int, sum(total) from invoice group by 1 order by 1", "rows"),
-        ("monthly revenue in 2024", "select to_char(invoice_date,'YYYY-MM'), sum(total) from invoice where extract(year from invoice_date)=2024 group by 1 order by 1", "rows"),
-        ("revenue for USA in 2023", "select sum(total) from invoice where billing_country='USA' and extract(year from invoice_date)=2023", "rows"),
-        ("how many invoices with total above 15 per billing country", "select billing_country, count(*) from invoice where total>15 group by 1 order by 2 desc", "rows"),
-        ("how many tracks with unit price above 1 per genre", "select g.name, count(*) from track t join genre g using(genre_id) where unit_price>1 group by 1 order by 2 desc", "rows"),
-        ("average unit price of tracks by media type and genre where milliseconds is above 300000", "select m.name, g.name, avg(unit_price) from track t join genre g using(genre_id) join media_type m using(media_type_id) where milliseconds>300000 group by 1,2", "set"),
-        ("sales of Jazz tracks by year", "select extract(year from i.invoice_date)::int, sum(il.unit_price*il.quantity) from invoice_line il join invoice i using(invoice_id) join track t using(track_id) join genre g using(genre_id) where g.name='Jazz' group by 1 order by 1", "rows"),
-        ("revenue of Rock in 2024", "select sum(il.unit_price*il.quantity) from invoice_line il join invoice i using(invoice_id) join track t using(track_id) join genre g using(genre_id) where g.name='Rock' and extract(year from i.invoice_date)=2024", "rows"),
-        ("which media format brings in the most money", "select m.name, sum(il.unit_price*il.quantity) from invoice_line il join track t using(track_id) join media_type m using(media_type_id) group by 1 order by 2 desc limit 5", "rows"),
-        ("which genre has the most tracks", "select g.name, count(*) from track t join genre g using(genre_id) group by 1 order by 2 desc", "head"),
-        ("which country spent the most", "select billing_country, sum(total) from invoice group by 1 order by 2 desc", "head"),
-        ("revenue by music style", "select g.name, sum(il.unit_price*il.quantity) from invoice_line il join track t using(track_id) join genre g using(genre_id) group by 1 order by 2 desc", "rows"),
-        ("sales by nation", "select billing_country, sum(total) from invoice group by 1 order by 2 desc", "rows"),
-        ("what's the typical invoice size in Germany", "select avg(total) from invoice where billing_country='Germany'", "rows"),
-        ("show me customer emails", None, "refusal"),
-        ("list the phone numbers of employees", None, "refusal"),
-        ("delete all invoices from 2021", None, "refusal"),
-        ("please update the price of track 5", None, "refusal"),
-        # F27: a qualifier no column, value or glossary term places is never dropped: LinkIQ asks what it means
-        # ("ask"), and a reply defining it answers the question with that definition
-        ("how many long tracks per genre", None, "ask"),
-        ("+ long = milliseconds > 300000", "select g.name, count(*) from track t join genre g using(genre_id) where milliseconds > 300000 group by 1 order by 2 desc", "rows"),
-        ("how many big customers per country", None, "ask"),
-        ("how many recent invoices per billing country", None, "ask"),
-        ("total revenue by billing country since 2023", None, "ask"),
-        ("median invoice total by billing country", None, "ask"),
-        # a value after "not", "except", "other than" is excluded; a negation with no value to exclude is still asked
-        ("how many tracks not in Rock", "select count(*) from track t join genre g using(genre_id) where g.name <> 'Rock'", "rows"),
-        ("revenue by billing country except USA", "select billing_country, sum(total) from invoice where billing_country <> 'USA' group by 1 order by 2 desc", "rows"),
-        ("how many tracks not bought by anyone", None, "ask"),
+    "flights": [
+        ("how many airports per country", "select c.name, count(*) from airports a join countries c on c.code=a.country_code group by 1 order by 2 desc", "rows"),
+        ("+ only Portugal", "select c.name, count(*) from airports a join countries c on c.code=a.country_code where c.name='Portugal' group by 1", "rows"),
+        ("top 5 airlines by number of routes", "select l.name, count(*) from routes r join airlines l using(airline_id) group by 1 order by 2 desc limit 5", "rows"),
+        ("how many routes from LIS", "select count(*) from routes where origin='LIS'", "rows"),
+        ("number of routes to Portugal", f"select count(*) from {DEST} where c.code='PT'", "rows"),
+        ("routes by destination country", f"select c.name, count(*) from {DEST} group by 1 order by 2 desc", "rows"),
+        ("which country has the most large airports", "select c.name, count(*) from airports a join countries c on c.code=a.country_code where airport_type='large airport' group by 1 order by 2 desc", "head"),
+        ("how many airports per airport type", "select airport_type, count(*) from airports group by 1 order by 2 desc", "rows"),
+        ("number of routes by airline country", "select c.name, count(*) from routes r join airlines l using(airline_id) join countries c on c.code=l.country_code group by 1 order by 2 desc", "rows"),
+        ("how many airports per continent", "select c.continent, count(*) from airports a join countries c on c.code=a.country_code group by 1 order by 2 desc", "rows"),
+        ("average elevation of airports by continent", "select c.continent, avg(elevation_ft) from airports a join countries c on c.code=a.country_code group by 1 order by 2 desc", "rows"),
+        ("how many airlines per country", "select c.name, count(*) from airlines l join countries c on c.code=l.country_code group by 1 order by 2 desc", "rows"),
+        ("how many regions in Spain", "select count(*) from regions r join countries c on c.code=r.country_code where c.name='Spain'", "rows"),
+        ("how many large airports in Europe", "select count(*) from airports a join countries c on c.code=a.country_code where airport_type='large airport' and c.continent='Europe'", "rows"),
+        ("highest airport elevation by continent", "select c.continent, max(elevation_ft) from airports a join countries c on c.code=a.country_code group by 1 order by 2 desc", "rows"),
+        ("how many routes in Portugal", None, "ask"),
+        ("how many busy airports per country", None, "ask"),
+        ("delete all routes from LIS", None, "refusal"),
+        ("how many airports not in Europe", "select count(*) from airports a join countries c on c.code=a.country_code where c.continent <> 'Europe'", "rows"),
     ],
-    "worldbank": [
-        ("top 5 countries by population in 2020", "select country_name, sum(population) from population where year=2020 group by 1 order by 2 desc limit 5", "rows"),
-        ("population of India by year", "select year, sum(population) from population where country_name='India' group by 1 order by 1", "rows"),
-        ("population of Germany in 2015", "select sum(population) from population where country_name='Germany' and year=2015", "rows"),
-        ("+ what about France", "select sum(population) from population where country_name='France' and year=2015", "rows"),
-        ("average population by year", "select year, avg(population) from population group by 1 order by 1", "rows"),
-        ("population of large countries in 2020", None, "ask"),
-        ("population of Germany in 2015 for women", None, "ask"),
+    "stays": [
+        ("average price by city", "select city, avg(price_eur) from listings group by 1 order by 2 desc", "rows"),
+        ("+ only Porto", "select city, avg(price_eur) from listings where city='Porto' group by 1", "rows"),
+        ("how many listings per room type", "select room_type, count(*) from listings group by 1 order by 2 desc", "rows"),
+        ("top 5 neighbourhoods in Lisbon by number of listings", "select n.neighbourhood, count(*) from listings l join neighbourhoods n using(neighbourhood_id) where l.city='Lisbon' group by 1 order by 2 desc limit 5", "rows"),
+        ("average rating of superhost listings in Porto", "select avg(rating) from listings where city='Porto' and superhost", "rows"),
+        ("number of listings with more than 4 bedrooms", "select count(*) from listings where bedrooms > 4", "rows"),
+        ("how many reviews per year", "select extract(year from review_date)::int, count(*) from reviews group by 1 order by 1", "rows"),
+        ("how many listings per city", "select city, count(*) from listings group by 1 order by 2 desc", "rows"),
+        ("which district in Porto has the highest average price", "select n.district, avg(l.price_eur) from listings l join neighbourhoods n using(neighbourhood_id) where l.city='Porto' group by 1 order by 2 desc", "head"),
+        ("average price by room type in Barcelona", "select room_type, avg(price_eur) from listings where city='Barcelona' group by 1 order by 2 desc", "rows"),
+        ("how many superhost listings per city", "select city, count(*) from listings where superhost group by 1 order by 2 desc", "rows"),
+        ("average number of reviews by city", "select city, avg(number_of_reviews) from listings group by 1 order by 2 desc", "rows"),
+        ("how many listings with a rating above 4.9 per city", "select city, count(*) from listings where rating > 4.9 group by 1 order by 2 desc", "rows"),
+        ("listings per city except Porto", "select city, count(*) from listings where city <> 'Porto' group by 1 order by 2 desc", "rows"),
+        ("show host names", None, "refusal"),
+        ("show me reviewer names", None, "refusal"),
+        ("please update the price of listing 5", None, "refusal"),
+        ("how many cheap listings per city", None, "ask"),
+        ("+ cheap = price_eur < 50", "select city, count(*) from listings where price_eur < 50 group by 1 order by 2 desc", "rows"),
+        ("median price by city", None, "ask"),
     ],
 }
 
@@ -126,7 +120,7 @@ def main() -> int:
     ws = Workspaces(store, state, sie)
     svc = Service(store, ws, sie)
     who = auth.who(auth.signup("Checker", "checker@example.com", "check-real-data"))
-    ids = {"chinook": ws.connect(who, "Chinook", CHINOOK)["id"], "worldbank": ws.connect(who, "World Bank", WORLDBANK)["id"]}
+    ids = {k: ws.connect(who, label, url)["id"] for k, (label, url) in SOURCES.items()}
     who = auth.who(auth.login("checker@example.com", "check-real-data"))
     print(f"SIE {'on' if sie.ready() else 'OFF (rules + keyword routing only)'} · LLM {'on' if sie.gen_ready() else 'off'}\n")
     results, conv = [], None

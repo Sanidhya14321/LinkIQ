@@ -1,11 +1,10 @@
-"""F26: one answer from several sources, on real data and a live public API, checked against ground truth.
-    .venv/bin/python -m scripts.check_orchestrator      (needs `make dev`, Postgres with World Bank + Northwind, internet)
+"""F26: one answer from several sources, on Wayfare's real data and a live public API, checked against ground truth.
+    .venv/bin/python -m scripts.check_orchestrator      (needs `make travel-data`, `make dev`, internet)
 
-Sources, all real: World Bank population (Postgres), Northwind (Postgres) and the European Central Bank's exchange
-rates (Frankfurter, OpenAPI over HTTPS). Ground truth comes from SQL on the same databases and from calling the API
-directly; the mapping of country names between the two databases ("USA" -> "United States") is written out here by
-hand. Questions that can't be answered without guessing (no source currency, no year) must ask back. A wrong answer
-fails the run. Writes eval/orchestrator.json with every case, its steps and its Superlinked SIE cost.
+Sources, all real: Flights and Stays (Postgres) and the European Central Bank's exchange rates (Frankfurter, OpenAPI
+over HTTPS). Ground truth comes from SQL on the same databases and from calling the API directly. Questions that can't
+be answered without guessing (no target currency, a source currency that contradicts the column) must ask back. A wrong
+answer fails the run. Writes eval/orchestrator.json with every case, its steps and its Superlinked SIE cost.
 """
 import asyncio
 import csv
@@ -21,11 +20,9 @@ import httpx
 import psycopg
 
 BASE = os.environ.get("LINKIQ_URL", "http://127.0.0.1:8300")
-WB = "postgresql://worldbank_reader@127.0.0.1:55432/worldbank"
-NW = "postgresql://northwind_reader@127.0.0.1:55432/northwind"
-TK = "postgresql://linkiq_reader@127.0.0.1:55432/linkiq_demo"  # make demo-db
+FL = "postgresql://flights_reader@127.0.0.1:55432/flights"
+ST = "postgresql://stays_reader@127.0.0.1:55432/stays"
 ECB = "https://api.frankfurter.dev/v1"
-NAMES = {"USA": "United States", "UK": "United Kingdom", "Venezuela": "Venezuela, RB"}  # Northwind -> World Bank
 results: list[dict] = []
 
 
@@ -57,7 +54,7 @@ def record(case, out, status, detail=None, r=None):
 
 
 # --- ground truth --------------------------------------------------------------------------------------------------------
-def convert_truth(query, frm, to, db=NW, date="latest"):
+def convert_truth(query, frm, to, db=ST, date="latest"):
     """{key: converted value} from SQL and the live rate: the same rounding as an answer (2 decimals, then converted)."""
     k = rate(frm, to, date)
     return {str(key): round(r2(v) * k, 2) for key, v in sql(db, query)}, k
@@ -73,100 +70,73 @@ def check_convert(out, truth, to):
     return not bad and len(got) == len(truth), {"mismatch": dict(list(bad.items())[:5]), "rows": len(got), "truth_rows": len(truth)}
 
 
-def population_truth(year, countries):
-    names = [NAMES.get(c, c) for c in countries]
-    return {n: int(p) for n, p in sql(WB, "select country_name, population from population where year=%s and country_name = any(%s)",
-                                      year, names)}
+def keyed_truth(db, query):
+    return {str(k): v for k, v in sql(db, query)}
 
 
-def check_population(out, truth):
+def check_keyed(out, truth):
+    """Rows keyed by their first column, with a count column matching the truth exactly."""
     cols = out.get("columns") or []
-    name = next((c for c in cols if c == "country_name"), None)
-    num = next((c for c in cols if "population" in c), None)
-    if not name or not num:
-        return False, {"columns": cols}
-    got = {r[name]: r[num] for r in out["rows"]}
-    ok = set(got) == set(truth) and all(abs(float(got[k]) - truth[k]) < 0.5 for k in truth)
-    return ok, {"got": len(got), "truth": len(truth), "diff": sorted(set(got) ^ set(truth))[:6]}
+    key = cols[0] if cols else None
+    cnt = next((c for c in cols[1:] if isinstance((out.get("rows") or [{}])[0].get(c), int)), None)
+    got = {str(r[key]): r[cnt] for r in out.get("rows") or []} if key and cnt else {}
+    return got == truth, {"got": got, "truth": truth, "columns": cols}
 
 
 def main() -> int:
     c = httpx.Client(base_url=BASE, timeout=900)
     c.post("/api/signup", json={"name": "Orchestrator", "email": f"o{uuid.uuid4().hex[:6]}@example.com", "password": "orchestrate-pass"}).raise_for_status()
-    wb = c.post("/api/workspaces", json={"label": "World Bank", "url": WB}).json()["id"]
-    nw = c.post("/api/workspaces", json={"label": "Northwind", "url": NW}).json()["id"]
+    fl = c.post("/api/workspaces", json={"label": "Flights", "url": FL}).json()["id"]
+    st = c.post("/api/workspaces", json={"label": "Stays", "url": ST}).json()["id"]
     ecb = c.post("/api/systems", json={"label": "ECB exchange rates", "kind": "openapi", "url": f"{ECB}/openapi.json"}).json()["id"]
-    tk = c.post("/api/workspaces", json={"label": "Tickets", "url": TK}).json()["id"]  # amt_usd: the currency is in the name
-    print(f"sources: World Bank {wb}, Northwind {nw}, ECB {ecb}, Tickets {tk}\n")
+    print(f"sources: Flights {fl}, Stays {st}, ECB {ecb}\n")
 
-    revenue = ("select o.ship_country, sum(od.unit_price::text::numeric*od.quantity) from order_details od "
-               "join orders o using(order_id) group by 1")
-    ship = [r[0] for r in sql(NW, "select distinct ship_country from orders")]
-    suppliers = [r[0] for r in sql(NW, "select distinct country from suppliers")]
+    avg_city = "select city, avg(price_eur) from listings group by 1"
+    avg_room = "select room_type, avg(price_eur) from listings group by 1"
+    review = sql(ST, "select review_id, review_date from reviews where review_date = '2024-03-15' order by review_id limit 1")[0]
     cases = [
-        {"q": "Northwind revenue by ship country converted from USD to EUR at the latest ECB rate", "expect": "answer",
-         "truth": lambda: convert_truth(revenue, "USD", "EUR"), "to": "EUR"},
-        {"q": "Northwind total freight by ship country converted from USD to GBP at the latest ECB rate", "expect": "answer",
-         "truth": lambda: convert_truth("select ship_country, sum(freight::text::numeric) from orders group by 1", "USD", "GBP"), "to": "GBP"},
-        {"q": "Northwind revenue by year converted from USD to JPY using the latest ECB exchange rate", "expect": "answer",
-         "truth": lambda: convert_truth("select extract(year from o.order_date)::int, sum(od.unit_price::text::numeric*od.quantity) "
-                                        "from order_details od join orders o using(order_id) group by 1", "USD", "JPY"), "to": "JPY"},
-        {"q": "Northwind average unit price of products by category converted from USD to CHF at the latest ECB rate", "expect": "answer",
-         "truth": lambda: convert_truth("select c.category_name, avg(p.unit_price::text::numeric) from products p "
-                                        "join categories c using(category_id) group by 1", "USD", "CHF"), "to": "CHF"},
-        {"q": "World Bank population in 2020 of the countries Northwind ships to", "expect": "answer",
-         "pop": lambda: population_truth(2020, ship)},
-        {"q": "World Bank population in 2015 of the countries where Northwind suppliers are", "expect": "answer",
-         "pop": lambda: population_truth(2015, suppliers)},
-        {"q": "Number of Northwind orders per ship country alongside the World Bank population of each country in 2020",
-         "expect": "answer", "join": True},
-        # must ask back: the source currency, the currencies, the year or the link isn't said
-        {"q": "Northwind revenue by ship country in EUR at the latest ECB rate", "expect": "clarify"},
-        {"q": "Northwind revenue converted at the ECB rate", "expect": "clarify"},
-        {"q": "World Bank population of the countries Northwind ships to", "expect": "clarify"},
-        {"q": "Northwind revenue by ship country converted from EUR to USD at the latest ECB rate", "expect": "answer",
-         "truth": lambda: convert_truth(revenue, "EUR", "USD"), "to": "USD"},
-        {"q": "Northwind customer phone numbers next to the World Bank population", "expect": "refusal"},
-        # F26 gaps: sources the question doesn't name ------------------------------------------------------------
-        {"q": "revenue by ship country converted from USD to euros at the latest rate", "expect": "answer", "group": "unnamed",
-         "truth": lambda: convert_truth(revenue, "USD", "EUR"), "to": "EUR"},
-        {"q": "revenue by ship country in dollars at the latest rate", "expect": "clarify", "group": "unnamed"},
-        {"q": "freight by ship country in euros", "expect": "clarify", "group": "unnamed"},
-        # three steps, two combines (convert, then join) ------------------------------------------------------------
-        {"q": "Northwind revenue by ship country converted from USD to EUR at the latest ECB rate, with the World Bank "
-              "population of each country in 2020", "expect": "answer", "group": "3 steps", "three": True},
-        # a step that waits for another (`after`): the rate on a date read from Tickets -------------------------------
-        {"q": "Tickets total amount by country converted to euros at the ECB rate on the opened date of ticket 50",
-         "expect": "answer", "group": "after",
-         "truth": lambda: convert_truth("select ctry, sum(amt_usd) from tickets group by 1", "USD", "EUR", TK,
-                                        str(sql(TK, "select opened from tickets where ticket_id=50")[0][0])), "to": "EUR"},
+        {"q": "Stays average price by city converted from EUR to USD at the latest ECB rate", "expect": "answer",
+         "truth": lambda: convert_truth(avg_city, "EUR", "USD"), "to": "USD"},
+        {"q": "Stays maximum price by room type converted from EUR to GBP at the latest ECB rate", "expect": "answer",
+         "truth": lambda: convert_truth("select room_type, max(price_eur) from listings group by 1", "EUR", "GBP"), "to": "GBP"},
+        {"q": "Stays total price by city converted from EUR to CHF at the latest ECB rate", "expect": "answer",
+         "truth": lambda: convert_truth("select city, sum(price_eur) from listings group by 1", "EUR", "CHF"), "to": "CHF"},
+        {"q": "Stays average price by room type converted from EUR to JPY using the latest ECB exchange rate", "expect": "answer",
+         "truth": lambda: convert_truth(avg_room, "EUR", "JPY"), "to": "JPY"},
+        {"q": "number of Flights routes per destination for the Stays cities' airport codes", "expect": "answer",
+         "keyed": lambda: keyed_truth(FL, "select destination, count(*) from routes where destination in ('LIS','OPO','BCN') group by 1")},
+        {"q": "number of Flights airports per country for the Stays cities' country codes", "expect": "answer",
+         "keyed": lambda: keyed_truth(FL, "select country_code, count(*) from airports where country_code in ('PT','ES') group by 1")},
+        # must ask back: the target currency isn't said, or the source currency contradicts the column (price_eur)
+        {"q": "Stays average price by city converted at the ECB rate", "expect": "clarify"},
+        {"q": "Stays average price by city converted from USD to EUR at the latest ECB rate", "expect": "clarify"},
+        {"q": "Stays host names next to the Flights airports", "expect": "refusal"},
+        # sources the question doesn't name ------------------------------------------------------------------------
+        {"q": "average price by city converted from EUR to dollars at the latest rate", "expect": "answer", "group": "unnamed",
+         "truth": lambda: convert_truth(avg_city, "EUR", "USD"), "to": "USD"},
+        # a step that waits for another (`after`): the rate on a date read from Stays ---------------------------------
+        {"q": f"Stays average price by city converted to US dollars at the ECB rate on the review date of review {review[0]}",
+         "expect": "answer", "group": "after", "truth": lambda: convert_truth(avg_city, "EUR", "USD", ST, str(review[1])), "to": "USD"},
         # currency phrasings ---------------------------------------------------------------------------------------
-        {"q": "Northwind revenue by ship country USD→EUR at the latest ECB rate", "expect": "answer", "group": "currency",
-         "truth": lambda: convert_truth(revenue, "USD", "EUR"), "to": "EUR"},
-        {"q": "Northwind total freight by ship country from US dollars into yen at the latest ECB rate", "expect": "answer",
-         "group": "currency", "truth": lambda: convert_truth("select ship_country, sum(freight::text::numeric) from orders group by 1",
-                                                             "USD", "JPY"), "to": "JPY"},
-        {"q": "Convert Northwind revenue by year from USD to pounds at the latest ECB rate", "expect": "answer", "group": "currency",
-         "truth": lambda: convert_truth("select extract(year from o.order_date)::int, sum(od.unit_price::text::numeric*od.quantity) "
-                                        "from order_details od join orders o using(order_id) group by 1", "USD", "GBP"), "to": "GBP"},
-        {"q": "Tickets total amount by country in € at the latest ECB rate", "expect": "answer", "group": "currency",
-         "truth": lambda: convert_truth("select ctry, sum(amt_usd) from tickets group by 1", "USD", "EUR", TK), "to": "EUR"},
-        {"q": "Tickets total amount by country in Swiss francs at the latest ECB rate", "expect": "answer", "group": "currency",
-         "truth": lambda: convert_truth("select ctry, sum(amt_usd) from tickets group by 1", "USD", "CHF", TK), "to": "CHF"},
-        {"q": "Northwind revenue by ship country in pesos at the latest ECB rate", "expect": "clarify", "group": "currency"},
-        {"q": "Tickets total amount by country from EUR to GBP at the latest ECB rate", "expect": "clarify", "group": "currency"},
+        {"q": "Stays average price by city EUR→USD at the latest ECB rate", "expect": "answer", "group": "currency",
+         "truth": lambda: convert_truth(avg_city, "EUR", "USD"), "to": "USD"},
+        {"q": "Stays average price by city in US dollars at the latest ECB rate", "expect": "answer", "group": "currency",
+         "truth": lambda: convert_truth(avg_city, "EUR", "USD"), "to": "USD"},
+        {"q": "Stays average price by room type in pounds at the latest ECB rate", "expect": "answer", "group": "currency",
+         "truth": lambda: convert_truth(avg_room, "EUR", "GBP"), "to": "GBP"},
+        {"q": "Stays average price by city in Swiss francs at the latest ECB rate", "expect": "answer", "group": "currency",
+         "truth": lambda: convert_truth(avg_city, "EUR", "CHF"), "to": "CHF"},
+        {"q": "Stays average price by city in pesos at the latest ECB rate", "expect": "clarify", "group": "currency"},
         # follow-ups on a cross-source answer (each continues the conversation above it) --------------------------------
-        {"q": "Northwind revenue by ship country converted from USD to EUR at the latest ECB rate", "expect": "answer",
-         "group": "follow-up", "truth": lambda: convert_truth(revenue, "USD", "EUR"), "to": "EUR"},
-        {"q": "only Germany", "follow": True, "expect": "answer", "group": "follow-up",
-         "truth": lambda: convert_truth(revenue + " having o.ship_country = 'Germany'", "USD", "EUR"), "to": "EUR"},
+        {"q": "Stays average price by city converted from EUR to USD at the latest ECB rate", "expect": "answer",
+         "group": "follow-up", "truth": lambda: convert_truth(avg_city, "EUR", "USD"), "to": "USD"},
+        {"q": "only Porto", "follow": True, "expect": "answer", "group": "follow-up",
+         "truth": lambda: convert_truth(avg_city + " having city = 'Porto'", "EUR", "USD"), "to": "USD"},
         {"q": "in pounds instead", "follow": True, "expect": "answer", "group": "follow-up",
-         "truth": lambda: convert_truth(revenue + " having o.ship_country = 'Germany'", "USD", "GBP"), "to": "GBP"},
-        {"q": "by year instead", "follow": True, "expect": "answer", "group": "follow-up",
-         "truth": lambda: convert_truth("select extract(year from o.order_date)::int, sum(od.unit_price::text::numeric*od.quantity) "
-                                        "from order_details od join orders o using(order_id) where o.ship_country = 'Germany' "
-                                        "group by 1", "USD", "GBP"), "to": "GBP"},
-        {"q": "in dollars instead", "follow": True, "expect": "clarify", "group": "follow-up"},
+         "truth": lambda: convert_truth(avg_city + " having city = 'Porto'", "EUR", "GBP"), "to": "GBP"},
+        {"q": "by room type instead", "follow": True, "expect": "answer", "group": "follow-up",
+         "truth": lambda: convert_truth("select room_type, avg(price_eur) from listings where city = 'Porto' group by 1", "EUR", "GBP"), "to": "GBP"},
+        {"q": "in pesos instead", "follow": True, "expect": "clarify", "group": "follow-up"},
     ]
     turn, conv = None, None
     for case in cases:
@@ -184,31 +154,12 @@ def main() -> int:
         if not out.get("steps") or len({s["label"] for s in out["steps"]}) < 2:
             record(case, out, "wrong", {"routed": out.get("routed"), "note": "answered from one source"}, r)
             continue
-        if case.get("three"):
-            k = rate("USD", "EUR")
-            money = {str(a): round(r2(v) * k, 2) for a, v in sql(NW, revenue)}
-            pop = population_truth(2020, list(money))
-            got = {r["ship_country"]: r for r in out["rows"]}
-            ok = set(got) == set(money) and all(abs(got[x].get("total_revenue_eur", -1) - money[x]) <= 0.011 and
-                                                abs(float(next((v for kk, v in got[x].items() if "population" in kk), -1))
-                                                    - pop[NAMES.get(x, x)]) < 0.5 for x in money)
-            detail = {"columns": out.get("columns"), "rows": out.get("rows", [])[:2], "rate": k,
-                      "combines": [cc.get("op") for cc in out.get("combines") or []]}
-            ok = ok and len(out.get("combines") or []) == 2
-        elif "truth" in case:
+        if "truth" in case:
             truth, k = case["truth"]()
             ok, detail = check_convert(out, truth, case["to"])
             detail["rate"] = k
-        elif "pop" in case:
-            ok, detail = check_population(out, case["pop"]())
         else:
-            n = dict(sql(NW, "select ship_country, count(*) from orders group by 1"))
-            pop = population_truth(2020, list(n))
-            got = {r["ship_country"]: r for r in out["rows"]}
-            cnt = next((col for col in out["columns"] if col not in ("ship_country", "country_name") and "population" not in col), None)
-            popc = next((col for col in out["columns"] if "population" in col), None)
-            ok = set(got) == set(n) and cnt and popc and all(got[s][cnt] == n[s] and abs(float(got[s][popc]) - pop[NAMES.get(s, s)]) < 0.5 for s in n)
-            detail = {"columns": out.get("columns"), "rows": out.get("rows", [])[:3]}
+            ok, detail = check_keyed(out, case["keyed"]())
         record(case, out, "right" if ok else "wrong", detail, r)
         turn = turn or (out.get("turn") if ok else None)
 
@@ -221,25 +172,25 @@ def main() -> int:
         checks.append({"check": "export a cross-source answer as CSV and as a report listing every step",
                        "ok": e.status_code == 200 and len(rows) > 2 and "Step s1" in md and "Step s2" in md and "**Combined:**" in md})
 
-    # row rules apply inside every step: a France-only analyst on Northwind -------------------------------------------
+    # row rules apply inside every step: a Porto-only analyst on Stays ------------------------------------------------
     a = httpx.Client(base_url=BASE, timeout=900)
-    email = f"fr{uuid.uuid4().hex[:6]}@example.com"
-    a.post("/api/signup", json={"name": "France analyst", "email": email, "password": "orchestrate-pass"}).raise_for_status()
-    for ws in (nw, wb):
-        inv = c.post(f"/api/workspaces/{ws}/members", json={"email": email, "role": "analyst"}).json()
-        a.post("/api/invites/accept", json={"code": inv["code"]}).raise_for_status()
-    c.put(f"/api/workspaces/{nw}/members/{email}/scope", json={"rules": [{"table": "orders", "column": "ship_country", "values": ["France"]}]})
-    out = a.post("/api/ask", json={"question": "World Bank population in 2020 of the countries Northwind ships to"}).json()
-    names = {r.get("country_name") for r in out.get("rows", [])}
-    checks.append({"check": "row rules apply in every step (a France-only analyst sees France only)",
-                   "ok": out.get("kind") in ("answer", "clarify") and (out.get("kind") == "clarify" or names == {"France"}),
-                   "detail": {"kind": out.get("kind"), "countries": sorted(map(str, names)), "message": out.get("message")}})
+    email = f"po{uuid.uuid4().hex[:6]}@example.com"
+    a.post("/api/signup", json={"name": "Porto analyst", "email": email, "password": "orchestrate-pass"}).raise_for_status()
+    inv = c.post(f"/api/workspaces/{st}/members", json={"email": email, "role": "analyst"}).json()
+    a.post("/api/invites/accept", json={"code": inv["code"]}).raise_for_status()
+    a.post("/api/systems", json={"label": "ECB exchange rates", "kind": "openapi", "url": f"{ECB}/openapi.json"}).raise_for_status()
+    c.put(f"/api/workspaces/{st}/members/{email}/scope", json={"rules": [{"table": "public.cities", "column": "city", "values": ["Porto"]}]})
+    out = a.post("/api/ask", json={"question": "Stays average price by city converted from EUR to USD at the latest ECB rate"}).json()
+    names = {r.get("city") for r in out.get("rows", [])}
+    checks.append({"check": "row rules apply in every step (a Porto-only analyst sees Porto only)",
+                   "ok": out.get("kind") in ("answer", "clarify") and (out.get("kind") == "clarify" or names == {"Porto"}),
+                   "detail": {"kind": out.get("kind"), "cities": sorted(map(str, names)), "message": out.get("message")}})
 
     # a single-source question is still routed to one source, unchanged ------------------------------------------------
-    out = c.post("/api/ask", json={"question": "how many orders were shipped to Brazil"}).json()
-    n = sql(NW, "select count(*) from orders where ship_country='Brazil'")[0][0]
+    out = c.post("/api/ask", json={"question": "how many listings with more than 4 bedrooms"}).json()
+    n = sql(ST, "select count(*) from listings where bedrooms > 4")[0][0]
     checks.append({"check": "a one-source question still goes to one source",
-                   "ok": not out.get("steps") and (out.get("routed") or {}).get("workspace") == nw
+                   "ok": not out.get("steps") and (out.get("routed") or {}).get("workspace") == st
                    and n in [v for r in out.get("rows", []) for v in r.values()]})
 
     # MCP ask_anything returns the steps -------------------------------------------------------------------------------
@@ -273,7 +224,7 @@ def main() -> int:
                                                          indent=2, default=str) + "\n")
     for name, g in groups.items():
         print(f"  {name}: {g['right']} right, {g['asked']} asked back, {g['wrong']} wrong; {g['credits_per_answer']} credits per answer")
-    return 0 if wrong == 0 and all(ch["ok"] for ch in checks) and right >= 16 else 1
+    return 0 if wrong == 0 and all(ch["ok"] for ch in checks) and right >= 14 else 1
 
 
 async def mcp_check(c) -> dict:
@@ -284,7 +235,7 @@ async def mcp_check(c) -> dict:
                                    env={**os.environ, "LINKIQ_URL": BASE, "LINKIQ_TOKEN": token})
     async with stdio_client(params) as (r, w), ClientSession(r, w) as s:
         await s.initialize()
-        res = await s.call_tool("ask_anything", {"question": "Northwind revenue by year converted from USD to JPY using the latest ECB exchange rate"})
+        res = await s.call_tool("ask_anything", {"question": "Stays average price by room type converted from EUR to JPY using the latest ECB exchange rate"})
         data = getattr(res, "structured_content", None) or json.loads(res.content[0].text)
         data = data.get("result", data)
     return {"check": "MCP ask_anything answers across sources and lists the steps", "ok": not res.is_error

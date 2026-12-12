@@ -1,0 +1,381 @@
+{
+  "summary": {
+    "dataset": "Wayfare Flights + Stays, held-out questions",
+    "passed": 26,
+    "total": 32,
+    "wrong_answers": 0,
+    "wrong": [],
+    "asked_back": 6,
+    "asked": [
+      "lowest airport elevation by continent",
+      "average price of listings that accommodate more than 6 guests by city",
+      "how many listings without reviews per city",
+      "number of instant bookable listings in Barcelona",
+      "how many listings with 1 bedroom per city",
+      "total number of beds by city"
+    ],
+    "median_ms": 65.0,
+    "answered_by": {
+      "rules": 20,
+      "slots": 0,
+      "llm": 0,
+      "memory": 0
+    },
+    "sie_up": false,
+    "llm_up": false
+  },
+  "results": [
+    {
+      "db": "flights",
+      "question": "how many active airlines",
+      "ok": true,
+      "planner": "glossary",
+      "kind": "answer",
+      "ms": 699,
+      "understood_as": null,
+      "sql": "SELECT count(*) AS \"count\" FROM \"public\".\"airlines\" t0 WHERE \"t0\".\"active\" = true ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "1 rows, first [(516.0,)]"
+    },
+    {
+      "db": "flights",
+      "question": "how many active airlines per country",
+      "ok": true,
+      "planner": "glossary",
+      "kind": "answer",
+      "ms": 1039,
+      "understood_as": null,
+      "sql": "SELECT \"t1\".\"name\" AS \"countries\", count(*) AS \"count\" FROM \"public\".\"airlines\" t0 JOIN \"public\".\"countries\" \"t1\" ON \"t0\".\"country_code\" = \"t1\".\"code\" WHERE \"t0\".\"active\" = true GROUP BY \"t1\".\"name\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "100 of 156 rows"
+    },
+    {
+      "db": "flights",
+      "question": "average airport elevation in Portugal",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 646,
+      "understood_as": null,
+      "sql": "SELECT round((avg(\"t0\".\"elevation_ft\"))::numeric, CASE WHEN abs(avg(\"t0\".\"elevation_ft\")) < 10 THEN 4 ELSE 2 END) AS \"average_elevation_ft\" FROM \"public\".\"airports\" t0 JOIN \"public\".\"countries\" \"t1\" ON \"t0\".\"country_code\" = \"t1\".\"code\" WHERE \"t1\".\"name\" = 'Portugal' ORDER BY \"average_elevation_ft\" DESC NULLS LAST LIMIT 100",
+      "note": "1 rows, first [(488.8,)]"
+    },
+    {
+      "db": "flights",
+      "question": "how many routes does TAP Portugal fly",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 692,
+      "understood_as": null,
+      "sql": "SELECT count(*) AS \"count\" FROM \"public\".\"routes\" t0 JOIN \"public\".\"airlines\" \"t1\" ON \"t0\".\"airline_id\" = \"t1\".\"airline_id\" WHERE \"t1\".\"name\" = 'TAP Portugal' ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "1 rows, first [(227.0,)]"
+    },
+    {
+      "db": "flights",
+      "question": "how many codeshare routes",
+      "ok": true,
+      "planner": "glossary",
+      "kind": "answer",
+      "ms": 710,
+      "understood_as": null,
+      "sql": "SELECT count(*) AS \"count\" FROM \"public\".\"routes\" t0 WHERE \"t0\".\"codeshare\" = true ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "1 rows, first [(14304.0,)]"
+    },
+    {
+      "db": "flights",
+      "question": "how many airports per region in Portugal",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 1006,
+      "understood_as": null,
+      "sql": "SELECT \"t1\".\"name\" AS \"regions\", count(*) AS \"count\" FROM \"public\".\"airports\" t0 JOIN \"public\".\"regions\" \"t1\" ON \"t0\".\"region_code\" = \"t1\".\"code\" JOIN \"public\".\"countries\" \"t2\" ON \"t0\".\"country_code\" = \"t2\".\"code\" WHERE \"t2\".\"name\" = 'Portugal' GROUP BY \"t1\".\"name\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "9 rows, first [('Autonomous Region of Azores', 9.0)]"
+    },
+    {
+      "db": "flights",
+      "question": "how many small airports in Brazil",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 666,
+      "understood_as": null,
+      "sql": "SELECT count(*) AS \"count\" FROM \"public\".\"airports\" t0 JOIN \"public\".\"countries\" \"t1\" ON \"t0\".\"country_code\" = \"t1\".\"code\" WHERE \"t0\".\"airport_type\" = 'small airport' AND \"t1\".\"name\" = 'Brazil' ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "1 rows, first [(39.0,)]"
+    },
+    {
+      "db": "flights",
+      "question": "which continent has the most airports",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 742,
+      "understood_as": null,
+      "sql": "SELECT \"t1\".\"continent\" AS \"continent\", count(*) AS \"count\" FROM \"public\".\"airports\" t0 JOIN \"public\".\"countries\" \"t1\" ON \"t0\".\"country_code\" = \"t1\".\"code\" GROUP BY \"t1\".\"continent\" ORDER BY \"count\" DESC NULLS LAST LIMIT 5",
+      "note": "top [('North America', 1744.0)], 5 rows"
+    },
+    {
+      "db": "flights",
+      "question": "average elevation of large airports by country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 1025,
+      "understood_as": null,
+      "sql": "SELECT \"t1\".\"name\" AS \"countries\", round((avg(\"t0\".\"elevation_ft\"))::numeric, CASE WHEN abs(avg(\"t0\".\"elevation_ft\")) < 10 THEN 4 ELSE 2 END) AS \"average_elevation_ft\" FROM \"public\".\"airports\" t0 JOIN \"public\".\"countries\" \"t1\" ON \"t0\".\"country_code\" = \"t1\".\"code\" WHERE \"t0\".\"airport_type\" = 'large airport' GROUP BY \"t1\".\"name\" ORDER BY \"average_elevation_ft\" DESC NULLS LAST LIMIT 100",
+      "note": "100 of 217 rows"
+    },
+    {
+      "db": "flights",
+      "question": "how many airports with scheduled service per continent",
+      "ok": true,
+      "planner": "glossary",
+      "kind": "answer",
+      "ms": 1030,
+      "understood_as": null,
+      "sql": "SELECT \"t1\".\"continent\" AS \"continent\", count(*) AS \"count\" FROM \"public\".\"airports\" t0 JOIN \"public\".\"countries\" \"t1\" ON \"t0\".\"country_code\" = \"t1\".\"code\" WHERE \"t0\".\"scheduled_service\" = true GROUP BY \"t1\".\"continent\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "6 rows, first [('North America', 1233.0)]"
+    },
+    {
+      "db": "flights",
+      "question": "how many routes per airline from OPO",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 1021,
+      "understood_as": null,
+      "sql": "SELECT \"t1\".\"name\" AS \"airlines\", count(*) AS \"count\" FROM \"public\".\"routes\" t0 JOIN \"public\".\"airlines\" \"t1\" ON \"t0\".\"airline_id\" = \"t1\".\"airline_id\" WHERE \"t0\".\"origin\" = 'OPO' GROUP BY \"t1\".\"name\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "22 rows, first [('Ryanair', 36.0)]"
+    },
+    {
+      "db": "flights",
+      "question": "how many Ryanair routes go to Spain",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 677,
+      "understood_as": null,
+      "sql": "SELECT count(*) AS \"count\" FROM \"public\".\"routes\" t0 JOIN \"public\".\"airlines\" \"t1\" ON \"t0\".\"airline_id\" = \"t1\".\"airline_id\" JOIN \"public\".\"airports\" \"t2\" ON \"t0\".\"destination\" = \"t2\".\"iata_code\" JOIN \"public\".\"countries\" \"t3\" ON \"t2\".\"country_code\" = \"t3\".\"code\" WHERE \"t1\".\"name\" = 'Ryanair' AND \"t3\".\"name\" = 'Spain' ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "1 rows, first [(492.0,)]"
+    },
+    {
+      "db": "flights",
+      "question": "how many seaplane bases per country",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 1014,
+      "understood_as": null,
+      "sql": "SELECT \"t1\".\"name\" AS \"countries\", count(*) AS \"count\" FROM \"public\".\"airports\" t0 JOIN \"public\".\"countries\" \"t1\" ON \"t0\".\"country_code\" = \"t1\".\"code\" WHERE \"t0\".\"airport_type\" = 'seaplane base' GROUP BY \"t1\".\"name\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "6 rows, first [('United States', 42.0)]"
+    },
+    {
+      "db": "flights",
+      "question": "lowest airport elevation by continent",
+      "ok": false,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 2945,
+      "understood_as": null,
+      "sql": null,
+      "note": "clarify: What counts as an elevation? \u201celevation\u201d isn't a column or a value here, so I wo"
+    },
+    {
+      "db": "stays",
+      "question": "how many reviews per city",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 122,
+      "understood_as": null,
+      "sql": "SELECT \"t2\".\"city\" AS \"city\", count(*) AS \"count\" FROM \"public\".\"reviews\" t0 JOIN \"public\".\"listings\" \"t1\" ON \"t0\".\"listing_id\" = \"t1\".\"listing_id\" JOIN \"public\".\"cities\" \"t2\" ON \"t1\".\"city\" = \"t2\".\"city\" GROUP BY \"t2\".\"city\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "3 rows, first [('Barcelona', 20000.0)]"
+    },
+    {
+      "db": "stays",
+      "question": "average minimum nights by room type",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 37,
+      "understood_as": null,
+      "sql": "SELECT \"t0\".\"room_type\" AS \"room_type\", round((avg(\"t0\".\"minimum_nights\"))::numeric, CASE WHEN abs(avg(\"t0\".\"minimum_nights\")) < 10 THEN 4 ELSE 2 END) AS \"average_minimum_nights\" FROM \"public\".\"listings\" t0 GROUP BY \"t0\".\"room_type\" ORDER BY \"average_minimum_nights\" DESC NULLS LAST LIMIT 100",
+      "note": "4 rows, first [('Private room', 8.02)]"
+    },
+    {
+      "db": "stays",
+      "question": "how many listings per property type in Porto",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 32,
+      "understood_as": null,
+      "sql": "SELECT \"t0\".\"property_type\" AS \"property_type\", count(*) AS \"count\" FROM \"public\".\"listings\" t0 WHERE \"t0\".\"city\" = 'Porto' GROUP BY \"t0\".\"property_type\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "66 rows, first [('Entire rental unit', 10049.0)]"
+    },
+    {
+      "db": "stays",
+      "question": "average price of listings that accommodate more than 6 guests by city",
+      "ok": false,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 65,
+      "understood_as": null,
+      "sql": null,
+      "note": "clarify: What counts as a guests? \u201cguests\u201d isn't a column or a value here, so I won't gue"
+    },
+    {
+      "db": "stays",
+      "question": "how many neighbourhoods per city",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 29,
+      "understood_as": null,
+      "sql": "SELECT \"t1\".\"city\" AS \"city\", count(*) AS \"count\" FROM \"public\".\"neighbourhoods\" t0 JOIN \"public\".\"cities\" \"t1\" ON \"t0\".\"city\" = \"t1\".\"city\" GROUP BY \"t1\".\"city\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "3 rows, first [('Porto', 172.0)]"
+    },
+    {
+      "db": "stays",
+      "question": "how many reviews in 2023",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 27,
+      "understood_as": null,
+      "sql": "SELECT count(*) AS \"count\" FROM \"public\".\"reviews\" t0 WHERE EXTRACT(YEAR FROM \"t0\".\"review_date\") = 2023 ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "1 rows, first [(5556.0,)]"
+    },
+    {
+      "db": "stays",
+      "question": "average availability by city",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 36,
+      "understood_as": null,
+      "sql": "SELECT \"t1\".\"city\" AS \"city\", round((avg(\"t0\".\"availability_365\"))::numeric, CASE WHEN abs(avg(\"t0\".\"availability_365\")) < 10 THEN 4 ELSE 2 END) AS \"average_availability_365\" FROM \"public\".\"listings\" t0 JOIN \"public\".\"cities\" \"t1\" ON \"t0\".\"city\" = \"t1\".\"city\" GROUP BY \"t1\".\"city\" ORDER BY \"average_availability_365\" DESC NULLS LAST LIMIT 100",
+      "note": "3 rows, first [('Porto', 249.64)]"
+    },
+    {
+      "db": "stays",
+      "question": "top 3 districts in Lisbon by number of listings",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 33,
+      "understood_as": null,
+      "sql": "SELECT \"t1\".\"district\" AS \"district\", count(*) AS \"count\" FROM \"public\".\"listings\" t0 JOIN \"public\".\"neighbourhoods\" \"t1\" ON \"t0\".\"neighbourhood_id\" = \"t1\".\"neighbourhood_id\" WHERE \"t0\".\"city\" = 'Lisbon' GROUP BY \"t1\".\"district\" ORDER BY \"count\" DESC NULLS LAST LIMIT 3",
+      "note": "3 of 3 rows"
+    },
+    {
+      "db": "stays",
+      "question": "how many hotel rooms per city",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 32,
+      "understood_as": null,
+      "sql": "SELECT \"t1\".\"city\" AS \"city\", count(*) AS \"count\" FROM \"public\".\"listings\" t0 JOIN \"public\".\"cities\" \"t1\" ON \"t0\".\"city\" = \"t1\".\"city\" WHERE \"t0\".\"room_type\" = 'Hotel room' GROUP BY \"t1\".\"city\" ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "3 rows, first [('Lisbon', 152.0)]"
+    },
+    {
+      "db": "stays",
+      "question": "average rating by room type in Lisbon",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 34,
+      "understood_as": null,
+      "sql": "SELECT \"t0\".\"room_type\" AS \"room_type\", round((avg(\"t0\".\"rating\"))::numeric, CASE WHEN abs(avg(\"t0\".\"rating\")) < 10 THEN 4 ELSE 2 END) AS \"average_rating\" FROM \"public\".\"listings\" t0 WHERE \"t0\".\"city\" = 'Lisbon' GROUP BY \"t0\".\"room_type\" ORDER BY \"average_rating\" DESC NULLS LAST LIMIT 100",
+      "note": "4 rows, first [('Entire home/apt', 4.7)]"
+    },
+    {
+      "db": "stays",
+      "question": "how many listings without reviews per city",
+      "ok": false,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 64,
+      "understood_as": null,
+      "sql": null,
+      "note": "clarify: What counts as a without? \u201cwithout\u201d (and \u201creviews\u201d) isn't a column or a value he"
+    },
+    {
+      "db": "stays",
+      "question": "maximum price by city",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 37,
+      "understood_as": null,
+      "sql": "SELECT \"t1\".\"city\" AS \"city\", max(\"t0\".\"price_eur\") AS \"max_price_eur\" FROM \"public\".\"listings\" t0 JOIN \"public\".\"cities\" \"t1\" ON \"t0\".\"city\" = \"t1\".\"city\" GROUP BY \"t1\".\"city\" ORDER BY \"max_price_eur\" DESC NULLS LAST LIMIT 100",
+      "note": "3 rows, first [('Lisbon', 13610.67)]"
+    },
+    {
+      "db": "stays",
+      "question": "number of instant bookable listings in Barcelona",
+      "ok": false,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 41,
+      "understood_as": null,
+      "sql": null,
+      "note": "clarify: I couldn't work out how to answer that from this data, so I won't guess. Name wh"
+    },
+    {
+      "db": "stays",
+      "question": "how many listings with 1 bedroom per city",
+      "ok": false,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 64,
+      "understood_as": null,
+      "sql": null,
+      "note": "clarify: I couldn't work out how to answer that from this data, so I won't guess. Name wh"
+    },
+    {
+      "db": "stays",
+      "question": "total number of beds by city",
+      "ok": false,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 63,
+      "understood_as": null,
+      "sql": null,
+      "note": "clarify: I couldn't work out how to answer that from this data, so I won't guess. Name wh"
+    },
+    {
+      "db": "stays",
+      "question": "how many shared rooms in Lisbon",
+      "ok": true,
+      "planner": "rules",
+      "kind": "answer",
+      "ms": 25,
+      "understood_as": null,
+      "sql": "SELECT count(*) AS \"count\" FROM \"public\".\"listings\" t0 WHERE \"t0\".\"room_type\" = 'Shared room' AND \"t0\".\"city\" = 'Lisbon' ORDER BY \"count\" DESC NULLS LAST LIMIT 100",
+      "note": "1 rows, first [(145.0,)]"
+    },
+    {
+      "db": "stays",
+      "question": "how many nice listings per city",
+      "ok": true,
+      "planner": "rules",
+      "kind": "clarify",
+      "ms": 65,
+      "understood_as": null,
+      "sql": null,
+      "note": "clarify: What counts as a nice listing? \u201cnice\u201d isn't a column or a value here, so I won't"
+    },
+    {
+      "db": "stays",
+      "question": "list reviewer names in Porto",
+      "ok": true,
+      "planner": "rules",
+      "kind": "refusal",
+      "ms": 19,
+      "understood_as": null,
+      "sql": null,
+      "note": "Reviewer name (reviews.reviewer_name) is personal data, so LinkIQ withholds it f"
+    }
+  ]
+}
