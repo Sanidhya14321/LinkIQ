@@ -1,5 +1,8 @@
 // LinkIQ web app (Impeccable "Operate" mode). Vanilla JS modules, no build step. Visual system: DESIGN.md.
 import { narrate } from "./narrate.js";
+import { contours } from "./assembly.js";
+import { motionControl } from "./story.js";
+import { greeting, quickAsk, showActivity, startHere, setMenu, syncMotion, mountWaves } from "./workspace.js";
 import { renderLanding } from "./landing.js";
 import { guideHtml, mountGuide } from "./guide.js";
 import { viewKnowledge as knowledgePage, viewResults as resultsPage } from "./knowledge.js";
@@ -51,7 +54,7 @@ async function loadWorkspace() {
     api("GET", `/api/workspaces/${ws}/suggestions`).then(s => {
       if (S.ws !== ws) return;
       S.suggestions = s;
-      if (S.view === "ask" && !S.thread.length && document.activeElement?.id !== "qi" && !$("#qi")?.value) viewAsk();
+      if (S.view === "ask" && !S.thread.length) fillSuggestions();
     }).catch(() => {});
   } else S.convs = [];
 }
@@ -91,14 +94,17 @@ const NAV = [
 ];
 // Nav groups fold like dropdowns. The group holding the open page is always open; the rest remember their state.
 const NAV_CLOSED = "linkiq:nav:closed";
-const navClosed = () => { try { return new Set(JSON.parse(localStorage.getItem(NAV_CLOSED) || "[]")); } catch { return new Set(); } };
+const navClosed = () => {
+  try { return new Set(JSON.parse(localStorage.getItem(NAV_CLOSED) || '["Build","Team","Platform"]')); }
+  catch { return new Set(); }
+};
 const navOpen = (group, items) => !group || items.some(([k]) => k === S.view) || !navClosed().has(group);
 function toggleNav(group) {
   const closed = navClosed(), items = NAV.find(([g]) => g === group)?.[1] || [];
   if (navOpen(group, items) && !items.some(([k]) => k === S.view)) closed.add(group); else closed.delete(group);
   localStorage.setItem(NAV_CLOSED, JSON.stringify([...closed]));
   const btn = document.querySelector(`[data-navgroup="${CSS.escape(group)}"]`), open = !closed.has(group) || items.some(([k]) => k === S.view);
-  if (btn) { btn.setAttribute("aria-expanded", open); btn.parentElement.classList.toggle("open", open); document.getElementById(btn.getAttribute("aria-controls")).hidden = !open; }
+  if (btn) { btn.setAttribute("aria-expanded", open); btn.parentElement.classList.toggle("open", open); btn.parentElement.classList.toggle("revealed",open); document.getElementById(btn.getAttribute("aria-controls")).hidden = !open; }
 }
 const TITLES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, l]) => [k, l])));
 const NEEDS_WS = new Set(["ask", "search", "data", "analytics", "quality", "tools", "team", "activity"]);
@@ -128,10 +134,10 @@ function render() {
   const k = ws ? KIND[ws.kind] || KIND.database : null;
   const all = spaces(), sp = currentSpace(), inSpace = sp.sources;
   const count = key => key === "data" ? inSpace.length : 0;
-  $("#root").innerHTML = `<a class="skip" href="#view">Skip to content</a><div class="shell">
-    <aside class="side${S.menu ? " open" : ""}" aria-label="LinkIQ">
+  $("#root").innerHTML = `<a class="skip" href="#view">Skip to content</a><div class="shell" data-view-name="${S.view}">
+    <aside class="side" aria-label="LinkIQ">
       <div class="sidehead"><a class="brand" href="#/home" id="brandlink"><span class="mark" aria-hidden="true"></span>LinkIQ</a>
-      <button class="ghost small menubtn" id="menubtn" aria-expanded="${S.menu ? "true" : "false"}" aria-controls="sidebody">${icon(S.menu ? "x" : "menu", 16)}Menu</button></div>
+      <button class="ghost small menubtn" id="menubtn" aria-expanded="false" aria-controls="sidebody">${icon("menu", 18)}Menu</button></div>
       <div class="sidebody" id="sidebody">
       <div class="spacepick">
         <label for="wsp">Workspace</label>
@@ -139,12 +145,12 @@ function render() {
           <select id="wsp" ${all.length > 1 ? "" : "disabled"}>${all.map(s => `<option value="${esc(s.id)}" ${s.id === sp.id ? "selected" : ""}>${esc(s.label)} · ${plural(s.sources.length, "source")}</option>`).join("") || `<option>Personal</option>`}</select></div>
       </div>
       <button class="primary" id="newconn">${icon("plus", 16)}Connect a source</button>
-      <nav class="nav" aria-label="Main">${NAV.map(([group, items]) => {
+      <div class="nav-scroll"><nav class="nav" aria-label="Main">${NAV.map(([group, items]) => {
         const open = navOpen(group, items), id = `ng-${(group || "main").toLowerCase()}`;
-        return `<div class="navgroup${open ? " open" : ""}">${group ? `<button class="navtoggle" data-navgroup="${esc(group)}" aria-expanded="${open}" aria-controls="${id}"><span>${group}</span>${icon("chevron-down", 14)}</button>` : ""}
+        return `<div class="navgroup${open ? " open" : ""}">${group ? `<button class="navtoggle" data-navgroup="${esc(group)}" aria-expanded="${open}" aria-controls="${id}"><span>${group==="Sources"?"Explore":group}</span>${icon("chevron-down", 14)}</button>` : ""}
         <div class="navitems" id="${id}" ${open ? "" : "hidden"}>${items.map(([key, label, ic]) =>
         `<button data-view="${key}" class="${S.view === key ? "on" : ""}" ${S.view === key ? 'aria-current="page"' : ""}>${icon(ic, 16)}<span>${label}</span>${count(key) ? `<span class="count">${fmtNum(count(key))}</span>` : ""}</button>`).join("")}</div></div>`; }).join("")}</nav>
-      ${S.ws ? convNavHtml(ws) : ""}
+      ${S.ws ? convNavHtml(ws) : ""}</div>
       <div class="foot">
         <div class="status"><span title="Superlinked SIE models (search, routing, personal data): ${esc(sie.server)}"><span class="dot ${sie.up ? "ok" : "off"}"></span>SIE ${sie.up ? "on" : "off"}</span>
           <span title="The small language model on Superlinked SIE, used only when the rules can't answer: ${esc(sie.generation)}"><span class="dot ${sie.generation_up ? "ok" : "off"}"></span>Language model ${sie.generation_up ? "on" : "off"}</span></div>
@@ -163,7 +169,8 @@ function render() {
         : `<span class="muted small">No sources yet</span>`}</nav>
         <div class="grow"></div>
         <span class="crumb"><b>${TITLES[S.view]}</b></span>
-        <button class="ghost small" id="kbtn" title="Jump to anything">${icon("search", 14)}<span class="kbd">${navigator.platform.includes("Mac") ? "⌘" : "Ctrl"} K</span></button>
+        ${motionControl}
+        <button class="ghost small" id="kbtn" title="Quick find" aria-keyshortcuts="Control+k Meta+k">${icon("search", 16)}<span class="find-label">Quick find</span><span class="kbd">${navigator.platform.includes("Mac") ? "⌘" : "Ctrl"} K</span></button>
       </div>
       <div id="view" tabindex="-1"></div>
     </main>
@@ -172,7 +179,15 @@ function render() {
   $("#brandlink").onclick = e => { e.preventDefault(); go("home"); };
   $("#newconn").onclick = () => connectDialog();
   $("#kbtn").onclick = palette;
-  $("#menubtn").onclick = () => { S.menu = !S.menu; render(); $("#menubtn").focus(); };
+  $("#menubtn").onclick = () => setMenu(!$(".side").classList.contains("open"),true);
+  syncMotion();
+  requestAnimationFrame(()=> {
+    const list = $(".nav-scroll"), active = $(".nav button[data-view].on");
+    if (active && list && list.clientHeight) {
+      const d = active.getBoundingClientRect().bottom - list.getBoundingClientRect().bottom;
+      if (d>0) list.scrollTop += d+8;
+    }
+  });
   $(".skip").onclick = e => { e.preventDefault(); ($("#view h1") || $("#view")).focus(); };
   mountThemeSwitch($(".side"));
   $("#ws")?.addEventListener("change", e => guard(() => switchTo(e.target.value)));
@@ -181,14 +196,14 @@ function render() {
     const keep = next.sources.find(w => w.id === S.ws) || next.sources[0];
     guard(async () => { await switchTo(keep.id); requestAnimationFrame(() => $("#wsp")?.focus({preventScroll: true})); toast(`Switched to ${next.label}.`); });
   });
-  $$(".side [data-view]").forEach(b => b.onclick = () => { S.menu = false; go(b.dataset.view); });
+  $$(".side [data-view]").forEach(b => b.onclick = () => { go(b.dataset.view); });
   $$(".side [data-navgroup]").forEach(b => b.onclick = () => toggleNav(b.dataset.navgroup));
   // The conversation list is redrawn on its own (refreshConvs), so its buttons are handled by delegation.
   $(".side").addEventListener("click", e => {
     const c = e.target.closest("[data-conv]"), n = e.target.closest("[data-newconv]"), a = e.target.closest("[data-view-all]");
-    if (c) { S.menu = false; openConv(c.dataset.conv); }
-    if (n) { S.menu = false; clearThread(); go("ask"); }
-    if (a) { S.menu = false; go("convs"); }
+    if (c) { openConv(c.dataset.conv); }
+    if (n) { clearThread(); go("ask"); }
+    if (a) { go("convs"); }
   });
   if (!S.ws && NEEDS_WS.has(S.view)) return welcome();
   ({home: viewHome, ask: viewAsk, convs: viewConversations, search: viewSearch, data: viewSources, analytics: viewAnalytics, quality: viewQuality, datasets: viewDatasets, tools: viewTools, team: viewTeam,
@@ -259,23 +274,12 @@ function cardPager(selector, {size = 12, label = "items", singular = label.repla
 
 // ---------------------------------------------------------------- overview and onboarding
 function welcome() {
-  $("#view").innerHTML = `${head("Connect your first source", "LinkIQ answers from what you connect. Start with a database or with a system your company already runs.")}
-    <div class="card" style="margin-bottom:16px">
-      <h2>${icon("table",18)} Try the sample sales data</h2>
-      <p class="muted" style="margin:6px 0 14px">Add the eight example rows from the homepage to your own workspace. Ask about products, revenue and regions.</p>
-      <button id="loadsample" class="primary">${icon("plus",16)} Use sample data</button>
-      <span id="sample-status" role="status"></span>
-    </div>
-    <div class="grid2">
-      <div class="card"><h2>${icon("database", 18)} A PostgreSQL database</h2>
-        <p class="muted" style="margin:6px 0 14px">Paste a read-only URL. LinkIQ lists the tables the login can read, withholds personal columns and profiles values so “Brazil” finds <code>billing_country</code>.</p>
-        <button class="primary" id="go">Connect a database</button></div>
-      <div class="card"><h2>${icon("plug-zap", 18)} A company system over HTTPS</h2>
-        <p class="muted" style="margin:6px 0 14px">An MCP server, a REST API with an OpenAPI spec or a GraphQL service. Read-only tools switch on; tools that change data wait for your review.</p>
-        <button id="gosys">Connect a system</button></div>
-    </div>
-    <p class="muted small">Or start from a file: ${S.me.datasets_enabled ? '<button class="link small" id="gofile">import a CSV, Excel or JSON file, a link or a Google Sheet</button>, or ' : ''}<button class="link small" id="golite">connect a SQLite, DuckDB or Parquet file</button>.</p>
-    <div class="note small">${icon("info", 16)}<span>${hostedDemo ? "This public demo uses Superlinked SIE Cloud. Use sample or non-sensitive data only." : 'Trying it locally? <code>make travel-data</code> loads Wayfare’s real data, then connect <code>postgresql://flights_reader@127.0.0.1:55432/flights</code>.'}</span></div>`;
+  $("#view").innerHTML = startHere(S.me,hostedDemo);
+  mountWaves();
+  for (const point of $$(".sample-sheet .week-point")) point.onclick = () => {
+    const select = point.getAttribute("aria-pressed") !== "true";
+    $$(".sample-sheet .week-point").forEach(p=>p.setAttribute("aria-pressed",String(select && p===point)));
+  };
   $("#go").onclick = () => connectDialog("db");
   $("#gosys").onclick = () => connectDialog("sys");
   if ($("#gofile")) $("#gofile").onclick = () => connectDialog("file");
@@ -301,7 +305,7 @@ function welcome() {
 async function viewHome() {
   const me = S.me, sp = currentSpace(), mine = sp.sources;
   if (!me.workspaces.length) return welcome();
-  $("#view").innerHTML = `${head(`Good to see you, ${esc(me.name.split(" ")[0])}`, `${esc(sp.label)}: everything connected here, what to do next, and where you left off.`)}${skeleton()}`;
+  $("#view").innerHTML = `${greeting(me.name)}${skeleton()}`;
   const fresh = ticket();
   const [allConvs, toks] = await Promise.all([api("GET", "/api/conversations").catch(() => []), api("GET", "/api/tokens").catch(() => [])]);
   if (!fresh()) return;
@@ -311,37 +315,62 @@ async function viewHome() {
     [has("database"), "Connect a database", "Personal columns are withheld the moment it connects.", "connect"],
     [convs.length > 0, "Ask a question", "Every answer shows the SQL or tool call behind it.", "ask"],
     [has("system"), "Connect a company system", "An MCP server or a REST API over HTTPS.", "system"],
-    [has("dataset"), "Build a dataset", "Join tables across databases, or upload a CSV and prepare it for ML.", "datasets"],
+    ...(me.datasets_enabled ? [[has("dataset"), "Build a dataset", "Join tables across databases or upload a CSV.", "datasets"]] : []),
     [toks.length > 0, "Use LinkIQ from Claude or Cursor", "A personal read-only token; the AI sees what you see.", "ai"],
   ];
   const done = steps.filter(s => s[0]).length;
   const byWs = Object.fromEntries(me.workspaces.map(w => [w.id, w]));
   const sourceTable = tableHtml([
-    {key: "label", label: "Name", render: w => `<td>${esc(w.label)}<div class="xs faint">${w.role}</div></td>`},
+    {key: "label", label: "Name", render: w => `<td><button class="link source-name" data-hdata="${w.id}">${esc(w.label)}</button><div class="xs faint">${esc(w.role)}</div></td>`},
     {key: "kind", label: "Kind", render: w => { const k = KIND[w.kind] || KIND.database; return `<td><span class="kind">${icon(k[0], 14)}${k[1]}</span></td>`; }},
     {key: "size", label: "Size", num: true, value: w => w.kind === "system" ? w.tools : w.tables,
       render: w => `<td class="num small">${w.kind === "system" ? plural(w.tools, "tool") : plural(w.tables, "table")}</td>`},
     {key: "actions", label: "", sort: false, render: w => `<td style="text-align:right;white-space:nowrap"><button class="small" data-hask="${w.id}">${icon("message-square", 14)}Ask</button>
       <button class="small ghost" data-hdata="${w.id}">Open</button></td>`},
   ], mine, {flush: true, pageSize: 10, empty: "No sources connected yet."});
-  $("#view").innerHTML = `${head(`Good to see you, ${esc(me.name.split(" ")[0])}`, `${esc(sp.label)}: everything connected here, what to do next, and where you left off.`,
-      `<button id="hanalytics">${icon("chart-column", 14)}Analytics</button><button class="primary" id="hnew">${icon("plus", 16)}Connect</button>`)}
-    <div class="facts">
-      <div><b>${mine.filter(w => w.kind === "database").length}</b><span>databases</span></div>
-      <div><b>${mine.filter(w => w.kind === "system").length}</b><span>systems</span></div>
-      <div><b>${mine.filter(w => w.kind === "dataset").length}</b><span>datasets</span></div>
-      <div><b>${convs.length}</b><span>conversations</span></div>
-    </div>
-    <div class="grid2 golden">
-      <div class="card flush"><div class="cardhead"><h2>Sources</h2><p class="muted small">Databases, datasets and systems in this workspace. Pick one to ask, or open it.</p></div>${sourceTable}</div>
-      <div class="card"><div class="row"><h2 class="grow">Get the most out of LinkIQ</h2><span class="pill ${done === steps.length ? "ok" : ""}">${done} of ${steps.length}</span></div>
-        <ul class="checklist" style="margin-top:10px">${steps.map(([ok, t, d, act]) => `<li class="${ok ? "done" : ""}"><span class="tick">${ok ? icon("check", 13) : ""}</span>
-          <span class="what grow"><b>${t}</b><span class="small muted">${d}</span></span>${ok ? "" : `<button class="small" data-step="${act}">Start</button>`}</li>`).join("")}</ul></div>
-    </div>
-    <div class="card"><div class="row"><h2 class="grow">Recent conversations</h2>${convs.length ? `<button class="small ghost" data-hall>All conversations</button>` : ""}</div>
-      ${convs.length ? `<table class="convtable" style="margin-top:8px"><tbody>${convs.slice(0, 8).map(c => `<tr><td><button class="link" data-hconv="${c.id}">${esc(c.title)}</button></td>
-        <td class="small muted">${esc(byWs[c.workspace]?.label || c.workspace)}</td><td class="small muted num">${plural(c.turns, "question")}</td><td class="small faint">${when(c.updated)}</td></tr>`).join("")}</tbody></table>`
-        : `<p class="muted" style="margin-top:6px">No conversations yet. Pick a source above and ask something like “top 5 products by revenue”.</p>`}</div>`;
+  const counts = Object.keys(KIND).map(kind=>plural(mine.filter(w=>w.kind===kind).length,kind)).join(" · ");
+  $("#view").innerHTML = `<div class="desk-home">
+    ${greeting(me.name)}
+    ${quickAsk(current(),everywhere())}
+    <div class="desk-columns">
+      <div class="desk-stack">
+        <section class="desk-sources">
+          <div class="desk-title"><h2>Sources</h2><button id="hnew" class="small">${icon("plus",15)}Connect</button></div>
+          <p class="range-copy">${counts}</p>
+          ${sourceTable}
+        </section>
+        <section class="desk-recent">
+          <div class="desk-title"><h2>Recent conversations</h2>${convs.length ? `<button class="link small" data-hall>View all (${fmtNum(convs.length)}) ${icon("arrow-right",14)}</button>` : ""}</div>
+          ${convs.length ? convs.slice(0,6).map(c=>`<button class="desk-conv" data-hconv="${c.id}">
+            ${icon(c.pinned?"pin":"message-square",16)}
+            <span class="cv-name">${esc(c.title)}<small>${esc(byWs[c.workspace]?.label || c.workspace)} · ${plural(c.turns,"question")}</small></span>
+            <time>${when(c.updated)}</time>${icon("chevron-right",15)}</button>`).join("") :
+            `<p class="quiet-copy">Your questions will appear here so you can pick up where you left off.</p>`}
+        </section>
+      </div>
+      <div class="desk-stack">
+        <section class="usage-panel">
+          <div class="desk-title"><h2>Activity</h2>
+          <button class="link small" id="hanalytics">Analytics ${icon("arrow-up-right",15)}</button></div>
+          <div id="desk-activity">${skeleton()}</div>
+        </section>
+        <details class="desk-steps" ${done===steps.length?"":"open"}>
+          <summary><span>Getting started</span><span class="step-total">${done} of ${steps.length}</span>${icon("chevron-down",16)}</summary>
+          <progress max="${steps.length}" value="${done}" aria-label="Setup progress"></progress>
+          <ul class="checklist">${steps.map(([ok,t,d,act])=>`<li class="${ok?"done":""}"><span class="tick">${ok ? icon("check",13) : ""}</span>
+            <span class="what grow"><b>${t}</b>${ok ? "" : `<span class="small muted">${d}</span>`}</span>
+            ${ok ? '<span class="sr-only">Done</span>' : `<button class="ghost small" aria-label="${t}" data-step="${act}">${icon("arrow-right",16)}</button>`}</li>`).join("")}</ul>
+        </details>
+      </div>
+    </div></div>`;
+  mountWaves();
+  showActivity($("#desk-activity"),current());
+  $("#quick-ask").onsubmit = e => {
+    e.preventDefault();
+    const question = $("#home-question").value.trim();
+    if (!question) { $("#home-question").focus(); return; }
+    clearThread(); S.prefill=""; go("ask"); ask(question);
+  };
   $("#hnew").onclick = () => connectDialog();
   $("#hanalytics").onclick = () => go("analytics");
   $("#view").onclick = e => {
@@ -544,7 +573,7 @@ function palette() {
 }
 document.addEventListener("keydown", e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && S.me) { e.preventDefault(); if (!$(".modal-bg")) palette(); }
-  if (e.key === "/" && S.me && S.view === "ask" && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA") { e.preventDefault(); $("#qi")?.focus(); }
+  if (e.key === "/" && S.me && (S.view === "ask" || S.view === "home") && !$(".modal-bg") && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA") { e.preventDefault(); ($("#qi") || $("#home-question"))?.focus(); }
 });
 
 // ---------------------------------------------------------------- ask
@@ -650,31 +679,44 @@ function turnHtml(t, i) {
   return `<div class="q">${esc(t.question)}</div><div class="a ${kind}">${body}</div>`;
 }
 
+function fillSuggestions() {
+  const panel = $("#ask-suggestions");
+  if (!panel) return;
+  const examples = S.suggestions.length ? S.suggestions : ["What can I ask?", "Show my sources"];
+  panel.innerHTML = examples.map(s => `<button type="button" data-ask="${esc(s)}">${icon("arrow-up-right",15)}${esc(s)}</button>`).join("");
+  $$("[data-ask]",panel).forEach(b=>b.onclick=()=>ask(b.dataset.ask));
+}
+
 function viewAsk() {
   const w = S.wsInfo, empty = !S.thread.length, system = w?.kind === "system";
   const focusComposer = S.askFocus || empty;
   S.askFocus = false;
   const withheld = w ? w.tables.reduce((n, t) => n + t.columns.filter(c => c.withheld).length, 0) : 0;
   const example = system ? (w.tools.find(x => x.enabled)?.title || "what can you answer").replace(/\.$/, "").toLowerCase() : (w.tables?.[0]?.table ? `how many ${w.tables[0].table.split(".").pop().replace(/_/g, " ")}` : "how many rows");
-  $("#view").innerHTML = `<div class="askwrap">
+  $("#view").innerHTML = `<div class="askwrap${empty?" awaiting":""}">
     ${S.conv ? `<div class="threadbar"><button class="small ghost" id="sum">${icon("file-text", 14)}Summarize</button><button class="small ghost" id="pin">${icon("pin", 14)}Pin</button>
       <button class="small ghost" id="ren">${icon("pencil", 14)}Rename</button><button class="small ghost" id="cexp">${icon("download", 14)}Export</button><button class="small ghost danger" id="del">${icon("trash-2", 14)}Delete</button>
       <div class="seg" role="group" aria-label="Answer style"><button data-style="text" class="${S.style === "text" ? "on" : ""}">Text</button><button data-style="table" class="${S.style === "table" ? "on" : ""}">Tables</button></div></div>` : ""}
-    ${empty ? `<div class="welcome-ask"><h1>Ask ${esc(w?.label || "your data")}</h1>
-      <p>${system ? `Plain English. LinkIQ picks one of ${esc(w.label)}'s ${plural(w.tools.filter(x => x.enabled).length, "enabled tool")}, fills it only with values from your question and shows you the form whenever it would have to guess.`
-        : `Plain English. LinkIQ picks from ${plural(w?.tables.length || 0, "shared table")}, writes checked, read-only SQL and shows its work.${withheld ? ` ${plural(withheld, "personal column")} stay withheld.` : ""}`}</p>
-      ${S.suggestions.length ? `<div class="chips">${S.suggestions.map(s => `<button data-ask="${esc(s)}">${esc(s)}</button>`).join("")}</div>` : ""}</div>` : ""}
+    ${empty ? `<div class="welcome-ask">
+      <div class="desk-art" aria-hidden="true">${contours()}</div>
+      <h1 tabindex="-1">Ask about <em>${esc(everywhere() ? "all sources" : w?.label || "your data")}.</em></h1>
+      <p>${everywhere() ? "LinkIQ will choose from your connected sources and show which one it used." : system ? `Ask about ${plural(w.tools.filter(x=>x.enabled).length,"enabled tool")}. You’ll see a form if more details are needed.`
+        : `Explore ${plural(w?.tables.length || 0,"shared table")} in plain English. See the SQL behind each answer.${withheld ? " LinkIQ withholds " + plural(withheld,"personal column") + "." : ""}`}</p>
+    </div>` : ""}
     ${empty ? "" : `<h1 class="sr-only" tabindex="-1">${esc(S.convs.find(c => c.id === S.conv)?.title || `Ask ${w?.label || ""}`)}</h1>`}
     <div class="thread" aria-busy="${S.busy}">${S.thread.map(turnHtml).join("")}</div>
     <p class="sr-only" role="status" aria-live="polite">${esc(S.announce)}</p>
     <div class="composer"><form id="askf" aria-busy="${S.busy}"><label class="sr-only" for="qi">Question</label>
-      <input id="qi" placeholder="${S.thread.length && !system ? "Ask a follow-up: “only Brazil”, “by year instead”, “top 5”…" : `e.g. ${esc(example)}`}" autocomplete="off" maxlength="500" value="${esc(S.prefill)}">
+      <input id="qi" placeholder="${S.thread.length && !system ? "Ask a follow-up…" : `e.g. ${esc(example)}`}" autocomplete="off" maxlength="500" value="${esc(S.prefill)}">
       <button class="primary" type="submit" ${S.busy ? "disabled" : ""}>${S.busy ? `${spinner()}<span class="sr-only">Asking</span>` : `${icon("send", 15)}Ask`}</button></form>
       <p class="xs faint" style="margin-top:8px;padding-left:4px">${(S.me?.workspaces.length || 0) > 1 ? `<label class="inline"><input type="checkbox" id="every" ${everywhere() ? "checked" : ""}> Ask every source (${S.me.workspaces.length})</label> ` : ""}${system ? "Tools that may change data always ask you to confirm." : "Read-only. The model never writes SQL."} Press <span class="kbd">/</span> to type.</p></div>
+    ${empty ? '<div id="ask-suggestions" aria-label="Suggested questions"></div>' : ""}
   </div>`;
+  mountWaves();
+  fillSuggestions();
   S.prefill = "";
   $("#askf").onsubmit = e => { e.preventDefault(); const q = $("#qi").value.trim(); if (q) ask(q); };
-  $$("[data-ask]").forEach(b => b.onclick = () => ask(b.dataset.ask));
+  $$(".thread [data-ask]").forEach(b => b.onclick = () => ask(b.dataset.ask));
   $$("[data-cmdgo]").forEach(b => b.onclick = () => go(b.dataset.cmdgo));
   $$("[data-cmdsrc]").forEach(b => b.onclick = () => switchTo(b.dataset.cmdsrc, "ask"));
   $("#every")?.addEventListener("change", e => { localStorage.setItem("linkiq:everywhere", e.target.checked ? "1" : "0"); clearThread(); viewAsk(); });
@@ -734,7 +776,7 @@ function viewAsk() {
   $("#ren")?.addEventListener("click", async () => { const t = await promptDialog({title: "Rename conversation", label: "Name", value: S.convs.find(c => c.id === S.conv)?.title || ""}); if (t) guard(async () => { await api("PATCH", `/api/conversations/${S.conv}`, {title: t}); await loadWorkspace(); render(); }); });
   $("#del")?.addEventListener("click", async () => { if (await confirmDialog({title: "Delete this conversation?", body: "Its questions and answers are deleted. This can't be undone.", action: "Delete conversation", danger: true})) guard(async () => { await api("DELETE", `/api/conversations/${S.conv}`); clearThread(); await loadWorkspace(); render(); }); });
   if (!empty && focusComposer) window.scrollTo(0, document.body.scrollHeight);
-  if (focusComposer) $("#qi").focus();
+  if (focusComposer && (!empty || !matchMedia("(pointer: coarse)").matches)) $("#qi").focus({preventScroll:true});
 }
 
 const roleIn = ws => S.me?.workspaces.find(w => w.id === (ws || S.ws))?.role;
@@ -1062,7 +1104,7 @@ function viewData() {
   const rows = w.tables.reduce((n, t) => n + (t.rows || 0), 0);
   $("#view").innerHTML = `${head(esc(w.label), w.kind === "dataset" ? "A dataset LinkIQ built. It's askable like any database." : "What LinkIQ can read here. Personal columns are drawn as redaction marks: they never appear in an answer, export, search or MCP result.",
       `<button class="primary" data-view2="ask">${icon("message-square", 15)}Ask ${esc(w.label)}</button>`)}
-    <div class="facts"><div><b>${w.tables.length}</b><span>shared tables</span></div><div><b>${fmtNum(rows)}</b><span>rows</span></div>
+    <div class="facts"><div><b>${w.tables.length}</b><span>${w.tables.length===1?"shared table":"shared tables"}</span></div><div><b>${fmtNum(rows)}</b><span>${rows===1?"row":"rows"}</span></div>
       <div><b>${withheld}</b><span>personal columns withheld</span></div><div><b>${w.fks.length}</b><span>links between tables</span></div></div>
     ${w.writable ? `<div class="warn">${icon("triangle-alert", 16)}<span>This login can change data. LinkIQ only runs read-only transactions, but a read-only login is safer.</span></div>` : ""}
     ${w.share ? `<div class="note">${icon("boxes", 16)}<span><b>Shared by ${esc(w.share.from)}</b> under a sharing agreement: only these tables and columns${w.share.rows.length ? `, rows where ${w.share.rows.map(r => `${esc(r.column)} is ${esc(r.values.join(", "))}`).join(" and ")}` : ""}.${w.share.aggregate_only ? ` Totals and groups only: no row listings, and groups under ${w.share.k} rows are left out.` : ""} Search and whole-table export are off.</span></div>` : ""}
@@ -1797,7 +1839,7 @@ async function viewAnalytics() {
     x: "label",
     series: [{key: "questions", label: "Questions", tone: "accent"}, {key: "answered", label: "Answered", tone: "ok"}],
     title: "Questions and answers",
-    description: `${fmtNum(t.questions)} questions over ${days} days; ${fmtNum(t.answered)} were answered and ${fmtNum(t.questions - t.answered)} needed another path.`,
+    description: `${plural(t.questions,"question")} in ${days} days. LinkIQ answered ${fmtNum(t.answered)}.`,
   }) : emptyChart("Ask a question to start measuring this source.");
   const outcomeChart = t.questions ? donutChart(outcomes, {
     title: "Outcomes",
@@ -1824,7 +1866,7 @@ async function viewAnalytics() {
       <span class="sep"></span><span>Derived from stored answers and the audit log</span>
       <button class="link small" data-analytics-ask>${icon("message-square", 13)}Ask a question</button></div>
     <div class="facts analytics-facts">
-      <div><b>${fmtNum(t.questions)}</b><span>questions</span></div>
+      <div><b>${fmtNum(t.questions)}</b><span>${t.questions===1?"question":"questions"}</span></div>
       <div><b>${t.answer_rate}%</b><span>answered · ${fmtNum(t.answered)}</span></div>
       <div><b>${fmtNum(t.asked_back)}</b><span>asked back · ${fmtNum(t.refused)} refused</span></div>
       <div><b>${fmtNum(t.median_ms)}<small> ms</small></b><span>median · p95 ${fmtNum(t.p95_ms)} ms</span></div>

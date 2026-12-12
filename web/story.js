@@ -164,7 +164,7 @@ export function story({start,logo,repo,themeSwitch}) {
 
 // Deform the control points of the original curves, keeping both ends anchored.
 // Curves offscreen, behind the account dialog or in background tabs do no work.
-function ribbon(svg) {
+export function ribbon(svg) {
   const sign = svg.classList.contains("east") ? -1 : 1;
   const curves = $$("path",svg).map(path => {
     const original = path.getAttribute("d");

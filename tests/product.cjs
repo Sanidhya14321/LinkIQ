@@ -93,6 +93,9 @@ if (!['127.0.0.1','localhost'].includes(new URL(base).hostname)) throw new Error
     await p.fill('#p',password);
     await p.click('#auth button');
     await p.waitForSelector('#loadsample');
+    assert.equal(await p.locator('.sample-plot .week-point').count(),8);
+    await p.click('.sample-plot .week-point:last-child');
+    assert.equal(await p.innerText('.sample-plot .week-point[aria-pressed=true] .week-detail'),'$8,500');
     console.log('PASS layout, motion, source picker, demo, account navigation, validation and signup');
     await p.click('#loadsample');
     await p.waitForSelector('#qi',{timeout:90000});
@@ -101,11 +104,34 @@ if (!['127.0.0.1','localhost'].includes(new URL(base).hostname)) throw new Error
     await p.click('#askf button');
     const result = await (await answer).json();
     assert.ok(result.rows?.some(row=>Object.values(row).map(Number).includes(13620)),JSON.stringify(result).slice(0,700));
+    await p.click('.nav [data-view="home"]');
+    await p.waitForSelector('.usage-plot button');
+    await p.click('.usage-plot button:last-child');
+    assert.equal(await p.getAttribute('.usage-plot button:last-child','aria-pressed'),'true');
+    await p.click('.usage-plot button:last-child');
+    for (const width of [320,390,820,821,1024,1440]) {
+      await p.setViewportSize({width,height:850});
+      assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),'dashboard overflow at '+width);
+    }
+    await p.setViewportSize({width:390,height:844});
+    await p.fill('#home-question','Total revenue by region');
+    await p.click('#menubtn');
+    assert.ok(await p.locator('.shell main').evaluate(el=>el.inert));
+    await p.keyboard.press('Escape');
+    assert.equal(await p.inputValue('#home-question'),'Total revenue by region');
+    const quick = p.waitForResponse(r=>r.url().endsWith('/ask'),{timeout:90000});
+    await p.click('#quick-ask button');
+    assert.equal((await quick).status(),200);
+    await p.waitForSelector('.thread .hbar-chart');
+    await p.setViewportSize({width:1440,height:850});
+    console.log('PASS weekly preview, activity, mobile menu, draft preservation and quick questions');
     await p.click('.nav [data-view="data"]');
     await p.waitForSelector('#srcadd');
     for (const [view, endpoint] of [['analytics','/analytics'],['knowledge','/api/knowledge'],['results','/api/findings']]) {
       const loaded = p.waitForResponse(r=>new URL(r.url()).pathname.endsWith(endpoint));
-      await p.click('.nav [data-view="'+view+'"]');
+      const item = p.locator('.nav [data-view="'+view+'"]');
+      if (!await item.isVisible()) await item.locator('xpath=../..').locator('.navtoggle').click();
+      await item.click();
       assert.equal((await loaded).status(),200);
       assert.equal(new URL(p.url()).hash,'#/'+view);
     }

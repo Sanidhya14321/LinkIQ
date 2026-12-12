@@ -2,10 +2,9 @@
    Two themes from one set of semantic tokens: every colour is light-dark(light, dark), so components never name a theme.
    The theme follows the OS unless <html data-theme="light|dark"> pins it (web/theme.js). */
 
-@font-face { font-family: "Plex"; src: url("/static/fonts/plex-sans-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "Plex"; src: url("/static/fonts/plex-sans-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
-@font-face { font-family: "Plex"; src: url("/static/fonts/plex-sans-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
-@font-face { font-family: "Plex"; src: url("/static/fonts/plex-sans-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: Newsreader; src: url("/static/fonts/newsreader.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: Newsreader; src: url("/static/fonts/newsreader-italic.woff2") format("woff2"); font-weight: 200 800; font-style: italic; font-display: swap; }
+@font-face { font-family: Inter; src: url("/static/fonts/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "Plex Mono"; src: url("/static/fonts/plex-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Plex Mono"; src: url("/static/fonts/plex-mono-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
 
@@ -14,33 +13,40 @@
 :root[data-theme="dark"] { color-scheme: dark; }
 
 :root {
-  /* --- colour: neutrals (60%) ------------------------------------------------------------------------------------- */
-  --paper:      light-dark(oklch(98.3% 0.008 85),  oklch(15.5% 0.014 222));   /* warm archive paper / petrol night */
-  --surface:    light-dark(oklch(99.8% 0.003 85),  oklch(19.5% 0.016 222));
-  --raised:     light-dark(oklch(100% 0 0),        oklch(23% 0.018 222));   /* dialogs, palette */
-  --sunk:       light-dark(oklch(96% 0.01 85),     oklch(17.3% 0.015 222)); /* table heads, wells */
-  --hover:      light-dark(oklch(95.6% 0.011 85),  oklch(25% 0.019 222));
-  --row-hover:  light-dark(oklch(97.4% 0.012 200), oklch(22% 0.02 215));
-  --seg-on:     light-dark(oklch(100% 0 0),        oklch(28.5% 0.021 220));
-  --ink:        light-dark(oklch(22% 0.032 222),   oklch(97% 0.007 200));   /* headings, strong figures */
-  --text:       light-dark(oklch(25% 0.024 222),   oklch(91.5% 0.011 205));
-  --muted:      light-dark(oklch(45.5% 0.022 222), oklch(73% 0.017 210));
-  --faint:      light-dark(oklch(50% 0.02 222),    oklch(66% 0.016 210));
-  --placeholder:light-dark(oklch(51% 0.02 222),    oklch(64% 0.016 210));
-  /* --- structure (30%) -------------------------------------------------------------------------------------------- */
-  --line:       light-dark(oklch(89.5% 0.012 85),  oklch(28.5% 0.017 222));
-  --line-2:     light-dark(oklch(83% 0.014 85),    oklch(39% 0.019 222));
-  /* --- accent (10%): petrol teal, for actions, selection, focus and links only ------------------------------------- */
-  --accent:       light-dark(oklch(45% 0.095 203), oklch(77% 0.11 192));
-  --accent-hover: light-dark(oklch(39.5% 0.09 205), oklch(83% 0.1 190));
-  --on-accent:    light-dark(oklch(100% 0 0),       oklch(17% 0.03 222));   /* dark mode: a light button with an ink label */
-  --accent-soft:  light-dark(oklch(95% 0.026 195),  oklch(27% 0.045 200));
-  --accent-line:  light-dark(oklch(84% 0.05 195),   oklch(42% 0.07 198));
-  --accent-text:  light-dark(oklch(39% 0.085 205),  oklch(81% 0.1 192));
-  --focus:        light-dark(oklch(45% 0.095 203),  oklch(79% 0.11 192));
-  --selection:    light-dark(oklch(87% 0.06 195),   oklch(37% 0.07 200));
+  /* The public page and authenticated workspace use the same palette. */
+  --page: light-dark(#fafaf7,#151715);
+  --page-ink: light-dark(#1d201c,#f6f5ed);
+  --page-sub: light-dark(#565b54,#bec2b9);
+  --page-line: light-dark(#dedfd8,#363b35);
+  --emphasis: light-dark(#455d45,#b6caae);
+  --plot: light-dark(#446f53,#a6cca7);
+  --page-wash: light-dark(#f5f5f0,#1d211d);
+  --sheet: light-dark(#fff,#1a1d19);
+  --selected: light-dark(#e6ebe2,#333e31);
+  --paper: var(--page);
+  --surface: var(--sheet);
+  --raised: light-dark(#fff,#222520);
+  --sunk: var(--page-wash);
+  --hover: light-dark(#eeefe9,#292d27);
+  --row-hover: light-dark(#f5f7f1,#252b24);
+  --seg-on: light-dark(#fff,#32382e);
+  --ink: var(--page-ink);
+  --text: light-dark(#2c302b,#e4e8df);
+  --muted: var(--page-sub);
+  --faint: light-dark(#656960,#b0b5ab);
+  --placeholder: light-dark(#696e65,#abb2a6);
+  --line: var(--page-line);
+  --line-2: light-dark(#cdd0c7,#474e44);
+  --accent: var(--plot);
+  --accent-hover: light-dark(#355c42,#b8d8ae);
+  --on-accent: var(--surface);
+  --accent-soft: var(--selected);
+  --accent-line: light-dark(#c9d5c4,#54634d);
+  --accent-text: var(--emphasis);
+  --focus: var(--emphasis);
+  --selection: light-dark(#d7e5cf,#455c44);
   /* --- state: only where it carries meaning, always with a word or icon ------------------------------------------- */
-  --ok:        light-dark(oklch(52% 0.135 145), oklch(73% 0.15 145));
+  --ok:        light-dark(#628358,#99b38b);
   --on-ok:     light-dark(oklch(100% 0 0),      oklch(18% 0.02 222));
   --ok-soft:   light-dark(oklch(96% 0.035 145), oklch(26% 0.045 145));
   --ok-line:   light-dark(oklch(86% 0.07 145),  oklch(40% 0.075 145));
@@ -54,34 +60,30 @@
   --bad-line:  light-dark(oklch(85% 0.07 27),   oklch(44% 0.09 25));
   --on-bad:    light-dark(oklch(100% 0 0), oklch(18% 0.02 222));
   --bad-text:  light-dark(oklch(44% 0.15 27),   oklch(83% 0.1 25));
-  /* --- the rail (shell) and other ink surfaces: deep petrol ------------------------------------------------------ */
-  --rail:        light-dark(oklch(24% 0.038 220), oklch(12.5% 0.014 222));
-  --rail-2:      light-dark(oklch(29.5% 0.04 220),  oklch(19% 0.017 222));
-  --rail-3:      light-dark(oklch(36% 0.042 218),  oklch(25% 0.02 220));
-  --rail-line:   light-dark(oklch(30% 0.04 220),  oklch(21% 0.016 222));
-  --rail-text:   light-dark(oklch(94% 0.012 200),  oklch(90% 0.01 205));
-  --rail-muted:  light-dark(oklch(77% 0.025 205),  oklch(71% 0.017 210));
-  --rail-strong: oklch(99% 0.004 200);
-  --rail-accent: oklch(82% 0.11 188);
-  --code-bg:     light-dark(oklch(24% 0.038 220), oklch(12.5% 0.014 222));
-  --code-text:   light-dark(oklch(94% 0.012 200),  oklch(88% 0.012 205));
-  --code-line:   light-dark(oklch(24% 0.038 220), oklch(28.5% 0.017 222));
-  --code-sel:    light-dark(oklch(37% 0.045 218),  oklch(32% 0.05 200));
-  --bubble-bg:   light-dark(oklch(24% 0.038 220), oklch(30% 0.04 215));
-  --bubble-text: light-dark(oklch(95% 0.01 200),  oklch(96% 0.006 200));
-  --toast-bg:    light-dark(oklch(24% 0.038 220), oklch(92% 0.01 205));
-  --toast-text:  light-dark(oklch(95% 0.01 200),  oklch(19% 0.02 222));
-  --scrim:       light-dark(oklch(20% 0.025 222 / 0.42), oklch(5% 0.01 222 / 0.64));
-  /* the signature move: redaction is an opaque bar that always contrasts with the page (ink on paper, paper on ink) */
-  --redact-bg:   light-dark(oklch(22% 0.032 222), oklch(89% 0.014 85));
-  --redact-text: light-dark(oklch(95% 0.01 85),  oklch(19% 0.022 222));
-  --redact-dim:  light-dark(oklch(76% 0.02 210),  oklch(40% 0.02 222));
-  --redact-edge: light-dark(oklch(36% 0.04 218),  oklch(70% 0.017 210));
-  --shade:       light-dark(oklch(22% 0.03 222 / 0.06), oklch(3% 0.01 222 / 0.38));
-  --shade-up:    light-dark(oklch(22% 0.03 222 / 0.17), oklch(3% 0.01 222 / 0.56));
-
-  /* --- type: one family; scale is 16px × √φ per step, so every second step is ×φ (golden ratio) ------------------ */
-  --font: "Plex", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --rail: var(--page-wash);
+  --rail-2: var(--hover);
+  --rail-3: var(--selected);
+  --rail-line: var(--line);
+  --rail-text: var(--text);
+  --rail-muted: var(--muted);
+  --rail-strong: var(--ink);
+  --rail-accent: var(--emphasis);
+  --code-bg: light-dark(#1b2b21,#101611);
+  --code-text: #eef5eb;
+  --code-line: #354838;
+  --code-sel: #405445;
+  --bubble-bg: var(--selected);
+  --bubble-text: var(--ink);
+  --toast-bg: var(--ink);
+  --toast-text: var(--paper);
+  --scrim: light-dark(rgb(24 30 22 / .32),rgb(3 5 3 / .62));
+  --redact-bg: var(--ink);
+  --redact-text: var(--page);
+  --redact-dim: var(--line-2);
+  --shade: light-dark(rgb(30 38 24 / .05),rgb(2 4 2 / .25));
+  --shade-up: light-dark(rgb(30 38 24 / .14),rgb(2 4 2 / .5));
+  --display: Newsreader, Georgia, serif;
+  --font: Inter, ui-sans-serif, system-ui, sans-serif;
   --mono: "Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --t-xs: 0.75rem; --t-sm: 0.8125rem; --t-ui: 0.875rem;      /* 12 / 13 / 14: UI chrome */
   --t-body: 1rem;                                           /* 16: answers, reading */
@@ -93,7 +95,7 @@
   --s-1: 3px; --s-2: 5px; --s-3: 8px; --s-4: 13px; --s-5: 21px; --s-6: 34px; --s-7: 55px; --s-8: 89px;
 
   /* --- shape: radii and elevation grow by √2 (silver ratio, the A-paper proportion) ------------------------------ */
-  --r-xs: 4px; --r-ctl: 6px; --r-md: 8px; --r-surf: 11px; --r-lg: 16px;
+  --r-xs: 4px; --r-ctl: 8px; --r-md: 8px; --r-surf: 14px; --r-lg: 16px;
   --h-sm: 28px; --h-md: 34px; --h-lg: 42px;
   --shadow: 0 1px 2px var(--shade), 0 8px 23px var(--shade);
   --shadow-up: 0 2px 6px var(--shade), 0 23px 64px var(--shade-up);
@@ -273,8 +275,8 @@ summary:hover { color: var(--text); }
 pre { background: var(--code-bg); color: var(--code-text); border: 1px solid var(--code-line); padding: var(--s-4); border-radius: var(--r-ctl); overflow: auto; font-size: var(--t-sm); line-height: 1.6; margin: var(--s-3) 0 0; white-space: pre-wrap; word-break: break-word; }
 pre ::selection { background: var(--code-sel); color: var(--code-text); }
 
-/* --- shell: an ink rail and a paper workspace ---------------------------------------------------------------------- */
-.shell { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
+/* --- shell: workspace navigation ---------------------------------------------------------------------- */
+.shell { display: grid; grid-template-columns: 252px minmax(0,1fr); min-height: 100vh; }
 .side { background: var(--rail); color: var(--rail-text); display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-4); position: sticky; top: 0; height: 100vh; overflow: auto; border-right: 1px solid var(--rail-line); }
 .side ::selection { background: var(--rail-3); color: var(--rail-strong); }
 .side :focus-visible { outline-color: var(--rail-accent); }
