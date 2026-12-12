@@ -182,6 +182,49 @@ class Schema:
         except Denied:
             return False
 
+    def paths(self, start: str, goal: str, limit: int = 12) -> list[list[tuple[str, str, str, str, bool]]]:
+        """Every shortest foreign-key path start -> goal (preferring paths that never fan out). More than one means the
+        goal plays several roles: routes reach airports as origin and as destination, countries through either
+        airport or through the airline."""
+        first = self.path(start, goal)
+        if not first:
+            return [first]
+        fanned = any(h[4] for h in first)
+        out: list = []
+
+        def walk(node, hops, seen):
+            if len(out) >= limit:
+                return
+            if len(hops) == len(first):
+                if node == goal:
+                    out.append(list(hops))
+                return
+            for nxt, nc, oc, fan in self.edges.get(node, []):
+                if nxt not in seen and (fanned or not fan):
+                    walk(nxt, hops + [(node, nc, nxt, oc, fan)], seen | {nxt})
+        walk(start, [], {start})
+        unique = list({tuple(h[:4] for h in p): p for p in out}.values())  # a key declared twice is one path
+        return unique or [first]
+
+    def choose(self, start: str, goal: str, via: list | None) -> list[tuple[str, str, str, str, bool]]:
+        """The one path start -> goal, or a refusal naming the roles when there are several and the plan's `via` (key
+        columns on the path) doesn't pick one. Never a silent first pick: that answers a different question."""
+        found = self.paths(start, goal)
+        if len(found) > 1 and via:
+            picked = [p for p in found if any(h[1] in via or h[3] in via for h in p)]
+            found = picked or found
+        if len(found) > 1:
+            roles = []
+            for p in found:
+                k = next(i for i in range(len(p)) if any(q[i][:4] != p[i][:4] for q in found))
+                roles.append(p[k][1])
+            exc = Denied(422, "ambiguous_join", f"{goal.split('.')[-1]} is linked to {start.split('.')[-1]} in "
+                         f"{len(found)} ways (through {', '.join(dict.fromkeys(roles))}), so LinkIQ won't pick one: "
+                         "say which one you mean.")
+            exc.roles, exc.goal = list(dict.fromkeys(roles)), goal
+            raise exc
+        return found[0]
+
     def path(self, start: str, goal: str) -> list[tuple[str, str, str, str, bool]]:
         """Shortest foreign-key path start -> goal as (from, from_col, to, to_col, fans_out) hops, preferring paths
         that never fan out."""
@@ -232,6 +275,7 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
     lite = meta.get("engine") == "sqlite"  # a SQLite file (F28): same plan, SQLite spellings of the date and number parts
     duck = meta.get("engine") == "duckdb"  # a DuckDB file or Parquet files (F28): Postgres spellings except where noted
     base = sch.table(str(plan.get("table") or ""))
+    via = [str(v) for v in plan.get("via") or [] if isinstance(v, str)][:4]  # key columns naming the path's roles
     joined: dict[str, str] = {base: "t0"}  # table -> alias
     joins: list[S.Composable] = []
     fanout = [False]
@@ -239,7 +283,7 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
     def alias_for(table: str) -> str:
         if table in joined:
             return joined[table]
-        for frm, fc, to, tc, fan in sch.path(base, table):
+        for frm, fc, to, tc, fan in sch.choose(base, table, via):
             if fan:
                 fanout[0] = True
             if to not in joined:
@@ -416,11 +460,18 @@ def compile_plan(plan: dict, meta: dict, scope: list[dict] | None = None) -> Com
         t = sch.table(str(rule.get("table") or ""))
         c, vals = rule.get("column"), rule.get("values") or []
         require(c in sch.tables[t] and vals, 403, "scope", "Your access rule no longer matches this database. Ask the owner.")
-        if t not in joined:
+        if t != base:
             try:
                 hops = sch.path(base, t)
             except Denied:
                 continue  # not linked to the scoped table: none of its rows are in this query
+            if not any(fan for *_, fan in hops) and len(sch.paths(base, t)) > 1:
+                # routes reach airports as origin and as destination: a rule on airports has no one meaning for a route,
+                # so it is never applied through just one of them
+                raise Denied(403, "scope", f"Your access rule on {t.split('.', 1)[1]} can't be applied to "
+                             f"{base.split('.', 1)[1]}, which reaches it in several ways. Ask the owner for a rule on "
+                             f"{base.split('.', 1)[1]} itself.")
+        if t not in joined:
             if any(fan for *_, fan in hops):
                 continue  # the scoped table hangs below the base table: the base rows aren't scoped by it
             alias_for(t)

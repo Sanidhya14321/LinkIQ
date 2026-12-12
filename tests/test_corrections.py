@@ -105,3 +105,23 @@ def test_expected_values():
     res = {"columns": ["rate"], "rows": [{"rate": 0.9234, "currency": "EUR"}]}
     assert _expected_in("0.9234", res) and _expected_in("eur", res) and _expected_in("rate", res)
     assert not _expected_in("1.2", res) and _expected_in(None, res)
+
+
+def test_an_input_carried_over_from_the_call_counts_as_checked_but_not_as_a_default(tmp_path):
+    before = {**BEFORE, "arguments": {"status": "closed"}}
+    fixes, *_ , owner = setup(tmp_path, {"tool": "list_tickets", "arguments": {"status": "closed"}, "note": "same input"})
+    rec = fixes.propose_call(owner, "helpdesk", "show tickets", before, "the list should keep its order")
+    grounded = next(t for t in rec["tests"] if t["test"].startswith("every input value"))
+    assert grounded["ok"]  # the call that ran already passed the gate with status=closed
+    fixes, *_ , owner = setup(tmp_path / "b", {"tool": "list_tickets", "arguments": {}, "defaults": {"status": "closed"}, "note": "x"})
+    rec = fixes.propose_call(owner, "helpdesk", "show tickets", before, "the list should keep its order")
+    grounded = next(t for t in rec["tests"] if t["test"].startswith("every input value"))
+    assert not grounded["ok"] and rec["status"] == "failed"  # a default for every caller must be in the person's words
+
+
+def test_a_comma_list_for_an_array_input_becomes_a_list():
+    tools = [{"name": "forecast", "title": "Forecast", "input_schema": {"properties": {"daily": {"type": "array", "items": {"type": "string"}}}}}]
+    svc = types.SimpleNamespace(sie=types.SimpleNamespace(gen_ready=lambda: True, models={"llm": "m"},
+        chat_tool=lambda *a, **k: {"name": "fix_call", "arguments": {"tool": "forecast", "arguments": {"daily": "t_max, t_min"}, "note": "n"}}))
+    fix = Corrections(None, svc)._llm_call_fix({"label": "W"}, tools, "q", {"tool": "forecast", "arguments": {}}, "r", None, [])
+    assert fix["arguments"]["daily"] == ["t_max", "t_min"]

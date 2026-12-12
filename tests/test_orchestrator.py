@@ -413,3 +413,20 @@ def test_place_codes_are_grounded_by_their_names_and_back():
     from linkiq.systems import grounded
     assert grounded("TX", "active weather alerts for Texas") and grounded("Texas", "alerts in TX")
     assert not grounded("CA", "alerts in Texas") and not grounded("TX", "active weather alerts")
+
+
+def test_a_join_key_left_empty_is_asked_back_not_crashed_or_dropped():
+    from linkiq.orchestrator import Stop, combine_join
+    a = {"columns": ["city", "tickets"], "rows": [{"city": "Lisbon", "tickets": 3}, {"city": None, "tickets": 2}]}
+    b = {"columns": ["city", "listings"], "rows": [{"city": "Lisbon", "listings": 9}, {"city": "Porto", "listings": 4}]}
+    with pytest.raises(Stop) as e:
+        combine_join(a, b)
+    assert "no city" in str(e.value.args[1] if len(e.value.args) > 1 else e.value)
+
+
+def test_keys_are_pushed_down_only_when_every_key_is_a_stored_value():
+    from linkiq.orchestrator import Orchestrator
+    meta = {"shared": ["public.routes"], "values": {"public.routes": {"destination": ["LIS", "OPO", "BCN", "JFK"]}}}
+    plan = {"table": "public.routes", "group_by": ["destination"]}
+    assert Orchestrator.push_keys(plan, meta, [["Lisbon"], ["LIS", "OPO", "BCN"]]) == ("destination", ["LIS", "OPO", "BCN"])
+    assert Orchestrator.push_keys(plan, meta, [["LIS", "XXX"]]) is None

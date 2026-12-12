@@ -311,3 +311,13 @@ def test_only_a_systems_owner_saves_its_rows_as_a_dataset(tmp_path, monkeypatch)
                    "('s','owner@example.com','owner',?,0,'active'), ('s','ana@example.com','analyst',?,0,'active')", (uid, uid))
     r = ana.post("/api/workspaces/s/system/snapshot", json={"tool": "list_tickets", "arguments": {}})
     assert r.status_code == 403 and r.json()["error"]["code"] == "owner_only"
+
+
+def test_people_by_role_are_personal_and_code_lists_are_not_phone_numbers():
+    from linkiq.profiling import regex_hits
+    from linkiq.workspaces import personal
+    assert all(personal(c) for c in ("host_name", "reviewer_name", "customer_name", "passengername", "username"))
+    assert not any(personal(c) for c in ("name", "city_name", "product_name", "airline_name", "country_name"))
+    assert regex_hits("320 321 319 738") == [] and regex_hits("CR2 ERJ 319 320 321") == []
+    assert [h[2] for h in regex_hits("call +351 912 345 678")] == ["phone number"]
+    assert [h[2] for h in regex_hits("at (555) 123 4567 or 555-123-4567")] == ["phone number", "phone number"]

@@ -122,7 +122,7 @@ FEATURES = [  # route -> the feature its SIE calls are billed to (first match wi
     (r"^/api/workspaces/[^/]+/unlock$", "unlock tables"), (r"^/api/datasets", "datasets and ML"),
     (r"^/api/mcp/", "MCP generated tools"), (r"^/api/models/warm$", "warm-up"),
     (r"^/api/conversations", "conversation summaries"), (r"^/api/workspaces/[^/]+/(selftest|glossary|learned)", "quality (F27)"), (r"^/api/workspaces/[^/]+/(query|tools)", "saved tools and queries"),
-    (r"^/api/(org|orgs|alliances|shares|join|keys)\b", "alliances"),
+    (r"^/api/(org|orgs|alliances|shares|join|keys)\b", "alliances"), (r"^/api/knowledge", "knowledge base (F30)"),
 ]
 
 
@@ -397,6 +397,12 @@ def activity(ws: str, w: Who = Depends(who)):
                      f"ON u.id=a.actor WHERE a.workspace=?{mine} ORDER BY a.seq DESC LIMIT 200", args)
 
 
+@app.get("/api/workspaces/{ws}/analytics")
+def analytics(ws: str, days: int = 14, w: Who = Depends(who)):
+    """Deterministic dashboard analytics: owners see the workspace, others see only their own usage."""
+    return service.analytics(w, ws, days)
+
+
 # --- ask ----------------------------------------------------------------------------------------------------------------
 @app.post("/api/workspaces/{ws}/ask")
 def ask(ws: str, data: dict = JSON, w: Who = Depends(who)):
@@ -542,6 +548,57 @@ def selftest(ws: str, w: Who = Depends(who)):
 @app.post("/api/workspaces/{ws}/selftest")
 def selftest_run(ws: str, w: Who = Depends(who)):
     return service.rerun_selftest(w, ws)
+
+
+@app.get("/api/workspaces/{ws}/tools/suggested")
+def tools_suggested(ws: str, w: Who = Depends(who)):
+    return {"suggestions": service.suggested_tools(w, ws)}
+
+
+# --- F30: the shared knowledge base ------------------------------------------------------------------------------------
+@app.get("/api/knowledge")
+def knowledge(w: Who = Depends(who)):
+    return service.knowledge.overview(w)
+
+
+@app.post("/api/knowledge/notes")
+def knowledge_note(data: dict = JSON, w: Who = Depends(who)):
+    return service.knowledge.add_note(w, str(data.get("workspace") or ""), data.get("text"), data.get("table") or None,
+                                      data.get("column") or None)
+
+
+@app.delete("/api/knowledge/notes/{note}")
+def knowledge_note_delete(note: str, w: Who = Depends(who)):
+    service.knowledge.delete_note(w, note)
+    return {"ok": True}
+
+
+# --- findings: results of a demo or check run, kept in the app to show ----------------------------------------------
+@app.post("/api/findings")
+def findings_add(data: dict = JSON, w: Who = Depends(who)):
+    require(w.via == "session", 403, "session_only", "Findings are saved from a signed-in session.")
+    title = " ".join(str(data.get("title") or "").split())[:120]
+    items = data.get("items")
+    require(title and isinstance(items, list) and isinstance(data.get("summary"), dict), 422, "invalid_findings",
+            "Send a title, a summary object and a list of items.")
+    fid = uuid.uuid4().hex[:12]
+    with service.store.tx() as db:
+        db.execute("INSERT INTO findings VALUES (?,?,?,?,?,?)", (fid, w.id, title, time.time(),
+                   json.dumps(data["summary"], default=str), json.dumps(items[:500], default=str)))
+    return {"id": fid}
+
+
+@app.get("/api/findings")
+def findings_list(w: Who = Depends(who)):
+    rows = service.store.all("SELECT id, title, created, summary FROM findings WHERE user_id=? ORDER BY created DESC LIMIT 50", (w.id,))
+    return {"findings": [r | {"summary": json.loads(r["summary"])} for r in rows]}
+
+
+@app.get("/api/findings/{fid}")
+def findings_get(fid: str, w: Who = Depends(who)):
+    row = service.store.one("SELECT * FROM findings WHERE id=? AND user_id=?", (fid, w.id))
+    require(row, 404, "no_findings", "No such findings.")
+    return row | {"summary": json.loads(row["summary"]), "items": json.loads(row["items"])}
 
 
 @app.get("/api/workspaces/{ws}/glossary")

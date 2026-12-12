@@ -83,6 +83,12 @@ class Corrections:
         require(tools, 422, "no_tools", "No read-only tools are switched on to use instead.")
         trace: list = []
         proposal = self._llm_call_fix(w, tools, question or "", before, reason, expected, trace)
+        if proposal is not None:  # inputs that don't fit get one retry, told what was wrong
+            problems = self._input_problems(tools, question or "", before, proposal, reason, expected)
+            if problems:
+                again = self._llm_call_fix(w, tools, question or "", before, reason, expected, trace, problems)
+                if again is not None:
+                    proposal = again
         if proposal is None:
             return self._save(who, ws, "system", before["tool"], question, reason, expected, before, None,
                               [{"test": "a fix was proposed", "ok": False, "detail": "the small LLM is off or gave no fix"}], trace)
@@ -96,13 +102,33 @@ class Corrections:
         require(category in (None, "", *CATEGORIES), 422, "invalid_category", "Pick what kind of mistake it is.")
         return f"{CATEGORIES[category]}: {reason}" if category else reason
 
+    def _input_problems(self, tools: list[dict], question: str, before: dict, fix: dict, reason: str,
+                        expected: str | None) -> list[str]:
+        """What the input checks of _test_call would reject, in words for the retry."""
+        from .systems import check_arguments, grounded
+        tool = next((x for x in tools if x["name"] == fix["tool"]), None)
+        if tool is None:
+            return [f"{fix['tool']} is not one of the tools"]
+        props = (tool.get("input_schema") or {}).get("properties") or {}
+        args = {**{k: v for k, v in fix["defaults"].items() if k not in fix["arguments"]}, **fix["arguments"]}
+        said, kept = _text(question, reason, expected), before.get("arguments") or {}
+        loose = [k for k, v in fix["arguments"].items() if kept.get(k) != v and not grounded(v, said, props.get(k))] \
+            + [k for k, v in fix["defaults"].items() if not grounded(v, said, props.get(k))]
+        return list(check_arguments(tool, args)) + [f"{k}: that value isn't in the question or the explanation" for k in loose] \
+            + [f"{k}: the tool has no such input" for k in args if props and k not in props]
+
     def _llm_call_fix(self, w: dict, tools: list[dict], question: str, before: dict, reason: str, expected: str | None,
-                      trace: list) -> dict | None:
+                      trace: list, problems: list[str] | None = None) -> dict | None:
         from .systems import card
         sie = self.svc.sie
         if not sie.gen_ready():
             return None
         names = [t["name"] for t in tools][:24]
+
+        def inputs(name):  # the input names and types, so a list stays a list
+            props = (next((t for t in tools if t["name"] == name), {}).get("input_schema") or {}).get("properties") or {}
+            return {k: v.get("type") if v.get("type") != "array" else f"array of {(v.get('items') or {}).get('type', 'string')}"
+                    for k, v in props.items() if isinstance(v, dict)}
         sample = json.dumps((before.get("rows") or [])[:3], default=str)[:900]
         system = (f"A person says a call to {w['label']} gave a wrong result. Propose a fixed call. Use only these tools:\n"
                   + "\n".join(f"- {t['name']}: {card(t)[:300]}" for t in tools[:24])
@@ -111,7 +137,9 @@ class Corrections:
                     "(only if the person says which fields are wanted). /no_think")
         user = (f"Question: {question or '(called directly)'}\nCall that ran: {before['tool']} {json.dumps(before.get('arguments') or {})}\n"
                 f"Result columns: {before.get('columns')}\nFirst rows: {sample}\nWhat is wrong: {reason}"
-                + (f"\nExpected: {expected}" if expected else ""))
+                + (f"\nExpected: {expected}" if expected else "")
+                + (f"\nInputs of {before['tool']}: {json.dumps(inputs(before['tool']))[:900]}" if inputs(before["tool"]) else "")
+                + (f"\nYour last proposal was rejected: {'; '.join(problems)[:600]}. Fix exactly these." if problems else ""))
         started = time.perf_counter()
         out = sie.chat_tool(system, user, [{"name": "fix_call", "description": "The corrected call.", "parameters": {
             "type": "object", "properties": {
@@ -130,6 +158,11 @@ class Corrections:
                "note": str(a.get("note") or "")[:300]}
         fix["arguments"] = {k: v for k, v in fix["arguments"].items() if v not in (None, "")}
         fix["defaults"] = {k: v for k, v in fix["defaults"].items() if v not in (None, "")}
+        props = (next((t for t in tools if t["name"] == fix["tool"]), {}).get("input_schema") or {}).get("properties") or {}
+        for part in ("arguments", "defaults"):  # "a, b" for an array input is the list [a, b]
+            for k, v in list(fix[part].items()):
+                if isinstance(v, str) and (props.get(k) or {}).get("type") == "array" and v.lower() not in ("true", "false"):
+                    fix[part][k] = [x.strip() for x in v.split(",") if x.strip()]
         return fix
 
     def _test_call(self, who: Who, ws: str, w: dict, tools: list[dict], question: str, before: dict, fix: dict,
@@ -148,7 +181,9 @@ class Corrections:
         args = {**{k: v for k, v in fix["defaults"].items() if k not in fix["arguments"]}, **fix["arguments"]}
         problems = check_arguments(tool, args)
         t("the inputs fit the tool's schema", not problems, problems or None)
-        loose = [k for k, v in {**fix["arguments"], **fix["defaults"]}.items() if not grounded(v, said, props.get(k))]
+        kept = before.get("arguments") or {}  # an input carried over unchanged already passed this check on that call
+        loose = [k for k, v in fix["arguments"].items() if kept.get(k) != v and not grounded(v, said, props.get(k))] \
+            + [k for k, v in fix["defaults"].items() if not grounded(v, said, props.get(k))]  # a default must be in their words
         t("every input value comes from the question or your explanation", not loose, loose or None)
         unknown = [k for k in {**fix["arguments"], **fix["defaults"]} if props and k not in props]
         t("only inputs the tool has", not unknown, unknown or None)

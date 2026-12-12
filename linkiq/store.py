@@ -126,6 +126,13 @@ MIGRATIONS = [
        DROP TABLE vectors;
        ALTER TABLE vectors_new RENAME TO vectors;
        CREATE INDEX IF NOT EXISTS vectors_by_text ON vectors (text_hash, model);""",
+    # 9: the shared knowledge base's notes (F30), and findings: the results of a demo or check run, kept in the app so
+    #    they can be shown from it (every question, its answer, the SQL or call, the checks and what they cost).
+    """CREATE TABLE IF NOT EXISTS knowledge_notes (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ws TEXT NOT NULL,
+         tbl TEXT, col TEXT, text TEXT NOT NULL, created REAL NOT NULL);
+       CREATE INDEX IF NOT EXISTS knowledge_notes_ws ON knowledge_notes (ws);
+       CREATE TABLE IF NOT EXISTS findings (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL,
+         created REAL NOT NULL, summary TEXT NOT NULL, items TEXT NOT NULL);""",
 ]
 
 

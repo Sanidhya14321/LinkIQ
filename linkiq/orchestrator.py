@@ -762,6 +762,10 @@ def combine_join(a: dict, b: dict, sie=None, trace=None, names=("a", "b")) -> tu
     `b` (no silent drops, no rows counted twice)."""
     ka, kb = pick_keys(a, b)
     keys_a = [r[ka] for r in a["rows"]]
+    if blank := sum(1 for k in keys_a if k is None or (isinstance(k, str) and not k.strip())):
+        raise Stop("clarify", f"{blank} row{'s' if blank > 1 else ''} of {names[0]} {'have' if blank > 1 else 'has'} no {ka}, so "
+                              f"{'they' if blank > 1 else 'it'} can't be matched with {names[1]} and a combined answer would leave "
+                              f"{'them' if blank > 1 else 'it'} out. Filter {names[0]} to rows with a {ka}, or ask each source separately.")
     mapping, how, unmatched = match_values(keys_a, [r[kb] for r in b["rows"]], sie, trace)
     if unmatched:
         raise Stop("clarify", f"{names[1]} has no row for {_few(unmatched)}, so a combined answer would leave "
@@ -1255,6 +1259,7 @@ class Orchestrator:
         def ops(sid: str) -> set[str]:  # how a step's rows are used: the first target carries into every combine
             first = combines[0]["target"]
             return {c["op"] for c in combines if sid in (c["target"], c["using"]) or sid == first}
+        deferred: list[dict] = []
         for wave in levels(dag["steps"]):
             jobs = []
             with ThreadPoolExecutor(max(1, len(wave))) as pool:
@@ -1268,6 +1273,10 @@ class Orchestrator:
                         results[s["id"]], records[s["id"]] = job.result()
                     except (Stop, Denied) as exc:
                         failures.append((s, exc))
+            capped = [(s, exc) for s, exc in failures if getattr(exc, "capped", False)]
+            if capped and len(capped) == len(failures) and not fixed:
+                deferred += [s for s, _ in capped]  # retried after the other steps, with their keys pushed down
+                failures = []
             for s, exc in failures:
                 trace.append({"step": f"{s['id']} · {s['label']}", "how": f"“{s['question']}”", "result": f"stopped: {exc.message}"})
             if failures:
@@ -1276,10 +1285,31 @@ class Orchestrator:
                     raise Stop("refusal", exc.message)
                 raise Stop(exc.kind if isinstance(exc, Stop) else "clarify", f"{s['label']}: {exc.message}")
             for s in wave:
+                if s["id"] not in records:
+                    continue  # deferred
                 rec = records[s["id"]]
                 trace.append({"step": f"{s['id']} · {s['label']}", "how": f"“{s['question']}” — {rec['model']}",
                               "result": f"{len(results[s['id']]['rows'])} rows" + (f" · {rec['call']}" if rec.get("call") else ""),
                               "ms": rec["ms"]})
+        for s in deferred:
+            partners = [c["using"] if c["target"] == s["id"] else c["target"] for c in combines
+                        if s["id"] in (c["target"], c["using"]) and c["op"] in ("join", "filter")]
+            cands = []
+            for o in partners:
+                if o in results:
+                    r = results[o]
+                    for col in r["columns"]:
+                        vals = [x.get(col) for x in r["rows"]]
+                        if col not in r.get("masked", []) and vals and all(isinstance(v, str) and v for v in vals):
+                            cands.append(list(dict.fromkeys(vals)))
+            try:
+                results[s["id"]], records[s["id"]] = self._step(who, s, question, ops(s["id"]), None, None, keys=cands or None)
+            except (Stop, Denied) as exc:
+                trace.append({"step": f"{s['id']} · {s['label']}", "how": f"“{s['question']}”", "result": f"stopped: {exc.message}"})
+                raise Stop(exc.kind if isinstance(exc, Stop) else "clarify", f"{s['label']}: {exc.message}") from None
+            rec = records[s["id"]]
+            trace.append({"step": f"{s['id']} · {s['label']}", "how": f"“{s['question']}” — {rec['model']} (keys pushed down)",
+                          "result": f"{len(results[s['id']]['rows'])} rows", "ms": rec["ms"]})
         if problem := measure_problem(question, [r["plan"] for r in records.values() if r.get("plan")]):
             raise Stop("clarify", problem)
         label = lambda sid: sources[_ws(dag, sid)]["label"]  # noqa: E731
@@ -1351,7 +1381,24 @@ class Orchestrator:
                                                          for m in records[s["id"]].get("masked") or []}),
                 "scope": scope}
 
-    def _step(self, who, s: dict, question: str, ops: set[str], dep: dict | None, fixed: dict | None):
+    @staticmethod
+    def push_keys(plan: dict, meta: dict, candidates: list[list[str]]) -> tuple[str, list[str]] | None:
+        """(grouping column, keys) when every key of one candidate list is a stored (profiled) value of one of the
+        plan's grouping columns: `IN (keys)` then removes only rows the combine would drop anyway (exact values)."""
+        base = plan.get("table") or ""
+        for ref in plan.get("group_by") or []:
+            ref = str(ref)
+            table, col = (".".join(ref.split(".")[:-1]), ref.split(".")[-1]) if "." in ref else (base, ref)
+            if table.count(".") == 0:
+                table = next((t for t in meta.get("shared", []) if t.split(".")[-1] == table), table)
+            stored = set((meta.get("values") or {}).get(table, {}).get(col) or [])
+            for keys in candidates:
+                if keys and len(keys) <= 500 and set(keys) <= stored:
+                    return ref, keys
+        return None
+
+    def _step(self, who, s: dict, question: str, ops: set[str], dep: dict | None, fixed: dict | None,
+              keys: list[list[str]] | None = None):
         if not who.can_read(s["workspace"]):
             raise Denied(403, "no_access", "You don't have access to that source.")
         w = self.svc.ws.get(s["workspace"])
@@ -1391,12 +1438,19 @@ class Orchestrator:
                 raise Stop("clarify", problem)
             if matching and not ({float(plan.get("limit") or 0)} & numbers(s["question"])):
                 plan["limit"] = MAX_ROWS  # every key is needed to match: the default 100-row page isn't enough
+            if keys and (pushed := self.push_keys(plan, meta, keys)):
+                # routes per destination is 3,000 rows; only the other step's airports are needed: exact keys, pushed down
+                plan["filters"] = [*(plan.get("filters") or []), {"column": pushed[0], "op": "in", "value": pushed[1]}]
+                inner.append({"step": "push down", "how": "the other step's keys as a filter (exact stored values)",
+                              "result": f"{pushed[0]} in {len(pushed[1])} values"})
         from .query import compile_plan, run
         compiled = compile_plan(plan, meta, who.scopes.get(s["workspace"]))  # the person's row rules, every time
         result = self.svc._mask(s["workspace"], meta, run(self.svc.ws.url(s["workspace"]), compiled))
         if result["capped"] and matching:
-            raise Stop("clarify", f"“{s['question']}” returned more than {plan.get('limit')} rows, so LinkIQ can't match every "
+            exc = Stop("clarify", f"“{s['question']}” returned more than {plan.get('limit')} rows, so LinkIQ can't match every "
                                   "key. Narrow it down (a year, a filter).")
+            exc.capped = not keys  # retried once with the other step's keys pushed down
+            raise exc
         rec = {"id": s["id"], "workspace": s["workspace"], "label": s["label"], "kind": w["kind"], "question": s["question"],
                "plan": plan, "sql": result["sql"], "rows": len(result["rows"]), "columns": result["columns"],
                "scope": result.get("scope") or [], "masked": result.get("masked") or [], "model": model,

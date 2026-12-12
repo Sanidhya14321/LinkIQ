@@ -551,3 +551,96 @@ def test_a_total_of_the_rows_entity_places_the_entity_word():
             "group_by": [], "filters": [{"column": "year", "op": "=", "value": 2020}]}
     assert Planner.loose_words(meta, "population in 2020 of the countries", plan) == []
     assert Planner.loose_words(meta, "population in 2020 of big countries", plan) == ["big", "countries"]
+
+
+ROUTES_META = {"tables": {"public.routes": COLS(("route_id", "integer"), ("airline_id", "integer"), ("origin", "text"), ("destination", "text")),
+                          "public.airports": COLS(("iata_code", "text"), ("name", "text"), ("country_code", "text")),
+                          "public.airlines": COLS(("airline_id", "integer"), ("name", "text"), ("country_code", "text")),
+                          "public.countries": COLS(("code", "text"), ("name", "text"))},
+               "pii": {}, "values": {}, "rows": {},
+               "shared": ["public.routes", "public.airports", "public.airlines", "public.countries"],
+               "fks": [("public.routes", "origin", "public.airports", "iata_code"),
+                       ("public.routes", "destination", "public.airports", "iata_code"),
+                       ("public.routes", "airline_id", "public.airlines", "airline_id"),
+                       ("public.airports", "country_code", "public.countries", "code"),
+                       ("public.airlines", "country_code", "public.countries", "code")]}
+
+
+def test_a_table_reached_in_several_ways_is_never_joined_by_a_silent_first_pick():
+    from linkiq.auth import Denied
+    from linkiq.planner import QUESTION, compile_plan, pick_role
+    from linkiq.query import compile_plan as strict
+    plan = {"table": "public.routes", "metrics": [{"op": "count", "column": "*"}],
+            "filters": [{"column": "countries.name", "op": "=", "value": "Portugal"}]}
+    with pytest.raises(Denied) as e:
+        strict(dict(plan), ROUTES_META)
+    assert e.value.code == "ambiguous_join" and set(e.value.roles) == {"origin", "destination", "airline_id"}
+    assert pick_role(["airline_id", "origin", "destination"], plan, "number of routes to Portugal") == "destination"
+    assert pick_role(["airline_id", "origin", "destination"], plan, "routes departing from Portugal") == "origin"
+    assert pick_role(["airline_id", "origin", "destination"], plan, "routes flown by airlines of Portugal") == "airline_id"
+    assert pick_role(["airline_id", "origin", "destination"], plan, "routes in Portugal") is None
+    QUESTION.set("number of routes to Portugal")
+    sql = compile_plan(dict(plan), ROUTES_META).query.as_string(None)
+    assert '"destination"' in sql and '"origin"' not in sql and "airlines" not in sql
+    QUESTION.set("routes in Portugal")
+    with pytest.raises(Denied):
+        compile_plan(dict(plan), ROUTES_META)
+
+
+def test_a_key_named_only_as_the_grouping_is_no_role_hint():
+    from linkiq.planner import pick_role
+    plan = {"group_by": ["public.airlines.name"], "filters": [{"column": "countries.name", "op": "=", "value": "Portugal"}]}
+    assert pick_role(["airline_id", "origin", "destination"], plan, "number of routes per airline from Portugal") == "origin"
+
+
+def test_a_question_naming_a_withheld_column_is_refused_not_answered_with_another():
+    meta = {"pii": {"public.listings": ["host_name"]}, "shared": ["public.listings"]}
+    assert Planner.names_personal(meta, "show host names") == ("public.listings", "host_name")
+    assert Planner.names_personal(meta, "how many hosts per city") is None
+
+
+def test_a_row_rule_on_a_table_reached_in_several_ways_refuses():
+    from linkiq.auth import Denied
+    from linkiq.query import compile_plan as strict
+    plan = {"table": "public.routes", "metrics": [{"op": "count", "column": "*"}], "filters": [], "via": ["destination"]}
+    with pytest.raises(Denied) as e:
+        strict(plan, ROUTES_META, [{"table": "public.airports", "column": "country_code", "values": ["PT"]}])
+    assert e.value.code == "scope"
+    ok = strict({"table": "public.airports", "metrics": [{"op": "count", "column": "*"}]}, ROUTES_META,
+                [{"table": "public.airports", "column": "country_code", "values": ["PT"]}])
+    assert "PT" in ok.query.as_string(None)
+
+
+LISTINGS_META = {"tables": {"public.listings": COLS(("listing_id", "integer"), ("city", "text"), ("number_of_reviews", "integer"), ("price_eur", "numeric")),
+                            "public.reviews": COLS(("review_id", "integer"), ("listing_id", "integer"), ("comments", "text"))},
+                 "pii": {}, "values": {"public.listings": {"city": ["Lisbon", "Porto"]}}, "rows": {},
+                 "shared": ["public.listings", "public.reviews"], "fks": [("public.reviews", "listing_id", "public.listings", "listing_id")]}
+
+
+def test_a_count_named_column_with_another_aggregate_is_that_column_not_a_count_of_rows():
+    from linkiq.planner import count_column
+    from linkiq.query import Schema
+    sch = Schema(LISTINGS_META)
+    assert count_column(sch, "average number of reviews by city") == ("number of reviews", "number_of_reviews")
+    assert count_column(sch, "total number of reviews per city") == ("number of reviews", "number_of_reviews")
+    assert count_column(sch, "number of reviews by city") is None  # a bare count keeps counting rows
+    plan = Planner(None)._rules(LISTINGS_META, ["public.listings", "public.reviews"], "average number of reviews by city", [])
+    assert plan and plan["table"] == "public.listings" and plan["metrics"][0]["op"] == "avg" \
+        and plan["metrics"][0]["column"].endswith("number_of_reviews")
+
+
+def test_counting_a_tables_rows_answers_how_many_of_that_table():
+    meta = {"tables": {"public.neighbourhoods": COLS(("neighbourhood_id", "integer"), ("city", "text"), ("neighbourhood", "text")),
+                       "public.cities": COLS(("city", "text"), ("country_code", "text"))},
+            "pii": {}, "values": {}, "rows": {}, "shared": ["public.neighbourhoods", "public.cities"],
+            "fks": [("public.neighbourhoods", "city", "public.cities", "city")]}
+    plan = Planner(None)._rules(meta, ["public.neighbourhoods", "public.cities"], "how many neighbourhoods per city", [])
+    assert plan and plan["table"] == "public.neighbourhoods" and plan["metrics"][0]["op"] == "count"
+    listing = {"table": "public.neighbourhoods", "columns": ["city"]}  # a listing doesn't count: the column is still named
+    assert Planner.unplaced(meta, "show neighbourhood by city", listing) == ["neighbourhood"]
+
+
+def test_motion_verbs_are_not_qualifiers():
+    plan = {"table": "public.routes", "metrics": [{"op": "count", "column": "*"}],
+            "filters": [{"column": "public.airlines.name", "op": "=", "value": "Ryanair"}]}
+    assert Planner.loose_words(ROUTES_META, "how many routes does Ryanair fly", plan) == []

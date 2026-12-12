@@ -17,6 +17,7 @@ import psycopg
 from cryptography.fernet import Fernet
 
 from .auth import Denied, Who, require
+from .profiling import PERSON_ROLES
 from .query import is_sqlite, lite_inspect, lite_profile
 from .store import Store
 
@@ -24,9 +25,9 @@ SYSTEM = ("pg_catalog", "information_schema", "pg_toast")
 PII = re.compile(r"(^|_)(e?mail|email_address|phone|mobile|tel|fax|postal|postal_code|ssn|social_security|passport|"
                  r"national_id|tax_id|address|street|address_line\d?|postcode|post_code|zip|zipcode|birth|dob|"
                  r"date_of_birth|first_name|last_name|full_name|surname|ip|ip_address|iban|account_number|card|"
-                 r"card_number|password|secret|token|license_number)($|_)", re.I)
+                 r"card_number|password|secret|token|license_number|" + PERSON_ROLES + r"_?name|username)($|_)", re.I)
 MAX_SOURCES = 10
-PROFILE_DISTINCT = 3000  # text columns with at most this many values are profiled for filter matching
+PROFILE_DISTINCT = 6000  # text columns with at most this many values are profiled for filter matching
 
 
 def slug(text: str) -> str:

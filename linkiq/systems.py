@@ -328,12 +328,28 @@ def from_swagger2(spec: dict, spec_url: str) -> dict:
     return json.loads(json.dumps(out).replace('"#/parameters/', '"#/components/parameters/'))
 
 
+def parse_spec(reply) -> dict:
+    """An OpenAPI document as JSON or YAML (many services publish only YAML). YAML is read with safe_load: plain data,
+    never objects."""
+    try:
+        return json.loads(reply.body) if hasattr(reply, "body") else reply.json()
+    except ValueError:
+        pass
+    import yaml
+    try:
+        spec = yaml.safe_load(reply.text())
+    except yaml.YAMLError:
+        spec = None
+    require(isinstance(spec, dict), 422, "invalid_spec", "That isn't an OpenAPI 3 or Swagger 2.0 document (JSON or YAML).")
+    return json.loads(json.dumps(spec, default=str))  # YAML dates as text, like JSON
+
+
 def openapi_tools(spec: dict, spec_url: str, base_url: str | None = None) -> tuple[str, list[dict]]:
     """(base URL, tools) from an OpenAPI 3 document (Swagger 2.0 is converted first)."""
     if isinstance(spec, dict) and str(spec.get("swagger", "")).startswith("2"):
         spec = from_swagger2(spec, spec_url)
     require(isinstance(spec, dict) and str(spec.get("openapi", "")).startswith("3"), 422, "invalid_spec",
-            "That isn't an OpenAPI 3 or Swagger 2.0 document. Use the JSON version of the spec.")
+            "That isn't an OpenAPI 3 or Swagger 2.0 document.")
     base = base_url or ((spec.get("servers") or [{}])[0].get("url") or "/")
     base = urljoin(spec_url, base)
     tools, seen = [], set()
@@ -368,11 +384,14 @@ def openapi_tools(spec: dict, spec_url: str, base_url: str | None = None) -> tup
                 name += "_2"
             seen.add(name)
             summary = str(op.get("summary") or "").strip()
+            own = op.get("servers") or item.get("servers")  # OpenAPI lets a path or an operation name its own server
+            own_base = urljoin(spec_url, own[0].get("url") or "/") if not base_url and own and isinstance(own[0], dict) else None
             tools.append({"name": name, "title": summary or name.replace("_", " "),
                           "description": " ".join(x for x in (summary, str(op.get("description") or "").strip()) if x)[:600],
                           "input_schema": {"type": "object", "properties": props, "required": sorted(set(required))},
                           "read_only": method in ("get", "head"),
-                          "call": {"method": method.upper(), "path": path, "params": params, "body": json_body is not None}})
+                          "call": {"method": method.upper(), "path": path, "params": params, "body": json_body is not None}
+                                  | ({"base": own_base} if own_base else {})})
             if len(tools) >= MAX_TOOLS:
                 return base, tools
     return base, tools
@@ -396,7 +415,7 @@ def openapi_request(base: str, tool: dict, args: dict) -> tuple[str, str, dict, 
         else:
             query[p["name"]] = v
     require("{" not in path, 422, "missing_input", "Fill in every path input.")
-    url = base.rstrip("/") + "/" + path.lstrip("/")
+    url = (tool["call"].get("base") or base).rstrip("/") + "/" + path.lstrip("/")
     return tool["call"]["method"], url, query, args.get("body") if tool["call"]["body"] else None
 
 
@@ -916,6 +935,44 @@ def _keyed(obj, field: str = "", parent: dict | None = None) -> list[dict] | Non
     return [{name: k, **_flat(v), **{k2: v2 for k2, v2 in shared.items() if k2 not in v}} for k, v in obj.items()]
 
 
+CHANGE = re.compile(r"^\s*(?:please\s+)?(close|cancel|create|delete|remove|update|add|refund|book|send|assign|reopen|change|"
+                    r"set|mark|submit|approve|reject|move|post|edit|rename|archive|open a|file a)\b", re.I)
+COUNTING = re.compile(r"\b(?:how many|number of|count of|count the|count)\b", re.I)
+GROUPED = re.compile(r"\b(?:per|by|for each|for every|in each)\s+([a-z][a-z_ ]{1,40}?)(?=\s+(?:in|for|with|from|of|that|which)\b|[?.!,]|$)", re.I)
+
+
+def summarise(question: str, columns: list[str], rows: list[dict], capped: bool) -> dict | None:
+    """A counting question over a listing tool's rows ("how many open tickets per team"), counted in Python by the
+    result's own column. None when the question doesn't count or the tool already returned counts; {"clarify": ...}
+    when the count can't be trusted (a cut-off result) or the grouping isn't a column of the result."""
+    if not COUNTING.search(question) or not rows:
+        return None
+    numeric = [c for c in columns if all(isinstance(r.get(c), (int, float)) and not isinstance(r.get(c), bool) for r in rows)]
+    m = GROUPED.search(question)
+    stems = lambda text: {re.sub(r"(?:ies)$", "y", re.sub(r"(?<=[a-z]{3})(?:es|s)$", "", w)) for w in re.findall(r"[a-z0-9]+", text.lower())}
+    col = None
+    if m:
+        want = stems(m.group(1).split()[-1])
+        col = next((c for c in columns if stems(c.split(".")[-1].replace("_", " ")) & want), None)
+        if col and numeric and len({r.get(col) for r in rows}) == len(rows):
+            return None  # one row per group with numbers: the tool already counted ("ticket counts by status")
+    elif numeric and len(rows) <= 1:
+        return None
+    if capped:
+        return {"clarify": "The service cut its answer off, so counting its rows would undercount. Ask for a narrower list."}
+    if m and not col:
+        return {"clarify": f"The result has no column for “{m.group(1)}”, so LinkIQ can't count by it. Its columns are "
+                           + ", ".join(columns[:12]) + "."}
+    if not col:
+        return {"columns": ["count"], "rows": [{"count": len(rows)}], "note": f"counted the {len(rows)} rows the tool returned"}
+    counts: dict = {}
+    for r in rows:
+        counts[r.get(col)] = counts.get(r.get(col), 0) + 1
+    name = col.split(".")[-1]
+    return {"columns": [name, "count"], "rows": [{name: k, "count": n} for k, n in sorted(counts.items(), key=lambda kv: (-kv[1], str(kv[0])))],
+            "note": f"counted the {len(rows)} rows the tool returned by {name}"}
+
+
 def tabulate(data) -> tuple[list[str], list[dict], bool]:
     """(columns, rows, capped) from whatever JSON a tool returned."""
     if isinstance(data, dict) and not any(isinstance(v, list) and v for v in data.values()):
@@ -1073,11 +1130,13 @@ class Systems:
             found = graphql_schema(lambda body: self.http.request("POST", url, json=body,
                                                                    headers={**headers, "Accept": "application/json"}).json())
             return {"tools": graphql_tools(found), "base": None, "server": f"GraphQL at {urlsplit(url).hostname}"}
-        spec = self.http.request("GET", url, headers={**headers, "Accept": "application/json"}).json()
+        spec = parse_spec(self.http.request("GET", url, headers={**headers, "Accept": "application/json, application/yaml;q=0.9"}))
         base, tools = openapi_tools(spec, url, base_url)
         check_url(base)
         for t in tools:
             t["fn"] = t["name"]
+            if t["call"].get("base"):
+                check_url(t["call"]["base"])
         info = spec.get("info") or {}
         return {"tools": tools, "base": base, "server": f"{info.get('title', 'API')} {info.get('version', '')}".strip()}
 
@@ -1248,11 +1307,19 @@ class Systems:
         del props
         return [k for k in cands if not (_words(k.replace("_", " ")) & q)]  # "symbols" isn't in the question
 
-    def plan(self, w: dict, question: str, trace: list) -> dict:
+    def plan(self, w: dict, question: str, trace: list, places=None) -> dict:
         """{"kind": "call" | "confirm" | "clarify", ...} for a question about a system."""
         tools = [t for t in w["meta"]["tools"] if t.get("enabled")]
         if not tools:
             return {"kind": "clarify", "message": f"No tools of {w['label']} are switched on yet. An owner can enable them on the Data page."}
+        if (verb := CHANGE.match(question)) and not any(not t["read_only"] for t in tools):
+            # "close ticket 104" with no changing tool on: never answer it by reading the ticket instead
+            off = [t["title"] for t in w["meta"]["tools"] if not t["read_only"] and not t.get("enabled")]
+            trace.append({"step": "check", "how": "rule: a change asked for, no tool that changes data is on",
+                          "result": verb.group(1).lower()})
+            return {"kind": "clarify", "message": f"That asks to {verb.group(1).lower()} something, and every tool of {w['label']} "
+                    "that's switched on only reads. " + (f"“{off[0]}” changes data and is switched off: an owner can switch it on "
+                    "on the Data page, and then LinkIQ asks you to confirm every call." if off else "None of its tools changes data.")}
         ranked = self.route(question, tools, trace)
         alternatives = [{"name": t["name"], "title": t["title"]} for t in ranked]
         picked = None
@@ -1285,6 +1352,20 @@ class Systems:
             problems = check_arguments(tool, args)
             trace.append({"step": "check", "how": "optional inputs the question never mentions are left out",
                           "result": ", ".join(dropped)})
+        coords = [k for k in props if re.fullmatch(r"(?i)lat|latitude|lon|lng|long|longitude", k)]
+        if places and coords and any(k in loose or k not in args for k in coords):
+            # F30: "weather forecast for Lisbon": the place's coordinates from the person's own sources, never guessed
+            fact = places(question)
+            if fact:
+                for k in coords:
+                    v = fact["latitude"] if k.lower().startswith("lat") else fact["longitude"]
+                    kind = (props.get(k) or {}).get("type")
+                    args[k] = str(v) if kind == "string" or (isinstance(kind, list) and "number" not in kind and "string" in kind) else v
+                loose = [k for k in loose if k not in coords]
+                problems = check_arguments(tool, args)
+                trace.append({"step": "knowledge", "how": "place facts from your sources (F30, no model call)",
+                              "result": f"{fact['place']}: latitude {fact['latitude']}, longitude {fact['longitude']} "
+                                        f"from {fact['source']}" + (f" ({fact['agree']} sources agree)" if fact.get("agree", 1) > 1 else "")})
         trace.append({"step": "check", "how": "JSON schema + every value must come from the question",
                       "result": "ok" if not problems and not loose else "; ".join(problems + [f"{k} isn't in the question" for k in loose])})
         reason = None

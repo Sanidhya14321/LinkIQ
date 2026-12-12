@@ -27,7 +27,8 @@ import numpy as np
 
 from .auth import Denied
 from .followup import expand
-from .query import DATES, NUMERIC, Schema, compile_plan
+from .query import DATES, NUMERIC, Schema
+from .query import compile_plan as _compile
 
 WRITE = re.compile(r"^\s*(?:please\s+)?(?:delete|remove|drop|truncate|update|insert|add|create|alter|wipe|erase|purge|"
                    r"overwrite|change|set|rename|modify|edit|clear)\b", re.I)
@@ -48,8 +49,9 @@ ORDERING = re.compile(r"\b(latest|newest|most recent|earliest|oldest|least recen
 BOTTOM = re.compile(r"\b(bottom|worst|lowest|least|smallest)\s+(\d{1,3})\b", re.I)
 GRAIN = re.compile(r"\b(?:by|per|each|every|over)\s+(year|quarter|month|week|day)s?\b|\b(yearly|annual(?:ly)?|quarterly|monthly|weekly|daily)\b|\bover time\b", re.I)
 BY = re.compile(r"\b(?:by|per|for each|for every|across|split by|broken down by|grouped by|in each|each|every)\s+(.+?)(?=\s+(?:for|in|where|with|during|since|from|top|limit|only|ordered|sorted)\b|[?.!,]|$)", re.I)
-COMPARE = re.compile(r"\b([a-z_ ]{2,40}?)\s+(?:is\s+|are\s+|was\s+)?(above|over|more than|greater than|at least|below|under|less than|at most|=|>=|<=|>|<)\s+\$?(-?\d[\d,]*(?:\.\d+)?)", re.I)
+COMPARE = re.compile(r"\b([a-z_ ]{2,40}?)\s+(?:is\s+|are\s+|was\s+)?(above|over|more than|greater than|at least|below|under|less than|fewer than|at most|=|>=|<=|>|<)\s+\$?(-?\d[\d,]*(?:\.\d+)?)", re.I)
 CMP_OPS = {"above": ">", "over": ">", "more than": ">", "greater than": ">", "at least": ">=", "below": "<", "under": "<",
+           "fewer than": "<",
            "less than": "<", "at most": "<=", "=": "=", ">=": ">=", "<=": "<=", ">": ">", "<": "<"}
 WHICH = re.compile(r"^\s*(?:which|what)\s+([a-z][a-z ]{1,40}?)\s+(?:has|have|had|is|are|was|were|brings?|makes?|earns?|sells?|"
                    r"generates?|gets?|got|spends?|spent|sold|buys?|bought|leads?)\b", re.I)
@@ -93,6 +95,7 @@ their theirs our ours we us me my mine you your yours he she his her i
 show shows showing list lists listing display tell give gives get gets got find see know want need like let lets please
 fetch return compare comparing break broken down organised organized according grouped grouping arranged sorted ranked
 split splitting arrange
+go goes going went fly flies flying flew flown operate operates operated operating
 much many number numbers count counts counted counting total totals totalled sum sums summed overall altogether combined
 together average averages avg mean typical typically max maximum min minimum highest lowest largest smallest biggest
 greatest most least fewest more less fewer top bottom best worst leading rank ranking ranks cheapest priciest fastest
@@ -192,6 +195,79 @@ VALUE_WAIT = float(os.environ.get("LINKIQ_VALUE_WAIT", "3"))  # seconds a questi
 VALUE_LOCK = threading.Lock()
 NO_SIE: contextvars.ContextVar[bool] = contextvars.ContextVar("linkiq_no_sie", default=False)  # Planner.fast
 
+# --- roles: a table reached in several ways (routes -> airports as origin or destination) ----------------------------
+QUESTION = contextvars.ContextVar("linkiq_question", default="")
+ROLE_TO = re.compile(r"\b(?:to|into|towards?|arriving (?:in|at)|arrivals? (?:in|at|to)|inbound (?:to|for)|landing (?:in|at)|"
+                     r"bound for|destined for)\s+(?:the\s+)?$", re.I)
+ROLE_FROM = re.compile(r"\b(?:from|out of|leaving|departing(?: from)?|departures? (?:from|in|at)|outbound from)\s+(?:the\s+)?$", re.I)
+COL_TO = re.compile(r"dest|arriv|(^|_)to($|_)|target|inbound|recipient|receiv", re.I)
+COL_FROM = re.compile(r"orig|source|(^|_)src|depart|(^|_)from($|_)|outbound|sender", re.I)
+
+
+COUNT_COLUMN = re.compile(r"^(?:number|num|count|total|no)_of_|^(?:num|n|count)_", re.I)
+OTHER_AGG = re.compile(r"\b(average|avg|mean|typical|total|sum|max(?:imum)?|min(?:imum)?|highest|lowest|largest|smallest)\b", re.I)
+
+
+def count_column(sch: Schema, q: str) -> tuple[str, str] | None:
+    """("number of reviews", "number_of_reviews") when a numeric column named like a count is written out in the
+    question and another aggregate word goes with it: then the phrase is that column, not a count of rows. A bare
+    "number of reviews" keeps its count reading."""
+    for t, cols in sch.tables.items():
+        for c, k in cols.items():
+            if k not in NUMERIC or not COUNT_COLUMN.search(c):
+                continue
+            phrase = c.lower().replace("_", " ")
+            at = re.search(rf"\b{re.escape(phrase)}\b", q)
+            if at and OTHER_AGG.search(q[:at.start()]):
+                return phrase, c.lower()
+    return None
+
+
+def pick_role(roles: list[str], plan: dict, question: str) -> str | None:
+    """The one key column the question names a role for, else None (ask back). Role words right before a value
+    ("routes to Portugal", "flights from LIS") or the key's own name in the question ("by destination country",
+    "per airline") count; two roles named, or none, is no answer."""
+    text = question.lower()
+    score = dict.fromkeys(roles, 0)
+    values = []
+    for f in plan.get("filters") or []:
+        v = f.get("value") if isinstance(f, dict) else None
+        values += [str(x) for x in (v if isinstance(v, list) else [v]) if x is not None and str(x).strip()]
+    for v in values:
+        at = text.find(v.lower())
+        if at < 0:
+            continue
+        before = text[max(0, at - 40):at]
+        for r in roles:
+            if (ROLE_TO.search(before) and COL_TO.search(r)) or (ROLE_FROM.search(before) and COL_FROM.search(r)):
+                score[r] += 1
+    said = {root(w) for w in words(text)}
+    grouped = {root(x) for g in plan.get("group_by") or [] if "." in str(g)
+               for x in str(g).split(".")[-2].split("_")}  # "per airline" groups by the airline: no hint for a path
+    for r in roles:
+        parts = [x for x in r.lower().split("_") if x not in ("id", "code", "key", "no", "fk")]
+        if parts and all(root(x) in said for x in parts) and not all(root(x) in grouped for x in parts):
+            score[r] += 1
+    best = max(score.values(), default=0)
+    top = [r for r, n in score.items() if n == best]
+    return top[0] if best > 0 and len(top) == 1 else None
+
+
+def compile_plan(plan: dict, meta: dict, scope=None):
+    """query.compile_plan, with the path's roles picked from the question when a table is reached in several ways."""
+    for _ in range(4):
+        try:
+            return _compile(plan, meta, scope)
+        except Denied as exc:
+            if exc.code != "ambiguous_join":
+                raise
+            pick = pick_role(getattr(exc, "roles", []), plan, QUESTION.get())
+            if not pick or pick in (plan.get("via") or []):
+                raise
+            plan["via"] = [*(plan.get("via") or []), pick]
+    return _compile(plan, meta, scope)
+
+
 class Planner:
     def __init__(self, sie, memory=None):
         self.sie, self.memory = sie, memory
@@ -220,7 +296,28 @@ class Planner:
             self._index[ws] = (key, tables, vecs)
         return tables, vecs
 
+    ROUTE_TTL = 120  # seconds a prefetched route is kept
+
+    def prefetch_route(self, ws: str, meta: dict, question: str) -> None:
+        """Route while the guard model reads the question (latency): routing only embeds and ranks the question's
+        tables, it never acts on it, and the result is used only if the guard passes."""
+        trace: list = []
+        tables = self._route(ws, meta, question, trace)
+        with VALUE_LOCK:
+            cache = self.__dict__.setdefault("_routes", {})
+            cache[(ws, question, tuple(meta.get("shared", [])))] = (time.time(), tables, trace)
+            for k in [k for k, v in cache.items() if time.time() - v[0] > self.ROUTE_TTL]:
+                cache.pop(k, None)
+
     def route(self, ws: str, meta: dict, question: str, trace: list) -> list[str]:
+        with VALUE_LOCK:
+            hit = self.__dict__.get("_routes", {}).pop((ws, question, tuple(meta.get("shared", []))), None)
+        if hit and time.time() - hit[0] <= self.ROUTE_TTL:
+            trace.extend(dict(step, prefetched=True) for step in hit[2])
+            return list(hit[1])
+        return self._route(ws, meta, question, trace)
+
+    def _route(self, ws: str, meta: dict, question: str, trace: list) -> list[str]:
         tables, vecs = self._vectors(ws, meta)
         qwords = {stem(w) for w in words(question)}
 
@@ -295,7 +392,8 @@ class Planner:
                     any(a <= m.start() < b for a, b in breakdown) and \
                     not re.search(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])", question):
                 continue
-            if len(v) >= 2 and re.search(rf"(?<![a-z0-9]){re.escape(v.lower())}(?![a-z0-9])", q) and \
+            plural = "(?:e?s)?" if len(v) >= 4 and v[-1:].isalpha() else ""  # "large airports" names "large airport"
+            if len(v) >= 2 and re.search(rf"(?<![a-z0-9]){re.escape(v.lower())}{plural}(?![a-z0-9])", q) and \
                     (v.lower() not in SHORT_WORDS or re.search(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])", question)):
                 same = next((f for f in found if isinstance(f["value"], str) and f["value"].lower() == v.lower()), None)
                 if same is not None:  # the same value in another column: an alternative, the nearest one is used
@@ -443,6 +541,11 @@ class Planner:
                      or GRAIN_WORDS.get((m.group(2) or "").lower()) or ("month" if "over time" in q else None))
             if not grain and m.group(2):
                 grain = GRAIN_WORDS.get(m.group(2).lower())
+        named_count = count_column(sch, q)
+        if named_count:  # "average number of reviews": the column number_of_reviews, averaged; not a count of reviews
+            phrase, column = named_count
+            q = q.replace(phrase, column)
+            question = re.sub(re.escape(phrase), column, question, flags=re.I)
         op = "count" if COUNT.search(q) else "avg" if AVG.search(q) else "max" if MAX.search(q) else "min" if MIN.search(q) else "sum"
         if pin:  # the term's own aggregate, unless the question asks for the average/highest/lowest of it
             op = pin["op"] if pin["op"] != "sum" or op == "count" else op
@@ -472,7 +575,8 @@ class Planner:
         if op == "count" and not pin and (m := COUNT.search(q)):  # "how many tracks per genre": count rows of track
             noun = [stem(w) for w in words(re.split(r"\b(?:by|per|in|for|with|from|across)\b", q[m.end():])[0])]
         mwords = [VERB_MEASURE.get(w, stem(w)) for w in re.findall(r"[a-z0-9]+", measure_text.lower()) if w not in STOP or w == "total"]
-        if op == "sum" and not pin and RANKING.search(q) and not set(mwords) & MONEY_STEMS:
+        if op == "sum" and not pin and (RANKING.search(q) or (BY.search(q) and mwords and len(mwords) <= 2)) \
+                and not set(mwords) & MONEY_STEMS:
             # "which country has the most customers": rows of a table are counted, not summed
             tnames = {stem(x) for t in sch.tables for x in t.split(".", 1)[1].split("_")}
             measures = {stem(x) for t in sch.tables for c, k in sch.tables[t].items() if k in NUMERIC and not c.endswith("_id")
@@ -543,6 +647,8 @@ class Planner:
             dw = [stem(w) for w in words(text)]
             if not dw:
                 return None
+            if best := role_dim(base, dw):  # "destination country": the country of the routes' destination airport
+                return best
             best = lexical_dim(base, dw)
             if best:
                 return best
@@ -553,9 +659,30 @@ class Planner:
 
         fan_ok = op in ("max", "min") or bool(noun and re.search(r"\b(distinct|unique|different)\b", q))  # count(DISTINCT)
 
-        def lexical_dim(base: str, dw: list[str]) -> str | None:
+        role_via: dict[str, list[str]] = {}  # base table -> key columns a phrase named as a role
+
+        def role_dim(base: str, dw: list[str]) -> str | None:
+            """A phrase that starts with a key column's own words and goes on to name something behind that key:
+            "destination country", "origin airport city", "airline country". Only tables reached through that key count."""
+            for target, kc, _, fan in sch.edges.get(base, []):
+                kw = [stem(x) for x in kc.lower().split("_") if x not in ("id", "code", "key", "no", "fk")]
+                if fan or not kw or dw[:len(kw)] != kw or len(dw) <= len(kw):
+                    continue
+                within = {target} | {t for t in sch.tables if t not in (base, target) and sch.reachable(target, t)
+                                     and not any(h[4] for h in sch.path(target, t))}
+                if not any(len(sch.paths(base, t)) > 1 for t in within):
+                    continue  # nothing behind the key is reached another way: the ordinary rules place it
+                hit = lexical_dim(base, dw[len(kw):], within)
+                if hit and "." in hit:
+                    role_via.setdefault(base, []).append(kc)
+                    return hit
+            return None
+
+        def lexical_dim(base: str, dw: list[str], within: set | None = None) -> str | None:
             best, score = None, 0
             for t in reachable(base):
+                if within is not None and t not in within:
+                    continue
                 if t != base and not fan_ok and any(h[4] for h in sch.path(base, t)):
                     continue  # reached only through a table it has many of: a sum or count would double count (refused)
                 tname = {stem(w) for w in t.split(".", 1)[1].split("_")}
@@ -628,6 +755,8 @@ class Planner:
             for m in COMPARE.finditer(q):
                 raw = [w for w in re.findall(r"[a-z0-9]+", m.group(1).lower()) if w not in ("is", "are", "was", "the", "a", "an")]
                 tries = (["_".join(raw[-3:])] if len(raw) > 2 else []) + (["_".join(raw[-2:])] if len(raw) > 1 else []) + raw[-1:]
+                post = re.findall(r"[a-z0-9]+", q[m.end():])[:2]  # "with more than 4 bedrooms": the column after the number
+                tries += (["_".join(post)] if len(post) > 1 else []) + post[:1]
                 hit = None
                 for want in tries:  # "unit price above 1" -> unit_price; "total above 15" -> total
                     for t in reachable(cand[1]):
@@ -645,6 +774,8 @@ class Planner:
             plan = self._build(cand, op, top, grain, filters, q, reachable, key, compares)
             if plan is None:
                 continue
+            if role_via.get(cand[1]):
+                plan["via"] = sorted(set(role_via[cand[1]]))
             if BY.search(q) and not plan.get("group_by") and not plan.get("time_grain") and not WHICH.search(q):
                 continue  # the question asks for a breakdown we couldn't place: never answer it as one total
             try:
@@ -652,6 +783,21 @@ class Planner:
             except Denied as exc:
                 if exc.code == "personal_data":
                     return plan  # let the caller explain the refusal
+                if exc.code == "ambiguous_join" and not self.unplaced(meta, question, plan):
+                    # routes reach countries through the origin, the destination and the airline: one plan each, asked
+                    goal = exc.goal.split(".")[-1].replace("_", " ")
+                    options = []
+                    for role in exc.roles:
+                        alt = dict(plan, via=[*(plan.get("via") or []), role])
+                        try:
+                            compile_plan(alt, meta)
+                        except Denied:
+                            continue
+                        name = re.sub(r"_(?:id|code|key|no)$", "", role).replace("_", " ")
+                        options.append({"label": f"{goal} of the {name}", "plan": alt})
+                    if len(options) > 1:
+                        plan["_choices"] = options
+                        return plan
                 continue
             if self.unplaced(meta, question, plan):
                 continue  # the question names a column this plan leaves out
@@ -818,6 +964,19 @@ class Planner:
         return q
 
     @staticmethod
+    def names_personal(meta: dict, question: str) -> tuple[str, str] | None:
+        """A withheld column the question names word for word ("host names" -> host_name, "reviewer names"), else None."""
+        said = {stem(w) for w in re.findall(r"[a-z0-9]+", question.lower())}
+        for t, cols in (meta.get("pii") or {}).items():
+            if t not in meta.get("shared", []):
+                continue
+            for c in sorted(cols):
+                parts = [stem(x) for x in c.lower().split("_") if x]
+                if parts and all(x in said for x in parts):
+                    return t, c
+        return None
+
+    @staticmethod
     def unplaced(meta: dict, question: str, plan: dict) -> list[str]:
         """Columns the question names word for word that the plan doesn't use ("revenue after discount": discount).
         Such a plan answers a different question, so it isn't used (rule 2: no partial answers)."""
@@ -825,12 +984,15 @@ class Planner:
         q = {stem(w) for w in re.findall(r"[a-z0-9]+", question.lower())}
         refs = [m.get("column") or "" for m in plan.get("metrics") or []] + list(plan.get("group_by") or []) + \
             [f.get("column") or "" for f in plan.get("filters") or []] + list(plan.get("columns") or []) + \
-            [(plan.get("time_grain") or {}).get("column") or ""]
+            [(plan.get("time_grain") or {}).get("column") or ""] + list(plan.get("via") or [])
         used = {part.strip().split(".")[-1] for ref in refs for part in str(ref).split("*") if part.strip()}
         placed = {stem(x) for u in used for x in u.lower().split("_")}
         placed |= {stem(x) for ref in refs for part in str(ref).split("*") if "." in part.strip()
                    for x in part.strip().rsplit(".", 1)[0].split(".")[-1].split("_")}  # "artist.name" places "artist"
         placed |= {stem(w) for f in plan.get("filters") or [] for w in re.findall(r"[a-z0-9]+", str(f.get("value")).lower())}
+        if any(m.get("op") == "count" and m.get("column") in ("*", None) for m in plan.get("metrics") or []):
+            # counting the rows of neighbourhoods answers "how many neighbourhoods", not its column "neighbourhood"
+            placed |= {stem(x) for x in str(plan.get("table") or "").split(".")[-1].split("_") if x}
         missing = set()
         for t in sch.tables:
             for c in sch.tables[t]:
@@ -892,7 +1054,7 @@ class Planner:
             return []
         refs = [m.get("column") or "" for m in plan.get("metrics") or []] + list(plan.get("group_by") or []) + \
             [f.get("column") or "" for f in plan.get("filters") or []] + list(plan.get("columns") or []) + \
-            [(plan.get("time_grain") or {}).get("column") or ""]
+            [(plan.get("time_grain") or {}).get("column") or ""] + list(plan.get("via") or [])
         tables, cols = {base}, set()
         for ref in refs:
             for part in str(ref).split("*"):
@@ -1041,6 +1203,7 @@ class Planner:
         so there is no free text left for a guard, a translation or a model to read. Anything else returns None and the
         question takes the full path (guard model, routing, GLiNER, plan memory, the small LLM)."""
         text = question.strip()
+        QUESTION.set(text)
         if WRITE.search(text) or PERSONAL_ASK.search(text) or not re.fullmatch(r"[A-Za-z0-9 ,.'?%&$€£/-]+", text):
             return None
         if history and expand(text, history):
@@ -1094,6 +1257,7 @@ class Planner:
         `extra_terms`: glossary entries for this one question only (a definition given in reply to a question back)."""
         res = Result(question=question)
         text = question.strip()
+        QUESTION.set(text)
         if WRITE.search(text):
             res.refusal = "LinkIQ only reads data: it can't delete, update or insert rows. Ask the database owner to make that change in their own tools."
             res.trace.append({"step": "guard", "how": "rule", "result": "change request refused"})
@@ -1103,6 +1267,11 @@ class Planner:
                            "It can't be shown, filtered or counted on, but you can count or group the same rows by other columns "
                            "(for example customers by country or city).")
             res.trace.append({"step": "guard", "how": "rule", "result": "personal data refused"})
+            return res
+        if named := self.names_personal(meta, text):  # "show host names": host_name is withheld; never a stand-in column
+            res.refusal = (f"{named[1].replace('_', ' ').capitalize()} ({named[0].split('.')[-1]}.{named[1]}) is personal data, so "
+                           "LinkIQ withholds it from every answer, for everyone. You can count or group the same rows by other columns.")
+            res.trace.append({"step": "guard", "how": "rule", "result": "a personal column named"})
             return res
         if quick := self.fast(ws, meta, text, history, unlockable):  # cost: no SIE call when the rules place every word
             return quick
@@ -1177,7 +1346,8 @@ class Planner:
             scores = self.sie.safe(self.sie.rerank, text, [o["label"] for o in options])
             if scores:  # F10: the reading the cross-encoder finds closest to the question first
                 options = [o for _, o in sorted(zip(scores, options), key=lambda x: -x[0])]
-            res.clarify = "This could mean two different things. Which one?"
+            res.clarify = ("This could mean two different things. Which one?" if len(options) == 2 else
+                           f"This could mean {len(options)} different things. Which one?")
             res.choices = options
             res.trace.append({"step": "clarify", "how": "two valid plans, ranked by SIE score", "tables": [o["label"] for o in options]})
             return res

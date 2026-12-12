@@ -253,3 +253,41 @@ def test_an_optional_input_the_question_never_mentions_is_left_out_only_when_not
              "input_schema": {"type": "object", "properties": {"base": {"type": "string"}, "symbols": {"type": "string"}}}}
     assert Systems._unasked("show the latest exchange rates", frank, {"symbols": "USD"}, ["symbols"]) == []
     assert Systems._unasked("show the latest exchange rates", frank, {"symbols": "USD"}, ["symbols"], "ECB exchange rates") == ["symbols"]
+
+
+def test_yaml_specs_and_servers_per_path():
+    from linkiq.systems import openapi_request, openapi_tools, parse_spec
+
+    class R:
+        def __init__(self, text):
+            self._t = text
+
+        def json(self):
+            import json
+            return json.loads(self._t)
+
+        def text(self):
+            return self._t
+    spec = parse_spec(R("openapi: '3.1.0'\ninfo: {title: Weather, version: '1'}\npaths:\n  /v1/forecast:\n"
+                        "    servers:\n      - url: https://api.example.org\n    get:\n      operationId: forecast\n"
+                        "      parameters:\n        - {name: latitude, in: query, required: true, schema: {type: number}}\n"))
+    base, tools = openapi_tools(spec, "https://raw.example.com/specs/forecast.yml")
+    assert tools[0]["call"]["base"] == "https://api.example.org"
+    method, url, query, _ = openapi_request(base, tools[0], {"latitude": 38.7})
+    assert (method, url, query) == ("GET", "https://api.example.org/v1/forecast", {"latitude": 38.7})
+    with pytest.raises(Exception):
+        parse_spec(R("- just\n- a list\n"))
+
+
+def test_counting_a_listing_and_change_verbs():
+    from linkiq.systems import CHANGE, summarise
+    rows = [{"id": 1, "team": "billing"}, {"id": 2, "team": "flights"}, {"id": 3, "team": "billing"}]
+    out = summarise("how many open tickets per team", ["id", "team"], rows, False)
+    assert out["rows"] == [{"team": "billing", "count": 2}, {"team": "flights", "count": 1}]
+    assert summarise("how many open tickets", ["id", "team"], rows, False)["rows"] == [{"count": 3}]
+    assert "clarify" in summarise("how many tickets per city", ["id", "team"], rows, False)
+    assert "clarify" in summarise("how many tickets per team", ["id", "team"], rows, True)
+    counted = [{"status": "open", "tickets": 4}, {"status": "closed", "tickets": 2}]
+    assert summarise("how many tickets per status", ["status", "tickets"], counted, False) is None
+    assert summarise("list open tickets", ["id", "team"], rows, False) is None
+    assert CHANGE.match("close ticket 104") and CHANGE.match("Please cancel booking 7") and not CHANGE.match("how many closed tickets")

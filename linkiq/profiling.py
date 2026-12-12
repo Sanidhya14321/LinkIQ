@@ -24,8 +24,11 @@ EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 PHONE = re.compile(r"\+?\d[\d ()-]{7,}\d")
 CARD = re.compile(r"\b(?:\d[ -]?){13,19}\b")
 MASK_LABELS = ["email", "phone number", "person", "street address", "credit card number", "iban"]
+# a person's name by their role: host_name, reviewer_name, customer_name, passenger_name (not product or city names)
+PERSON_ROLES = (r"(?:host|reviewer|customer|contact|guest|passenger|traveller|traveler|employee|user|author|owner|"
+                r"patient|driver|buyer|seller|tenant|client|person|recipient|sender|applicant|cardholder|account_holder)")
 NAME_KINDS = [(r"e?mail", "email"), (r"phone|mobile|tel|fax", "phone number"), (r"address|street|postal|post_?code|zip", "address"),
-              (r"birth|dob", "date of birth"), (r"first_name|last_name|full_name|surname", "person name"),
+              (r"birth|dob", "date of birth"), (r"first_name|last_name|full_name|surname|" + PERSON_ROLES + r"_?name", "person name"),
               (r"ssn|social_security|passport|national_id|tax_id|license", "government id"), (r"iban|account|card", "financial"),
               (r"password|secret|token", "secret"), (r"(^|_)ip($|_)", "ip address")]
 
@@ -51,9 +54,17 @@ def sample(url: str, tables: dict, n: int = 30) -> dict[tuple[str, str], list]:
     return out
 
 
+def phone_like(found: str) -> bool:
+    """Nine digits or more, written the way phone numbers are: an international +, an area code in brackets, dashes or
+    a group of four digits or more. Lists of 3-digit codes ("319 320 321", aircraft types) are not phone numbers."""
+    if sum(ch.isdigit() for ch in found) < 9:
+        return False
+    return found.lstrip().startswith("+") or "(" in found or "-" in found or bool(re.search(r"\d{4,}", found))
+
+
 def regex_hits(text: str) -> list[tuple[int, int, str]]:
     spans = [(m.start(), m.end(), "email") for m in EMAIL.finditer(text)]
-    spans += [(m.start(), m.end(), "phone number") for m in PHONE.finditer(text) if sum(ch.isdigit() for ch in m.group()) >= 9]
+    spans += [(m.start(), m.end(), "phone number") for m in PHONE.finditer(text) if phone_like(m.group())]
     return spans
 
 

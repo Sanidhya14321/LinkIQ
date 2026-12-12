@@ -1,6 +1,7 @@
 """What LinkIQ does, independent of HTTP: ask, conversations, semantic search, suggestions, saved tools."""
 from __future__ import annotations
 
+import contextvars
 import json
 import re
 import threading
@@ -13,6 +14,14 @@ from .query import Policy, compile_plan, run
 from .sie import SIE
 from .store import Store
 from .workspaces import Workspaces
+
+
+def _percentile(values: list[float], fraction: float) -> int:
+    """Nearest-rank percentile for latency summaries; empty input stays at zero."""
+    if not values:
+        return 0
+    index = max(0, min(len(values) - 1, round((len(values) - 1) * fraction)))
+    return round(values[index])
 
 
 class Service:
@@ -38,6 +47,8 @@ class Service:
         self.selftest = SelfTest(store, workspaces, self.planner, self.memory, sie, self.glossary)
         from .corrections import Corrections
         self.corrections = Corrections(store, self)
+        from .knowledge import Knowledge
+        self.knowledge = Knowledge(store, workspaces)
 
     # --- ask ------------------------------------------------------------------------------------------------------
     @staticmethod
@@ -166,7 +177,17 @@ class Service:
                 guard_step = {"step": "guard", "how": "rules", "result": "passed: every word is a table, column, stored "
                               "value or analysis word, so no guard model call was needed"}
             else:
-                blocked, guard_step = guard.check(self.sie, question)  # F21: before anything else reads the question
+                # F21 + latency: the guard model and routing side by side (routing only embeds and ranks the question;
+                # nothing acts on it, and the planner uses the route only if the guard passes)
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(1) as pool:
+                    g = pool.submit(contextvars.copy_context().run, guard.check, self.sie, question)
+                    if not choice and not defined:
+                        try:
+                            self.planner.prefetch_route(ws, w["meta"], question)
+                        except Exception:  # noqa: BLE001 - routing again later is the fallback
+                            pass
+                    blocked, guard_step = g.result()
                 if blocked:
                     out = {"question": question, "interpreted": None, "trace": [guard_step], "planner": "guard",
                            "workspace": ws, "workspace_label": w["label"], "kind": "refusal", "message": blocked["message"],
@@ -238,6 +259,8 @@ class Service:
                 out |= {"kind": "answer", "plan": res.plan, **result,
                         "sources": [{"table": t, "rows": w["meta"]["rows"].get(t)} for t in result["tables"]],
                         "withheld": {t: c for t, c in w["meta"]["pii"].items() if t in result["tables"]}}
+                if notes := self.knowledge.for_tables(who, ws, result["tables"]):
+                    out["notes"] = notes  # F30: what people noted about these tables ("a June 2014 snapshot")
             except Denied as exc:
                 out |= {"kind": "refusal" if exc.code in ("personal_data", "aggregate_only", "small_group", "not_shared") else "clarify", "message": exc.message}
             except Exception as exc:  # database problems are shown, never hidden
@@ -270,10 +293,17 @@ class Service:
                                      "result": f"{tool['title']}: {fixed.get('note') or ''}"})
                 p = {"kind": "call", "tool": tool, "arguments": fixed["arguments"]}
             else:
-                p = self.systems.plan(w, question, out["trace"])
+                p = self.systems.plan(w, question, out["trace"],
+                                      places=lambda q: self.knowledge.places(who, q, lambda s, pl: self.run_plan(who, s, pl)["rows"]))
             if p["kind"] == "call":
                 try:
                     out |= self._tool_answer(who, ws, w, p["tool"]["name"], p["arguments"], out["trace"])
+                    from .systems import summarise
+                    if (sm := summarise(question, out["columns"], out["rows"], bool(out.get("capped")))) and "clarify" in sm:
+                        out |= {"kind": "clarify", "message": sm["clarify"], "rows": [], "columns": []}
+                    elif sm:  # "how many open tickets per team": counted in Python from the tool's rows, never by a model
+                        out |= {"columns": sm["columns"], "rows": sm["rows"]}
+                        out["trace"].append({"step": "count", "how": "Python over the tool's rows", "result": sm["note"]})
                 except Denied as exc:
                     out |= {"kind": "error" if exc.status >= 500 else "clarify", "message": exc.message}
             else:
@@ -552,6 +582,83 @@ class Service:
         require(self.sie.ready(), 503, "sie_down", "Grouping questions needs Superlinked SIE (set LINKIQ_SIE_API_KEY, or run make sie).")
         return insights(self.sie, turns)
 
+    def analytics(self, who: Who, ws: str, days: int = 14) -> dict:
+        """Private, deterministic usage analytics for the dashboard (no model calls, no personal columns).
+
+        Owners see the whole workspace; everyone else sees only their own conversations. Questions are counted from
+        stored turns, so the answer/asked-back/refusal figures describe real interactions rather than sampled events.
+        """
+        from collections import Counter
+        require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+        require(days in (7, 14, 30, 90), 422, "invalid_window", "Choose a 7, 14, 30 or 90 day window.")
+        now, since = time.time(), time.time() - days * 86400
+        owner = who.owns(ws)
+        turn_filter = "" if owner else " AND c.user_id=?"
+        args = (ws, since) if owner else (ws, since, who.id)
+        rows = self.store.all(
+            "SELECT t.response, t.created FROM turns t JOIN conversations c ON c.id=t.conversation "
+            f"WHERE c.workspace=? AND t.created>=?{turn_filter} ORDER BY t.created", args)
+        kinds = Counter()
+        sources: Counter[str] = Counter()
+        planners: Counter[str] = Counter()
+        latencies: list[float] = []
+        by_day: dict[str, dict] = {}
+        for row in rows:
+            try:
+                out = json.loads(row["response"] or "{}")
+            except (TypeError, ValueError):
+                out = {}
+            kind = str(out.get("kind") or "unknown")
+            kinds[kind] += 1
+            day = time.strftime("%Y-%m-%d", time.gmtime(row["created"]))
+            bucket = by_day.setdefault(day, {"questions": 0, "answered": 0, "latencies": []})
+            bucket["questions"] += 1
+            if kind == "answer":
+                bucket["answered"] += 1
+                for source in out.get("sources") or []:
+                    if isinstance(source, dict) and source.get("table"):
+                        sources[str(source["table"])] += 1
+                planners[str(out.get("planner") or "rules")] += 1
+                if isinstance(out.get("ms"), (int, float)) and out["ms"] >= 0:
+                    latencies.append(float(out["ms"]))
+                    bucket["latencies"].append(float(out["ms"]))
+        daily = []
+        for offset in range(days - 1, -1, -1):
+            stamp = now - offset * 86400
+            key = time.strftime("%Y-%m-%d", time.gmtime(stamp))
+            bucket = by_day.get(key, {"questions": 0, "answered": 0, "latencies": []})
+            daily.append({"date": key, "label": time.strftime("%b %d", time.gmtime(stamp)).replace(" 0", " "),
+                          "questions": bucket["questions"], "answered": bucket["answered"],
+                          "other": bucket["questions"] - bucket["answered"],
+                          "median_ms": _percentile(sorted(bucket["latencies"]), 0.5)})
+        questions = len(rows)
+        answered = kinds["answer"]
+        outcome_labels = {"answer": "Answered", "clarify": "Asked back", "refusal": "Refused",
+                          "confirm": "Needs confirmation", "unlock": "Not shared", "error": "Couldn't run"}
+        outcomes = [{"key": key, "label": label, "value": kinds[key]} for key, label in outcome_labels.items()]
+        known = set(outcome_labels)
+        if any(k not in known for k in kinds):
+            outcomes.append({"key": "other", "label": "Other", "value": sum(v for k, v in kinds.items() if k not in known)})
+        action_filter = "" if owner else " AND actor=?"
+        action_args = (ws, since) if owner else (ws, since, who.id)
+        action_rows = self.store.all(
+            f"SELECT action FROM audit WHERE workspace=? AND created>=?{action_filter}", action_args)
+        actions = Counter(r["action"] for r in action_rows)
+        lat = sorted(latencies)
+        return {
+            "workspace": ws, "days": days, "scope": "workspace" if owner else "personal",
+            "from": since, "to": now,
+            "totals": {"questions": questions, "answered": answered, "asked_back": kinds["clarify"],
+                       "refused": kinds["refusal"], "errors": kinds["error"],
+                       "confirmations": kinds["confirm"], "answer_rate": round(100 * answered / questions) if questions else 0,
+                       "median_ms": _percentile(lat, 0.5), "p95_ms": _percentile(lat, 0.95)},
+            "daily": daily,
+            "outcomes": outcomes,
+            "sources": [{"label": label, "value": value} for label, value in sources.most_common(8)],
+            "planners": [{"label": label, "value": value} for label, value in planners.most_common(8)],
+            "actions": [{"label": label, "value": value} for label, value in actions.most_common(8)],
+        }
+
     def columns(self, who: Who, ws: str, text: str) -> list[dict]:
         from .extras import find_columns
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
@@ -639,6 +746,41 @@ class Service:
         if w["kind"] != "system":
             self.memory.remember(ws, w["meta"], question, plan, verified=True, source="saved tool", by=who.id)
         return {"slug": slug, "name": name}
+
+    SUGGEST_AFTER = 3  # the same plan asked this often becomes a suggested tool
+
+    def suggested_tools(self, who: Who, ws: str) -> list[dict]:
+        """Tools from usage: a plan (or a system call) that the workspace's people got answers from at least
+        SUGGEST_AFTER times and nobody saved yet, with the questions that led to it. Saving one (an owner, one click)
+        makes it a saved tool and an MCP tool for everyone who can see the source (F18)."""
+        require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+        saved = {json.dumps(json.loads(r["plan"]), sort_keys=True) for r in self.store.all(
+            "SELECT plan FROM saved_tools WHERE workspace=?", (ws,))}
+        groups: dict[str, dict] = {}
+        for r in self.store.all("SELECT t.question, t.response, t.created FROM turns t JOIN conversations c ON c.id=t.conversation "
+                                "WHERE c.workspace=? ORDER BY t.created DESC LIMIT 2000", (ws,)):
+            try:
+                out = json.loads(r["response"])
+            except ValueError:
+                continue
+            if out.get("kind") != "answer" or out.get("feedback") == "down":
+                continue
+            if out.get("tool") and out["tool"].get("read_only"):
+                plan = {"system_tool": out["tool"]["name"], "arguments": out["tool"].get("arguments") or {}}
+            elif isinstance(out.get("plan"), dict):
+                plan = {k: v for k, v in out["plan"].items() if not k.startswith("_")}
+            else:
+                continue
+            key = json.dumps(plan, sort_keys=True)
+            if key in saved:
+                continue
+            g = groups.setdefault(key, {"plan": plan, "questions": [], "asked": 0, "last": r["created"]})
+            g["asked"] += 1
+            if r["question"] not in g["questions"] and len(g["questions"]) < 5:
+                g["questions"].append(r["question"])
+        out = [g | {"name": re.sub(r"[^A-Za-z0-9 _-]+", "", g["questions"][0])[:48].strip().capitalize() or "Tool",
+                    "question": g["questions"][0]} for g in groups.values() if g["asked"] >= self.SUGGEST_AFTER]
+        return sorted(out, key=lambda g: (-g["asked"], -g["last"]))[:10]
 
     def saved_tools(self, who: Who, ws: str) -> list[dict]:
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
