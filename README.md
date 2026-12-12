@@ -12,44 +12,51 @@ and a person to confirm every call. Personal data is withheld from everyone, and
 call that ran.
 
 ```
-"top 5 genres by revenue"  →  Rock has the highest total revenue at 826.65, followed by Latin (382.14) and Metal (261.36)…
-                               public.invoice_line · public.track · public.genre · planned by rules · 371 ms · SQL ▸
+"average price by city"  →  Barcelona has the highest average price at 253.41, followed by Lisbon (194.58) and Porto (152.55).
+                             public.listings · public.neighbourhoods · public.cities · planned by rules · no model call · free
 ```
 
 ## For judges: see it in two minutes
 
-![LinkIQ tour on real data](docs/demo/tour.gif)
+One demo account holds a whole company. **Wayfare** is a travel marketplace with six products: flights, stays, a data
+lake, a support desk, partner data and live public services. All of them run on **real public data**, and every one is
+connected to LinkIQ:
 
-**[▶ Watch the full 4-minute tour (MP4)](docs/demo/tour.mp4)**: recorded by `make tour`, with every answer on screen checked
-against SQL or against the system's own data while it plays.
-
-The tour runs on public data that LinkIQ was **not** built on:
-
-| Data | Source | What it shows |
+| Product | Source in LinkIQ | Real data |
 |---|---|---|
-| Northwind (14 tables, 2,155 order lines) | [github.com/pthom/northwind_psql](https://github.com/pthom/northwind_psql) | connect, 17 personal columns withheld, answers, follow-ups, refusals, asking back, search |
-| Adult census income (32,561 rows) | [huggingface.co/datasets/scikit-learn/adult-census-income](https://huggingface.co/datasets/scikit-learn/adult-census-income) | CSV upload, ML preparation with a train-only fit |
-| Swagger Petstore (live REST API) | [petstore3.swagger.io](https://petstore3.swagger.io/) (OpenAPI 3) | a company system over HTTPS: 8 read-only operations on, 11 that change data off |
-| DeepWiki (live MCP server) | [mcp.deepwiki.com](https://mcp.deepwiki.com/) | a remote MCP server: tools not marked read-only need an owner, and each call needs a person's confirmation |
+| Flights | PostgreSQL: airports, airlines, 65,282 routes | [OurAirports](https://ourairports.com/data/) + [OpenFlights](https://openflights.org/data) |
+| Stays | PostgreSQL: 55,807 listings in Lisbon, Porto and Barcelona, 60,000 reviews | [Inside Airbnb](https://insideairbnb.com/get-the-data/) |
+| Data lake | Parquet (1.39 million Porto listing-nights), Excel (two sheets of tourism indicators), JSON (traveller policies), CSV by URL (country codes) | Inside Airbnb calendar, [World Bank](https://data.worldbank.org/) tourism indicators |
+| Support | Wayfare Support, the company's own MCP server (tickets, help centre) | `make demo-system` |
+| Partner | Meseta Airports' runway file (SQLite), shared as totals only through an alliance | OurAirports runways |
+| Live services | ECB exchange rates (REST), Open-Meteo weather (REST), Countries (GraphQL), Wikivoyage (REST) | the live public APIs |
+
+`make demo` signs in as Dana Reyes (`demo@linkiq.local` / `linkiq-demo`), proves every feature on these sources and
+**stores every result in the app**: open **Results** to show the run, question by question, with how each was checked
+(SQL on the same databases, the files, or the live APIs).
 
 | | | |
 |---|---|---|
-| ![withheld](docs/shots/real/01-northwind-withheld.png) Personal columns withheld on connect | ![answer](docs/shots/real/02-top-products.png) Answer + the SQL that ran | ![follow-ups](docs/shots/real/03-follow-ups.png) Follow-ups |
-| ![refusals](docs/shots/real/04-refusals-and-asking-back.png) Refusals and asking back | ![search](docs/shots/real/05-search.png) Hybrid search | ![ml](docs/shots/real/06-ml-recipe.png) ML recipe (Hugging Face CSV) |
-| ![petstore tools](docs/shots/real/08-petstore-tools.png) REST API tools, read-only on | ![petstore](docs/shots/real/09-petstore-answer.png) Answered by a tool call | ![deepwiki](docs/shots/real/11-deepwiki-confirm.png) MCP tool waits for confirmation |
-| ![deepwiki answer](docs/shots/real/12-deepwiki-answer.png) Confirmed MCP call | ![activity](docs/shots/real/14-activity.png) Activity | ![models](docs/shots/real/15-models.png) Models on Superlinked SIE |
+| ![overview](docs/shots/01-overview.png) Every product, one account | ![flights](docs/shots/02-flights-ask-and-choices.png) Answers with no model call; three readings offered, not guessed | ![follow-up](docs/shots/03-stays-follow-up.png) Follow-ups |
+| ![refusals](docs/shots/04-refusal-and-asking-back.png) Personal data refused, unclear words asked back | ![support](docs/shots/07-support-desk.png) The company's own MCP server | ![cross](docs/shots/09-cross-source.png) Stays prices × the live ECB rate |
+| ![knowledge](docs/shots/10-knowledge.png) Knowledge base across sources | ![results](docs/shots/11-results.png) Results stored in the app | ![phone](docs/shots/18-phone-results.png) Works on a phone |
 
-Every result in one place:
+Every result in one place (SIE Cloud unless noted):
 
 | Check | Result | File |
 |---|---|---|
-| Held-out Northwind, 41 questions vs SQL | **39 / 41 correct, 0 wrong**, 2 asked back | `eval/northwind.json` |
-| Chinook + World Bank, 34 questions vs SQL | **33 / 34, 0 wrong** (SIE off: 31 / 34, 0 wrong) | `eval/real_data.json` |
-| Superlinked feature checks | 35 / 35 | `eval/features.json` |
+| The demo account, every product and feature | **39 / 39 questions right, 0 wrong, 41 / 41 checks**; 17 answers with no model call; 1,022 credits ($0.01) for the whole run | `eval/demo.json`, Results page |
+| Flights + Stays, 39 questions vs SQL | **39 / 39, 0 wrong** (SIE off: 38 / 39, 0 wrong, 1 asked back) | `eval/real_data.json` |
+| Held-out, 32 questions written before the first run | **30 / 32, 0 wrong**, 2 asked back (first run: 27 / 32, 0 wrong; SIE off: 26 / 32, 0 wrong) | `eval/heldout.json` |
+| Cross-source questions (Stays + Flights + live ECB) | 19 / 21 right, **0 wrong**, 2 asked back; 4 / 4 checks | `eval/orchestrator.json` |
+| Alliances: three companies, sharing agreements | 69 / 69 | `eval/alliance.json` |
+| Ask everything, row rules, guard, costs | 21 / 21 | `eval/real_world.json` |
 | Company systems (MCP + REST) end to end | 26 / 26 | `eval/systems.json` |
-| Privacy, invites, concurrency, ML fitting | 12 / 12 | `eval/privacy.json` |
-| Recorded tour on public data / browser journey | 17 / 17 / 35 / 35 | `make tour` / `make browser` |
-| Unit tests (no database, SIE or network) | 67 | `make test`, run in CI |
+| Services into every feature (HTTPS + plain HTTP) | 21 / 21 | `eval/integration.json` |
+| Privacy, invites, concurrency, ML fitting | 15 / 15 | `eval/privacy.json` |
+| MCP: fixed tools / generated tools | 5 / 5 · 15 / 15 | `eval/mcp_tools.json` |
+| Layout: 16 pages at 1440, 1024 and 390 px | 48 page views, 0 issues | `make ux-scan` |
+| Unit tests (no database, SIE or network) | 321 | `make test`, run in CI |
 
 ## Design
 
@@ -81,21 +88,21 @@ guidance and its deterministic detector. The product brief is [PRODUCT.md](PRODU
 | **More sources** | Upload a CSV, Excel (.xlsx) or JSON file, or paste a public file URL or a Google Sheet share link: each becomes a dataset table (refreshable from its link). Connect a **SQLite** database file (read-only, same plans compiled for SQLite) or a **GraphQL** service (one read-only tool per query; mutations need an owner and a confirmation). See [F28](docs/FEATURES.md). |
 | **Connect** | Paste a read-only `postgresql://` URL. LinkIQ reads the schema and foreign keys and withholds personal columns, recognising them by name and by what their values look like (GLiNER PII). Emails and phone numbers *inside* free text are masked rather than the whole column being hidden. Columns are typed by meaning (GLiClass), so "revenue by country" finds `amt_usd` and `ctry`. The URL is stored encrypted. |
 | **Ask** | Plain English, follow-ups ("only Brazil", "by year instead", "top 5"), conversations, summaries, answers as text or tables, CSV download. |
-| **Search** | Find rows by meaning ("songs about love") *and* by exact words ("AC/DC", "Op. 27"). Dense and sparse SIE vectors are fused, then reranked by a cross-encoder. The index is stored and updated incrementally, and each hit says how it matched. |
+| **Search** | Find rows by meaning ("quiet flat with a view of the river") *and* by exact words ("LPPT", "seaplane base"). Dense and sparse SIE vectors are fused, then reranked by a cross-encoder. The index is stored and updated incrementally, and each hit says how it matched. |
 | **Learns** | Plans that worked are reused by meaning (same values only), and answers you mark helpful become worked examples for the small LLM. |
 | **Any language** | Ask in Spanish, Hindi and other languages: Qwen translates, and the multilingual embedder checks the wording against your question. |
 | **Datasets** | Combine tables, even across databases, with join suggestions matched by meaning; upload a CSV; prepare for ML with an explained recipe (impute, clip, scale, one-hot, date parts, **text → SIE embedding features**, train/test split) and a matching Python recipe. |
 | **Team** | Owners and analysts per workspace. Invites, activity log, "what people ask" grouped by meaning, and tables added later can be shared with one click. |
 | **Models** | Every Superlinked SIE model LinkIQ uses, with its role, p50/p95 latency and a warm-up button. |
 | **Saved tools** | Turn any answer into a fixed, checked query the team can rerun. |
-| **Claude / Cursor** | An MCP server with eleven tools (`workspaces`, `describe`, `ask`, `search`, `find_columns`, `match_values`, `suggest_questions`, `saved_tools`, `run_saved_tool`, `system_tools`, `call_system_tool`). It uses a personal, read-only token, so the AI sees exactly what you see and can run only read-only system tools. **Plus tools generated for you**: one per shared table (`chinook_invoice`: columns, filters, limit), one per saved question and one per read-only system tool, rebuilt when you connect, unlock or save something. |
+| **Claude / Cursor** | An MCP server with eleven tools (`workspaces`, `describe`, `ask`, `search`, `find_columns`, `match_values`, `suggest_questions`, `saved_tools`, `run_saved_tool`, `system_tools`, `call_system_tool`). It uses a personal, read-only token, so the AI sees exactly what you see and can run only read-only system tools. **Plus tools generated for you**: one per shared table (`stays_listings`: columns, filters, limit), one per saved question and one per read-only system tool, rebuilt when you connect, unlock or save something. |
 
 ## Why LinkIQ instead of what you use now
 
 | You use today | What it leaves you with | What LinkIQ does instead |
 |---|---|---|
 | A BI tool (Power BI, Tableau, Metabase) | Dashboards someone must build first; new questions wait for an analyst | Ask in plain English; every answer shows its SQL, sources and the rows behind it |
-| Text-to-SQL with a large LLM | The model writes SQL: plausible but wrong answers, personal data in prompts, per-token cost | Small models fill in a plan; LinkIQ checks and compiles it. **0 wrong** on 34 + 41 real questions; it asks back instead of guessing |
+| Text-to-SQL with a large LLM | The model writes SQL: plausible but wrong answers, personal data in prompts, per-token cost | Small models fill in a plan; LinkIQ checks and compiles it. **0 wrong** on 39 + 32 held-out questions; it asks back instead of guessing |
 | Warehouse assistants (Genie, Cortex Analyst) | One warehouse, one vendor, your data moved there first | Any PostgreSQL, plus MCP servers and REST APIs where they already are, in one question box |
 | A RAG chatbot over documents | Answers "about" the data, not from it; no row-level access | Answers computed from live rows, with row rules per person enforced in the SQL compiler |
 | Hand-built MCP servers | One per database, written and maintained by hand | MCP tools generated per person from what they can see, rebuilt when anything changes |
@@ -113,26 +120,32 @@ agree and no other source fits the question's words as well; otherwise it asks w
 with their source.
 
 - **Roles:** owners connect, share, invite and set rules; analysts ask; personal tokens (Claude, Cursor) only read.
-- **Row rules per person (region, country, team):** an owner limits an analyst to some rows (e.g. `orders.ship_country
-  in France`). The rule is added inside the SQL compiler, so totals, groupings, child tables (order lines of French
-  orders) and AI-tool calls all see only those rows. Search and export are off for them, since they can't apply rules.
+- **Row rules per person (region, country, team):** an owner limits an analyst to some rows (e.g. `cities.city = Porto`).
+  The rule is added inside the SQL compiler, so totals, groupings, child tables (listings and reviews in Porto) and
+  AI-tool calls all see only those rows. Search and export are off for them, since they can't apply rules.
 - **Guardrails:** every question passes rules and then Qwen3Guard (Superlinked SIE Cloud) before anything reads it.
-  Prompt injection, jailbreaks and harmful requests are refused and audited; data questions pass (0 false blocks on 34
-  real questions).
+  Prompt injection, jailbreaks and harmful requests are refused and audited; data questions pass (0 false blocks on the
+  39 real questions).
 - **Personal data:** withheld or masked on every path, for every role (unchanged).
 - **Combined knowledge:** merge tables across databases into a dataset (join suggestions matched by meaning), and the
   dataset becomes one more source to ask.
-- **One answer from several sources (F26):** "Northwind revenue by ship country converted from USD to EUR at the
-  latest ECB rate" or "World Bank population in 2020 of the countries Northwind ships to". The small LLM proposes
+- **One answer from several sources (F26):** "Stays average price by city converted from EUR to USD at the latest ECB
+  rate" or "number of Flights routes per destination for the Stays cities' airport codes" (the keys are pushed into
+  the Flights query, so only matching routes are read). The small LLM proposes
   steps (a sub-question per database, a read-only tool call per system) and one combine from a fixed set (`convert`,
   `join`, `filter`, `union`); LinkIQ checks every step's words against the question, plans each database step with the
   normal planner under your row rules, grounds every tool input, matches key values across sources ("USA" → "United
   States", shown) and combines the rows in Python. Anything it can't place, ground or match asks back
   (`make check-orchestrator`, `eval/orchestrator.json`).
 
-Proven on real data and real public services by `make check-real-world` (21/21, `eval/real_world.json`): World Bank
-and Northwind in Postgres, the European Central Bank's exchange rates (Frankfurter, OpenAPI), the US National Weather
-Service (weather.gov, OpenAPI) and DeepWiki (remote MCP). Answers are checked against SQL and against the live APIs.
+- **A knowledge base across sources (F30):** columns in different sources that hold the same values (IATA codes in
+  Flights and Stays) are linked from their profiled values with no model call; a place a question names gets its
+  coordinates from any source that has them, so "weather forecast for Lisbon" fills the weather tool's latitude and
+  longitude from Flights' airports table; notes people write show with every answer on that table.
+
+Proven on real data and real public services by `make check-real-world` (21/21, `eval/real_world.json`): Flights and
+Stays in Postgres, the European Central Bank's exchange rates (Frankfurter, OpenAPI), Open-Meteo (OpenAPI) and DeepWiki
+(remote MCP). Answers are checked against SQL and against the live APIs.
 
 ## What it costs on Superlinked SIE Cloud
 
@@ -147,27 +160,27 @@ Every SIE Cloud response reports the credits it charged; LinkIQ adds them up per
 | One guard check (Qwen3Guard-Gen-4B) | about 1.7 | $0.000017 |
 | One embedding / rerank / GLiNER / GLiClass call | 1 to 6 | $0.00001 to $0.00006 |
 | Connecting a database (profiling, PII, column types) | about 40 | $0.0004 |
-| Search index, built once per database (World Bank + Northwind) | 679 | $0.0068 |
+| The whole demo account run (39 questions, 41 checks, corrections included) | 1,022 | $0.0102 |
 | Every check in this README, run on SIE Cloud | about 14,000 | $0.14 |
 
 Locally (`make sie`) the same models cost nothing per call but need the RAM.
 
-## All 28 Superlinked SIE features
+## All 31 Superlinked SIE features
 
-Every feature runs on **Superlinked SIE** on your own machine, and each is proven end to end by `make check-features`.
+Every feature runs on **Superlinked SIE** (SIE Cloud or your own machine), and each is proven end to end by `make demo` or a check suite.
 Status and evidence for each one: [docs/FEATURES.md](docs/FEATURES.md).
 
 | # | Feature | Superlinked SIE call · model | Evidence |
 |---|---|---|---|
 | F1 | Asymmetric encoding: questions as queries, tables and rows as documents | `encode` (`is_query`) · all-MiniLM-L6-v2 | search eval in `eval/search.json` |
 | F2 | Hybrid search: dense + sparse, fused by rank, then reranked; each hit says how it matched | `encode` dense + sparse · granite-30m-sparse, `score` · ms-marco cross-encoder | top-1 hybrid 10/11 exact names, 9/10 descriptive |
-| F3 | Persistent, incremental vector index in SQLite, built in the background | `encode` | Chinook 5,259 rows: 31 s first build, 0.03 s unchanged rebuild |
+| F3 | Persistent, incremental vector index in SQLite, built in the background | `encode` | Flights 28,123 rows; unchanged rebuild 0.1 s; each distinct text embedded once |
 | F4 | Semantic plan cache: reuse only with the same values, numbers and operation | `encode` | repeat question 348 ms instead of 7.7 s; "top 3" never gets the "top 5" plan |
-| F5 | Structured-extraction planner between the rules and the LLM | `extract` · GLiNER2 (`fastino/gliner2-base-v1`) | "count of tracks, organised according to their genre" now answered per genre |
+| F5 | Structured-extraction planner between the rules and the LLM | `extract` · GLiNER2 (`fastino/gliner2-base-v1`) | wordy questions rewritten into slots, replanned by the rules (falls to the LLM on SIE Cloud, where structured output returns 500) |
 | F6 | Worked examples retrieved for the small LLM planner | `encode` + `score` | saved tools, chosen readings and 👍 answers become verified examples |
-| F7 | Personal data by entity type, masking inside free text | `extract` · GLiNER PII | demo DB: 3 notes masked, 47 stay readable |
-| F8 | Column semantic types (zero-shot) | `extract` · GLiClass `gliclass-modern-large-v3.0` | "total revenue by country" → `sum(amt_usd) by ctry` |
-| F9 | Join suggestions and semantic joins across databases | `encode` | `billing_country` ↔ `country_name` scores 0.92 |
+| F7 | Personal data by entity type, masking inside free text | `extract` · GLiNER PII | Stays host names withheld; emails and phones inside Wayfare Support's ticket text masked (`make check-privacy`) |
+| F8 | Column semantic types (zero-shot) | `extract` · GLiClass | types used only as a fallback for unhelpfully named columns |
+| F9 | Join suggestions and semantic joins across databases | `encode` | Stays airport codes ↔ Flights IATA codes; country names matched by meaning |
 | F10 | Ranked readings and clarifications instead of guesses | `score` | "in 2023" offers date vs year readings, ranked |
 | F11 | Question insights for owners, grouped by meaning | `encode` | Activity page groups |
 | F12 | Number-checked takeaway under each answer | `chat` · Qwen3.5-4B | kept only if every number is in the rows |
@@ -177,16 +190,19 @@ Status and evidence for each one: [docs/FEATURES.md](docs/FEATURES.md).
 | F16 | MCP semantic tools for Claude / Cursor (`find_columns`, `match_values`, `suggest_questions`; 11 tools) | `encode` + `score` | `make check-mcp` 5/5 over stdio |
 | F17 | Company systems over HTTPS: tool routing, argument filling with a grounding check, masking of results | `encode` + `score`, `chat` (tool calling), `extract` · GLiNER PII | `make check-systems` 26/26 (MCP and REST) |
 | F18 | MCP tools generated per person: one per table, saved question and read-only system tool; rebuilt on change | `chat` · Qwen3.5-4B (tool descriptions, checked against the columns) | `make check-mcp-tools` 15/15 over stdio |
-| F19 | Ask everything: one question routed across every database and system | `encode` + `score` | `make check-real-world`: right source for World Bank, Northwind, ECB, weather.gov; asks back when unclear |
-| F20 | Row rules per person (region, country, team), enforced in the SQL compiler | none (no model can reach it) | France-only analyst gets France-only counts, groupings and revenue, equal to SQL |
-| F21 | Guardrails on questions: rules, then a guard model | `chat` · Qwen3Guard-Gen-4B | injection and harmful questions refused; 0 false blocks on 34 real questions |
+| F19 | Ask everything: one question routed across every database and system | `encode` + `score` | `make check-real-world` and `make demo`: right source among 14; asks back when two fit |
+| F20 | Row rules per person (region, country, team), enforced in the SQL compiler | none (no model can reach it) | a Porto-only analyst gets Porto-only counts and averages, equal to SQL |
+| F21 | Guardrails on questions: rules, then a guard model, run alongside routing | `chat` · Qwen3Guard-Gen-4B | injection and harmful questions refused; 0 false blocks on 39 real questions |
 | F22 | Cost per call and per feature, live balance | SIE Cloud usage | `GET /api/costs`, `eval/costs.json` |
 | F23 | Every source into every feature: an API result saved as a team tool or a dataset (asked, joined, exported, an MCP tool); Swagger 2.0; plain HTTP by allowlist | `extract` + `encode` on the new table | `make check-integration`: live ECB rates (HTTPS) and httpbin (plain HTTP), answers equal the API |
 | F24 | Export any answer (CSV, JSON, Markdown report) or conversation, recomputed under your current access; MCP `export_answer` | none | `make check-integration`, `tests/test_export.py` |
-| F25 | Alliances: companies with admins and members, alliances by one-time invite, sharing agreements (tables, columns, row rules, totals only with small groups hidden, expiry) enforced in the SQL compiler; per-company audit and SIE cost | none (compiler); per-org cost | `make check-alliance` 34/34, `eval/alliance.json` |
-| F26 | One answer from several sources: a validated plan of steps across databases and services, run in parallel, combined by checked operations (convert, join, filter, union) | `chat` (steps) + `encode` (key matching) | `make check-orchestrator` 12/12, 0 wrong, vs SQL and the live ECB API |
-| F27 | Adapts to each source: self-test on connect with an accuracy score, verified examples, business glossary, learning from use | `encode` + `score` + `extract` + `chat` | `make check-adapt` 21/21: Chinook 39/40, World Bank 15/15, Northwind 40/40, 0 wrong |
-| F28 | More sources: Excel, JSON and CSV files or links, Google Sheets, GraphQL services, SQLite database files | `extract` + `encode` (profiling, index) | `make check-connectors` 34/34; Chinook SQLite vs Postgres 28/29, 0 wrong |
+| F25 | Alliances: companies with admins and members, alliances by one-time invite, sharing agreements (tables, columns, row rules, totals only with small groups hidden, expiry) enforced in the SQL compiler; per-company audit and SIE cost | none (compiler); per-org cost | `make check-alliance` 69/69, `eval/alliance.json` |
+| F26 | One answer from several sources: a validated plan of steps across databases and services, combined by checked operations (convert, join, filter, union), with keys pushed down | `chat` (steps) + `encode` (key matching) | `make check-orchestrator` 19/21 right, 0 wrong, vs SQL and the live ECB API |
+| F27 | Adapts to each source: self-test on connect with an accuracy score, verified examples, business glossary, learning from use | `encode` + `score` + `extract` + `chat` | `make demo`: the glossary's "budget listing" (price under 80) applied, equal to SQL |
+| F28 | More sources: Excel, JSON, CSV and Parquet files or links, Google Sheets, GraphQL services, SQLite database files | `extract` + `encode` (profiling, index) | `make demo`: Parquet, Excel (two sheets), JSON, CSV by URL and SQLite answers equal to the files |
+| F29 | Corrections: "wrong, because …" becomes a tested, versioned fix an owner applies and can roll back | `chat` (one proposal) | `make demo`: a weather correction applied, used with no model call, refused for a token, rolled back |
+| F30 | A knowledge base across sources: links from values, place facts, notes | none (links); `encode` | `make demo`: Lisbon's forecast placed from Flights' airports |
+| F31 | Tools from usage, role-aware joins, cross-source push-down | none | `make demo`: "routes in Portugal" offers origin / destination / airline |
 
 ## How a question is answered
 
@@ -237,57 +253,32 @@ The compiler (`linkiq/query.py`) enforces these rules for every plan:
 
 ## Measured on real data
 
-`make check-real` compares answers with hand-written SQL on Chinook (music store, 12 tables) and World Bank population
-data (17,000 rows), including follow-ups and refusals.
+`make check-real` compares answers with hand-written SQL on Wayfare's Flights (airports, airlines, 65,282 routes) and
+Stays (55,807 listings, 60,000 reviews), including follow-ups and refusals.
 
 | | Correct | Wrong | Asked back | Median |
 |---|---|---|---|---|
-| With Superlinked SIE (rules 27, small LLM 2) | **33 / 34** | **0** | 1 | 205 ms |
-| Superlinked SIE switched off (rules only) | 31 / 34 | **0** | 3 | 41 ms |
+| With Superlinked SIE Cloud (rules 27, small LLM 1) | **39 / 39** | **0** | 0 | 963 ms |
+| Superlinked SIE switched off (rules only) | 38 / 39 | **0** | 1 | 69 ms |
 
-The with-SIE run is 33/34. The column-type and slots features made the rules stricter, and "revenue by music style" now
-asks back rather than reaching a wrong plan. The median includes models paging back in on a 24 GB laptop that runs about
-ten SIE models; warm SIE calls take 9 to 40 ms (see the Models page).
+### Held-out questions
 
-### Held-out: Northwind, a database LinkIQ was never tuned on
+`make check-heldout` asks 32 questions that were written, with their SQL, before LinkIQ first saw them, and are never
+edited afterwards. Fixes they exposed were made as general rules (a phrase such as "number of reviews" naming a count
+column; counting rows of a table named in the question; motion verbs like "fly" or "go" not read as filters).
 
-`make check-northwind` asks 41 questions of [Northwind](https://github.com/pthom/northwind_psql) and compares each
-answer with hand-written SQL. Set A (27 questions) was written and run before any change. Its first run was
-**17 / 27 correct with 7 wrong answers**. Those wrong answers exposed general bugs, which are now fixed with general
-rules rather than Northwind-specific ones:
-- Foreign keys were read from `information_schema`, which shows a read-only login no keys at all. They're now read from
-  `pg_catalog`.
-- `real` (float4) columns lost precision in sums.
-- A state code `IN` matched the word "in".
-- "which country has the most customers" summed instead of counting.
-- A value matched in the wrong table.
-- A plan could ignore a column the question named.
-
-Set B (14 questions) was written before those fixes and run for the first time after them.
-
-| Set | Correct | Wrong | Asked back |
+| Run | Correct | Wrong | Asked back |
 |---|---|---|---|
-| A (first run, before fixes) | 17 / 27 | 7 | 3 |
-| A (after the fixes) | **26 / 27** | **0** | 1 ("revenue after discount": the plan can't express `price × qty × (1 − discount)`) |
-| B (first run) | **13 / 14** | **0** | 1 ("discontinued products": a 0/1 flag the rules can't read as a filter) |
+| First run, before any fix (SIE Cloud) | 27 / 32 | **0** | 5 |
+| After the general fixes (SIE Cloud) | **30 / 32** | **0** | 2 ("accommodate more than 6 guests", "listings without reviews") |
+| SIE switched off | 26 / 32 | **0** | 6 |
 
-The ground truth sums Northwind's `real` columns as stored decimals (`::text::numeric`), so neither side's float
-rounding decides a case.
+Search recall at 5 on Flights (`make check-search`, `eval/search.json`): exact names 11/11 in every mode (top-1:
+dense 10/11, sparse and hybrid 11/11); questions by meaning 6/10 dense, 7/10 sparse, 6/10 hybrid. On this
+code-heavy data, sparse matches as well as fusion; hybrid stays the default because it never misses an exact name.
 
-`make check-features` proves each Superlinked feature end to end (35 checks, `eval/features.json`), including:
-- hybrid search
-- plan reuse
-- masking inside notes
-- typed columns on a schema with `amt_usd`/`ctry`/`csat`
-- ranked choices
-- 10 Spanish/Hindi questions (9 equal to the English answer, 1 asked back, 0 wrong)
-- join suggestions
-- text → ML features
-- the new MCP tools
-
-Without Superlinked SIE, LinkIQ never guesses. It asks back instead. Results are in `eval/real_data.json` and
-`eval/real_data_no_sie.json`. The browser journey (`make browser`) runs 35 checks, also against SQL. Each
-Superlinked feature's status and evidence is in [docs/FEATURES.md](docs/FEATURES.md).
+Without Superlinked SIE, LinkIQ never guesses. It asks back instead. Each Superlinked feature's status and evidence is
+in [docs/FEATURES.md](docs/FEATURES.md).
 
 ## Company systems over HTTPS
 
@@ -332,8 +323,7 @@ make check-cloud       # which of LinkIQ's models SIE Cloud offers, one tiny cal
 make dev               # LinkIQ on http://127.0.0.1:8300
 ```
 
-Measured on SIE Cloud (`eval/*_cloud.json`): Chinook + World Bank **34/34, 0 wrong** (local: 33/34); held-out
-Northwind **39/41, 0 wrong**, as locally. Every role was probed first (`eval/cloud.json`): bge-m3 (dense and
+Measured on SIE Cloud: Flights + Stays **39/39, 0 wrong**; held-out **30/32, 0 wrong**; the demo account 39/39. Every role was probed first (`eval/cloud.json`): bge-m3 (dense and
 multilingual), SPLADE++ (sparse), Qwen3-Reranker-0.6B, GLiNER multi and GLiNER multi-PII, GLiClass instruct-large,
 Qwen3.5-4B. Answers take about 2.5 s (median) instead of about 0.3 s locally, since every model call crosses the
 internet. GLiNER2 structured output returns 500 on SIE Cloud today, so that tier hands over to the LLM.
@@ -383,23 +373,22 @@ filtered on. Plain-`http://` systems are refused except on localhost in developm
 ## Tests
 
 ```sh
-make test           # 100 unit tests: compiler, planner rules, follow-ups, memory, masking, invites, rate limits, migrations,
-                    #   systems (URL checks, MCP + OpenAPI with fake servers, grounding) (no DB, no SIE, no network)
-make lint           # ruff
-make check-real     # 34 questions vs SQL ground truth on real data
-make real-data      # download Northwind (GitHub) and Adult census income (Hugging Face) into .data/
-make northwind-db   # load Northwind into local Postgres with a read-only login
-make check-mcp-tools # generated MCP tools over stdio (needs make dev + make demo-system)
-make check-northwind # 41 held-out questions vs SQL on Northwind (eval/northwind.json)
-make tour           # the recorded tour on public data: docs/demo/tour.webm + docs/shots/real/ (needs internet)
-make demo-db        # the linkiq_demo tickets database (odd column names, notes with emails/phones)
-make check-features # 35 end-to-end checks, one or more per Superlinked feature (needs make dev + make demo-db)
-make check-search   # search recall: dense vs sparse vs hybrid
-make check-mcp      # drives the MCP server over stdio with a fresh token
-make check-privacy  # masked values in export/lookups/datasets/store, invites, a slow request vs others, ML fitted on train rows
-make demo-system    # the example helpdesk on :8400 (MCP + REST)
-make check-systems  # 26 end-to-end checks on systems (needs make dev + make demo-system)
-make browser        # 35-check Chrome journey (sign up → connect → ask → search → features → team → MCP → datasets → ML → systems)
+make test               # 321 unit tests (no DB, no SIE, no network)
+make lint               # ruff
+make travel-data        # Wayfare's real public data into local Postgres and .data/travel/files
+make demo-system        # Wayfare Support on :8400 (MCP + REST)
+make demo               # the demo account: every product and feature, stored in the app (Results)
+make check-real         # 39 questions vs SQL on Flights + Stays
+make check-heldout      # 32 held-out questions vs SQL
+make check-orchestrator # cross-source questions vs SQL and the live ECB API
+make check-alliance     # three companies, sharing agreements on every path
+make check-real-world   # ask everything, row rules, guard, costs
+make check-systems      # company systems end to end
+make check-integration  # services into every feature (LINKIQ_SYSTEMS_HTTP_HOSTS=httpbin.org)
+make check-privacy      # masking, invites, concurrency, train-only ML fitting
+make check-mcp / check-mcp-tools / check-search
+make ux-scan            # every page at 1440/1024/390 px
+make shots              # screenshots of the demo account into docs/shots
 ```
 
 ## Layout
@@ -441,10 +430,10 @@ web/              vanilla JS modules, no build step: app.js (signed-in app), lan
 
 - [PRODUCT.md](PRODUCT.md) and [DESIGN.md](DESIGN.md): who the product is for, and its visual system
 - [docs/LIMITS.md](docs/LIMITS.md): how far each measure can still improve, with floors and evidence
-- [docs/FEATURES.md](docs/FEATURES.md): the 28 Superlinked SIE features, each with its status and evidence
+- [docs/FEATURES.md](docs/FEATURES.md): the 31 Superlinked SIE features, each with its status and evidence
 - [docs/presenter-script.md](docs/presenter-script.md): the demo script with expected results
-- `scripts/demo_db.sql`: the demo tickets database; `scripts/eval_search.py`: the search recall eval
-- `eval/`: results of every check (`real_data.json`, `real_data_no_sie.json`, `features.json`, `search.json`)
+- `scripts/demo.py`: the demo account; `scripts/travel_data.py`: where Wayfare's data comes from
+- `eval/`: results of every check (`demo.json`, `real_data.json`, `heldout.json`, `orchestrator.json`, …)
 
 ## Licence
 
@@ -454,6 +443,6 @@ companies run on their own data.
 Bundled assets keep their own licences: IBM Plex fonts under the SIL Open Font License 1.1
 (`web/fonts/LICENSE-IBM-Plex-OFL.txt`) and Lucide icons under the ISC licence (`web/icons/LICENSE-lucide.txt`).
 
-Third-party data used in the tour and evals keeps its own terms: Northwind (Microsoft sample database, via
-pthom/northwind_psql), Adult census income (UCI, via Hugging Face), Chinook, World Bank population data, and the public
-Swagger Petstore and DeepWiki services.
+Third-party data used in the demo and evals keeps its own terms: OurAirports (public domain), OpenFlights (Open
+Database License), Inside Airbnb (CC BY 4.0), World Bank indicators (CC BY 4.0), and the public ECB (Frankfurter),
+Open-Meteo, Countries GraphQL, Wikivoyage and DeepWiki services.

@@ -94,8 +94,12 @@ Ratios are used where they set a real relationship, not as decoration.
 ## Components
 
 Buttons (primary, secondary, ghost, danger; sizes sm/md/lg), inputs, selects, segmented control, theme switch, tabs,
-table, status pill, redaction mark, toast, dialog, skeleton, empty state. Every interactive component has hover, focus
-(2px ring, offset 2px), active, disabled and loading states, in both themes.
+table, status pill, redaction mark, toast, dialog, skeleton, empty state, KPI facts, line chart, horizontal bar chart,
+outcome donut and card pager. Every interactive component has hover, focus (2px ring, offset 2px), active, disabled and
+loading states, in both themes. Charts are live DOM/SVG, not images: every one has a summary and a data-table fallback.
+
+`web/refine.css` is the composition layer: it consumes the tokens in `style.css`, tightens density and adds the responsive
+analytics layouts. It adds no colours or fonts of its own.
 
 ## Data conventions
 
@@ -108,6 +112,28 @@ table, status pill, redaction mark, toast, dialog, skeleton, empty state. Every 
   filters by text and outcome. Counts say "x of y".
 - **Times** are relative ("5 min ago") with the exact time on hover and in `<time datetime>`.
 
+## Analytics and visualization
+
+Analytics is a first-class workspace page, not a decorative landing-page metric strip. `GET /api/workspaces/{ws}/analytics`
+counts stored turns deterministically (no model calls and no invented numbers). Owners see the whole workspace; analysts
+see only their own conversations. The page offers 7 / 14 / 30 / 90-day windows, question and answer volume, outcomes,
+response-time trend, cited sources, planner mix, audited activity, CSV export and explicit empty states. The same chart
+primitives give Quality a self-test outcome view and Models latency/cost comparisons.
+
+- **Charts** live in `web/charts.js`: dependency-free inline SVG line charts, CSS horizontal bars and SVG donuts. Every
+  chart has a title, a written summary and a real `<table>` under “View data” (or the answer's own result table). A scrollable chart is keyboard focusable.
+  Colour repeats the labels in the legend; it never carries meaning alone. There is no Canvas, animation, gradient, CDN,
+  third-party request or chart runtime.
+- **Answer charts** are conservative: a date/year series becomes a line chart, and a categorical result with at most 24
+  categories becomes a ranked bar chart (at most 10 shown). One-row results, large high-cardinality results and ambiguous
+  numeric columns get no chart. The paged result table remains the source of truth.
+- **Pagination** is for every long repeated collection: result tables page at 10 / 25 / 50 / 100 rows; table cards, system
+  tools and saved tools page at 12 / 24 / 48 per page with the same range and first/previous/next/last conventions.
+  Filters reset to the first page and keep all matching cards in the DOM.
+- **Containment** is part of the component contract: grid tracks use `minmax(0, …)`, text can break anywhere it needs to,
+  tables and wide charts scroll inside their own region, dialogs and tab strips stay within the viewport, and `html` /
+  `body` use `overflow-x: clip`. The page itself never scrolls sideways at 320px, 390px, 820px, 1024px or desktop widths.
+
 ## Navigation and dialogs
 
 - The page is in the URL (`#/data`): Back and Forward move between pages, and reloads and links open the same page.
@@ -116,7 +142,7 @@ table, status pill, redaction mark, toast, dialog, skeleton, empty state. Every 
 - Dialogs trap Tab, close on Esc or the backdrop, are named by their heading, and return focus to what opened them.
 - App actions use in-app dialogs (`confirmDialog`, `promptDialog`): rename, delete a conversation, remove a source,
   tool or person, revoke a token. Destructive actions name the thing and use a red button. Running or enabling a
-  system tool that may change data still uses the browser's own `confirm()`, which `tests/tour.cjs` accepts.
+  system tool that may change data still uses the browser's own `confirm()`, which the browser checks accept.
 - Below 820px the rail folds into a Menu button.
 
 ## UX floor
@@ -124,7 +150,7 @@ table, status pill, redaction mark, toast, dialog, skeleton, empty state. Every 
 "Better" is only provable when it is measured, and most of what makes an interface good is bounded: zero
 accessibility violations can't improve, a page Back already reaches can't be reached faster. So instead of a
 multiplier, LinkIQ keeps a **floor**: every check below must pass. `tests/ux_audit.cjs` measures it in Chrome across
-13 screens × 2 themes (26 axe-core scans, WCAG 2.1 A/AA plus best practice).
+16 screens × 2 themes (32 axe-core scans, WCAG 2.1 A/AA plus best practice).
 
 | Check | Before | Floor (now) |
 |---|---|---|
@@ -143,6 +169,8 @@ multiplier, LinkIQ keeps a **floor**: every check below must pass. `tests/ux_aud
 | Copy the SQL behind an answer | select by hand | one button |
 | Phone (390px): height above the page content | 597px | 146px |
 | Phone (390px): page scrolls sideways | yes | no |
+| Layout scan, 16 views × 3 widths | — | 0 issues in 48 scans |
+| Analytics and answer-chart axe scans, both themes | — | 0 violations |
 
 Where a ratio means something it is large (40× fewer table rows in the DOM, 30× fewer nodes, 4× less chrome above
 the content on a phone). Elsewhere the right measure is pass/fail, and the floor is that nothing fails.

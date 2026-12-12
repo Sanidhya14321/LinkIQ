@@ -4,9 +4,9 @@ LinkIQ: ask PostgreSQL databases in plain English, merge datasets and prepare ML
 Superlinked SIE (local `sie-server`). Built for a hackathon sponsored by Superlinked. Licence: Apache-2.0. Public repo:
 https://github.com/Sanidhya14321/LinkIQ.
 
-**Features:** `docs/FEATURES.md` lists the 29 Superlinked features. All are done, and each has its evidence on its
-status line. For new work, add a feature there first, then implement, prove it in `scripts/check_features.py`, and
-update its status line.
+**Features:** `docs/FEATURES.md` lists the 31 Superlinked features. All are done, and each has its evidence on its
+status line. For new work, add a feature there first, then implement, prove it in `scripts/demo.py` (the Wayfare demo
+account) or a check suite, and update its status line.
 
 ## Commands
 
@@ -17,38 +17,31 @@ make sie                        # SIE on 127.0.0.1:8080: encode / score / extrac
 make sie-gen                    # SIE generation (MLX, Apple Silicon) on 127.0.0.1:8081: Qwen3.5-4B
 make dev                        # app on http://127.0.0.1:8300 (state in .linkiq/)
 make test                       # unit tests, no DB or SIE
-make check-real                 # 34 questions vs SQL ground truth (Chinook + World Bank); now 33/34, must stay 0 wrong
-make demo-db                    # linkiq_demo.tickets (amt_usd/ctry/csat, notes with emails/phones)
-make check-features             # 35 end-to-end checks, one or more per feature (needs make dev + demo-db); writes eval/features.json
-make check-real-world          # F19-F22 on real data + public APIs (ECB rates, weather.gov, DeepWiki), two people, costs
-make check-integration          # F23/F24: ECB (HTTPS) + httpbin (plain HTTP, LINKIQ_SYSTEMS_HTTP_HOSTS=httpbin.org) -> tool, saved tool, dataset, ask, export, MCP
-make check-alliance            # F25: three companies on Chinook + Northwind, sharing agreements on every path; eval/alliance.json
-make check-orchestrator        # F26: cross-source questions (World Bank + Northwind + live ECB) vs SQL and the API, 0 wrong
-make check-connectors          # F28: Chinook SQLite file vs Postgres truth (0 wrong), xlsx/JSON/Sheets by URL, GraphQL
-make demo                       # demo account demo@linkiq.local / linkiq-demo: real public data + live services, every feature proven (needs make dev); eval/demo.json
-make check-adapt               # F27: self-test on Chinook/World Bank/Northwind, glossary fixes, Northwind after; eval/adapt.json
-make check-mcp-tools           # F18: generated MCP tools over stdio (needs make dev + make demo-system), 15 checks
-make check-search / check-mcp   # search recall per mode; MCP over stdio with a fresh token
+make travel-data                # Wayfare's real public data: Postgres flights + stays, files in .data/travel/files
+make demo-system                # Wayfare Support on :8400: MCP at /mcp (bearer demo-key), REST at /openapi.json (X-API-Key)
+make demo                       # demo account demo@linkiq.local / linkiq-demo (Dana Reyes, Wayfare): every source and
+                                # feature proven vs SQL, files and live APIs; eval/demo.json, stored in the app (Results)
+make check-real                 # 39 questions vs SQL ground truth on Flights + Stays; must stay 0 wrong
+make check-heldout              # 32 held-out questions (written before the first run, never changed); must stay 0 wrong
+make check-orchestrator         # F26: cross-source questions (Stays + Flights + live ECB) vs SQL and the API, 0 wrong
+make check-alliance             # F25: three companies on Stays + Flights, sharing agreements on every path
+make check-real-world           # F19-F22: Flights, Stays, ECB, Open-Meteo, DeepWiki; ask everything, row rules, guard, costs
+make check-integration          # F23/F24: ECB (HTTPS) + httpbin (plain HTTP, LINKIQ_SYSTEMS_HTTP_HOSTS=httpbin.org)
+make check-mcp-tools            # F18: generated MCP tools over stdio (needs make dev + make demo-system)
+make check-privacy              # masking (Wayfare Support's ticket export as CSV), invites, concurrency, train-only ML
+make check-systems              # company systems end to end (needs make dev + make demo-system)
+make check-search / check-mcp   # search recall per mode on Flights; MCP over stdio with a fresh token
 make lint                       # ruff (also runs in CI with the unit tests: .github/workflows/ci.yml)
-make check-privacy              # masking in export/lookups/datasets/store, invites, concurrency, train-only ML fitting
-make demo-system                # Acme Helpdesk on :8400: MCP at /mcp (bearer demo-key), REST at /openapi.json (X-API-Key)
-make check-systems              # 26 end-to-end checks on systems (needs make dev + make demo-system)
-make real-data && make northwind-db   # public data: Northwind (GitHub) + Adult census (Hugging Face) into .data/
-make check-northwind            # held-out: 41 questions vs SQL on Northwind; must stay 0 wrong (eval/northwind.json)
-make tour                       # recorded Chrome tour on public data -> docs/demo/tour.{mp4,gif}, docs/shots/real/
-LINKIQ_SIE_URL=http://127.0.0.1:9 LINKIQ_SIE_GEN_URL=http://127.0.0.1:9 .venv/bin/python -m scripts.check_real
-                                # SIE off: must stay 0 wrong (asking back is fine)
-PATH="/opt/homebrew/opt/postgresql@17/bin:$PATH" \
-PLAYWRIGHT=/Users/sanidhyavats/Desktop/Vibe-a-thon/ui/.state/browser/node_modules/playwright \
-PENGUINS_CSV=/Users/sanidhyavats/Desktop/Vibe-a-thon/.synapseiq/external/penguins/penguins.csv \
-node tests/browser.cjs http://127.0.0.1:8300 docs/shots   # 38-check Chrome journey (uses installed Chrome; system steps need make demo-system)
-AXE_CORE=/path/to/axe-core/axe.min.js node tests/browser_new.cjs http://127.0.0.1:8300 docs/shots
-                                # same PATH/PLAYWRIGHT: 82 checks on the F23-F28 screens (two companies, files, GraphQL,
-                                # themes); start the app with LINKIQ_SELFTEST_QUESTIONS=8 to keep the self-test short
+make shots                      # screenshots of the demo account into docs/shots (needs make demo)
+make ux-scan                    # every page at 1440/1024/390 px: nothing outside the window, no squeezed table columns
+LINKIQ_SIE_API_KEY= LINKIQ_SIE_URL=http://127.0.0.1:9 LINKIQ_SIE_GEN_URL=http://127.0.0.1:9 .venv/bin/python -m scripts.check_real
+                                # SIE off: must stay 0 wrong (asking back is fine); same for scripts.check_heldout
 ```
 
-Local Postgres 17 on 127.0.0.1:55432. The superuser is named `linkiq`. Readers:
-`chinook_reader@…/chinook` and `worldbank_reader@…/worldbank`. Datasets are written to `…/linkiq_datasets`.
+Local Postgres 17 on 127.0.0.1:55432. The superuser is named `linkiq`. Readers: `flights_reader@…/flights`
+(OurAirports + OpenFlights) and `stays_reader@…/stays` (Inside Airbnb: Lisbon, Porto, Barcelona). Datasets are written to
+`…/linkiq_datasets`. The old Chinook, Northwind, World Bank and tickets databases are gone; don't bring them back.
+The PostgreSQL `PATH` for `psql`: `/opt/homebrew/opt/postgresql@17/bin`.
 Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `make dev`.
 
 ## Architecture (see README.md)
@@ -91,7 +84,8 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
 - `linkiq/router.py` (F19): ask everything. Cards per source, SIE encode + rerank; routes only when both agree with a
   clear lead and no other source covers every word of the question, else asks which source. Never loosen this.
 - `linkiq/orchestrator.py` (F26): questions that name two or more sources get a validated DAG of steps (planner per
-  database step, `systems.plan` per tool step) and one fixed combine in Python. Never loosen `validate()` (sub-question
+  database step, `systems.plan` per tool step) and one fixed combine in Python. A step that would be capped is run after
+  the others with their keys pushed down as an `IN` filter (`push_keys`). Never loosen `validate()` (sub-question
   words from the question or schema, full coverage) or let a combine drop unmatched keys.
 - `linkiq/guard.py` (F21): rules, then the guard model (Qwen3Guard on SIE Cloud) before routing or planning.
 - Row rules (F20): `members.scope`, applied only in `query.compile_plan(..., scope)`. Any new path that returns rows
@@ -107,6 +101,12 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
   applied only by an owner in a session as a versioned `tool["fix"]` or a `source='correction'` plan, rollback-able.
   Never apply a fix whose tests failed, or let a token apply one. `Planner.fast` defers to corrected questions.
 - `linkiq/places.py`: fixed place-name <-> code tables (TX = Texas) used by `systems.grounded`.
+- `linkiq/knowledge.py` (F30): links between sources (profiled-value containment, no model), place facts (lat/lon of a
+  place a question names, from any readable source; disagreement -> none) and notes (shown with answers). Database and
+  dataset sources only; never partner or row-scoped ones.
+- Role-aware joins (F31): `Schema.choose` raises `ambiguous_join` when a table is reached several ways; plans name the
+  key column in `via`; `planner.pick_role` reads "to"/"from"/"destination country". Never pick a path silently.
+- Findings: `POST/GET /api/findings` keep a demo or check run in the app (migration 9; the Results page).
 - `linkiq/store.py`: schema changes go in `MIGRATIONS` (numbered, `PRAGMA user_version`); never edit an old one.
 - `linkiq/mcp_server.py`: MCP over stdio (mcp 2.x: `MCPServer`, not FastMCP), with a read-only personal token.
   It has 12 fixed tools (`system_tools`, `call_system_tool` for systems, `refresh_tools`) plus tools generated per person
@@ -137,8 +137,9 @@ Restart the app after Python changes: `pkill -f "uvicorn linkiq.app"`, then `mak
    (`meta["mask"]`) are never profiled or returned raw: answers, export, value lookups, join suggestions, dataset
    copies and system results all mask them (`workspaces.hidden()`).
 4. Every SIE call has a fallback. Add a `trace` step saying which model did what and how long it took.
-5. After any planner or query change, run `make test`, `make check-real` and `make check-northwind`. Add ground-truth
-   cases for new abilities. Fix planner gaps with general rules, never database-specific ones (Northwind is held out).
+5. After any planner or query change, run `make test`, `make check-real` and `make check-heldout`. Add ground-truth
+   cases for new abilities. Fix planner gaps with general rules, never database-specific ones; never edit a held-out
+   question or its SQL to make it pass.
 6. Before using an SIE model or output type, check that the server offers it (`GET /v1/models`, or a 1-item probe).
    Don't assume from documentation.
 7. Handlers in `app.py` are plain `def` (FastAPI's thread pool): never make a handler `async` while it calls blocking

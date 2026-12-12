@@ -6,9 +6,9 @@ would close it.
 
 | Measure | Now (measured) | Best possible | Gap | Why it can't go further |
 |---|---|---|---|---|
-| Wrong answers | **0** of 75 real questions (34 Chinook + World Bank, 41 Northwind held out), on SIE Cloud and locally | 0 | **none** | Can't go below zero. The guarantee is structural: models never write SQL, and every plan is checked and compiled by `query.py` |
-| Questions answered (not asked back) | 34/34 and 39/41 (one asked back, one SQL type error on a boolean) | 100% | about 2.5% | Some questions really are ambiguous; answering them anyway would trade the "0 wrong" floor for coverage. The 1 error (integer = boolean) is fixable |
-| Personal data leaked | 0 (`make check-privacy` 12/12, every path) | 0 | **none** | Can't go below zero |
+| Wrong answers | **0** of 71 real questions (39 on Flights + Stays, 32 held out), on SIE Cloud and with SIE off; 0 of 39 in the demo account | 0 | **none** | Can't go below zero. The guarantee is structural: models never write SQL, and every plan is checked and compiled by `query.py` |
+| Questions answered (not asked back) | 39/39 and 30/32 held out (two asked back: "accommodate more than 6 guests", "listings without reviews") | 100% | about 3% | Some questions really are ambiguous or need a comparison the plan can't yet place; answering them anyway would trade the "0 wrong" floor for coverage |
+| Personal data leaked | 0 (`make check-privacy` 15/15, every path) | 0 | **none** | Can't go below zero |
 | Cost per question (SIE Cloud) | about 23 credits = **$0.00023** | about $0.00002 (one embedding plus a guard call) | about 10x | The guard model and the question's embedding are needed on every question. Plan memory already skips the planner for repeats; the rest is GLiNER extraction, which only small models can do this cheaply. A large LLM doing the same work costs about $0.002–0.01, which is 10–40x **more** |
 | Time per answer | **3.3 s** median on SIE Cloud; about **0.3 s** with local SIE | about 0.15–0.25 s: one network round trip plus a Postgres query | about 15x on cloud, about 1.5x local | Cloud latency is the network plus serverless warm-up per model (measured: 0.9 s for one bare encode). Guard and routing now run in parallel (F19 path). The rest of the gap is SIE Cloud's per-call overhead, not LinkIQ |
 | Sources one question can reach | every database, dataset and system a person can read (F19) | the same | none | It already routes over all of them; asking two sources in **one** answer needs a merged dataset first (F23 snapshot + join) |
@@ -24,10 +24,10 @@ would close it.
   the guard (which removes a safety check) or the router (which removes ask-everything).
 - **Latency is within about 15x of a network round trip on the cloud, and about 1.5x locally.** A 1000x improvement would be
   3 ms, which is faster than one Postgres query over TCP.
-- **Coverage is 97.5–100%** of real questions. The most left to gain is about 1.03x, and the rest is ambiguity that should be
+- **Coverage is 94–100%** of real questions. The most left to gain is about 1.06x, and the rest is ambiguity that should be
   asked back.
 
-So the honest answer: where LinkIQ is measured, the remaining headroom is 1x (correctness, privacy), about 1.03x
+So the honest answer: where LinkIQ is measured, the remaining headroom is 1x (correctness, privacy), about 1.06x
 (coverage), about 10x (cost) and about 15x (cloud latency). The large gains left are in **reach**: more source
 kinds (GraphQL, MySQL, warehouses, files), cross-source answers without a merge step, and scheduled refresh of
 snapshots. Those make the product wider, not a multiple better on the numbers above.
@@ -42,3 +42,11 @@ snapshots. Those make the product wider, not a multiple better on the numbers ab
   low-ranking words ascending, and questions with both a high and a low direction go to the LLM. Sums and averages
   below 10 keep 4 decimals (1.0521 no longer becomes 1.05).
 - Latency: guard and routing run in parallel for ask-everything.
+
+## What changed on 2026-12-12
+
+- One demo account (Wayfare) on real public data replaces the separate sample databases: 14 sources, 39/39 questions
+  and 41/41 checks, stored in the app (Results).
+- Cost per demo question: 26 credits on average, with 17 of 39 answers needing no model call at all.
+- New held-out set (32 questions, written before the first run): 27/32 at first, 30/32 after general fixes, 0 wrong
+  throughout.

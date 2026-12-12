@@ -10,3 +10,5 @@ node_modules/
 *.egg-info/
 .data/
 .claude/
+.ux-scan/
+
