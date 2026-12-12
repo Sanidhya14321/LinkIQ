@@ -1,18 +1,6 @@
 /* The signed-out page uses Newsreader for display, Inter for the demo and Plex Mono for SQL. */
-@font-face { font-family: Newsreader; src: url("/static/fonts/newsreader.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
-@font-face { font-family: Newsreader; src: url("/static/fonts/newsreader-italic.woff2") format("woff2"); font-weight: 200 800; font-style: italic; font-display: swap; }
-@font-face { font-family: Inter; src: url("/static/fonts/inter.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 html:has(body.land) { scroll-behavior: smooth; scrollbar-color: light-dark(#b2b7ad,#485047) transparent; }
 body.land {
-  --page: light-dark(#fafaf7,#151715);
-  --page-ink: light-dark(#1d201c,#f6f5ed);
-  --page-sub: light-dark(#565b54,#bec2b9);
-  --page-line: light-dark(#dedfd8,#363b35);
-  --emphasis: light-dark(#455d45,#b6caae);
-  --plot: light-dark(#446f53,#a6cca7);
-  --page-wash: light-dark(#f5f5f0,#1d211d);
-  --sheet: light-dark(#fff,#1a1d19);
-  --selected: light-dark(#e6ebe2,#333e31);
   --focus: var(--emphasis);
   background: var(--page);
 }

@@ -11,6 +11,8 @@ const safe = async (k, fn) => { try { M[k] = await fn(); } catch (e) { M[k] = "e
   const b = await chromium.launch({ channel: "chrome" });
   const ctx = await b.newContext({ viewport: { width: 1360, height: 900 } });
   const p = await ctx.newPage();
+  // The audit jumps directly between pages in every group.
+  await p.addInitScript(() => localStorage.setItem("linkiq:nav:closed","[]"));
   let dialogs = 0; p.on("dialog", d => { dialogs++; d.dismiss(); });
   const axe = async () => { await p.addScriptTag({ content: AXE });
     return p.evaluate(async () => { const r = await axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"] });

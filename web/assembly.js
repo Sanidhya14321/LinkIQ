@@ -9,8 +9,9 @@ export const SOURCES = [
 ];
 
 // A pair of contour plots from interpolated Bézier curves. The centre is reserved for the copy.
-export function contours() {
+export function contours(only) {
   const draw = (knots, side) => {
+    if (only && side!==only) return "";
     const paths = Array.from({length: 44}, (_, i) => {
       const t = i / 43;
       const path = knots[0].map((n,j) => Math.round(n + t*(knots[1][j]-n)));
