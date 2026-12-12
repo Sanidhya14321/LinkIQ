@@ -1,0 +1,44 @@
+name: Deploy to Oracle
+
+on:
+  workflow_run:
+    workflows: [LinkIQ CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-rollout:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      vars.LINKIQ_PUBLIC_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The VM independently checks the same CI result. No SSH key or app secrets in Actions.
+      - name: Wait for the tested commit at the public HTTPS endpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ github.event.workflow_run.head_sha }}
+          BASE: ${{ vars.LINKIQ_PUBLIC_URL }}
+        run: |
+          for attempt in {1..48}; do
+            head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+            if [[ "$head" != "$EXPECTED" ]]; then
+              echo "Superseded by $head" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if curl -fs --proto '=https' --max-time 6 "${BASE%/}/static/release.json?sha=$EXPECTED" |
+               jq -e --arg sha "$EXPECTED" '.sha == $sha' >/dev/null &&
+               curl -fs --proto '=https' --max-time 6 "${BASE%/}/" -o /dev/null; then
+              echo "Oracle is serving $EXPECTED" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::Oracle did not serve $EXPECTED. Inspect linkiq-deploy.service on the VM."
+          exit 1

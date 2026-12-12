@@ -374,6 +374,13 @@ its own input schema. They are rebuilt from LinkIQ whenever the client lists too
 filtered on. Plain-`http://` systems are refused except on localhost in development, or for hosts listed in
 `LINKIQ_SYSTEMS_HTTP_HOSTS`.
 
+## Oracle deployment
+
+Pull requests run lint, unit tests and a browser journey with disposable data. On the public demo host,
+the [Oracle updater](deploy/oracle/README.md) checks for a successful push to `main`, builds that exact
+commit and verifies the running release. The deployment workflow checks the public URL after CI passes.
+The VM keeps the SIE settings, accounts and database outside each release.
+
 ## Tests
 
 ```sh
