@@ -130,9 +130,9 @@ class Pinned(httpx.BaseTransport):
         ip = _vet(str(url))[1][0]
         key = (url.scheme, url.host, url.port)
         with self._lock:
-            if key not in self._pools and len(self._pools) >= 64:  # shortcut: drop all pools past 64 origins, fine at this scale
-                for pool in self._pools.values():
-                    pool.close()
+            if key not in self._pools and len(self._pools) >= 64:
+                # shortcut: forget all pools past 64 origins (not closed: in-flight requests keep theirs; GC closes idle
+                # sockets); use an LRU if many origins become normal
                 self._pools.clear()
             pool = self._pools.setdefault(key, httpx.HTTPTransport())
         request.url = url.copy_with(host=str(ip))  # Host header was set from the original URL and stays
