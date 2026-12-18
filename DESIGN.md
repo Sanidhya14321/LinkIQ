@@ -135,10 +135,12 @@ Conversations: the sidebar shows pinned and recent conversations for the current
 to all; the Conversations page lists the workspace's conversations grouped Pinned / Today / Yesterday / Previous 7 days /
 Previous 30 days / Older, with a title filter, a source filter, paging, and pin, rename and delete on every row.
 
-Tools: one page, three tabs. **Saved** tools can be run, edited (name, question, system-tool inputs or the plan, with
+Tools: one page, four tabs. **Saved** tools can be run, edited (name, question, system-tool inputs or the plan, with
 `PATCH /api/workspaces/{ws}/tools/{slug}` re-checking the plan exactly as on save; the slug, its MCP name, stays) and
 removed. **Suggested** lists plans people got answers from at least three times, saved in one click. **For Claude &
-Cursor** lists the tools generated for MCP from tables, saved tools and read-only system tools.
+Cursor** lists the tools generated for MCP from tables, saved tools and read-only system tools. **Watches** (F34) lists
+your watches on the source (status pill, rule, last value, last run, pause reason, last alert) with pause, resume and
+delete; **Watch this** on a saved tool opens the setup dialog.
 
 ## Navigation and dialogs
 

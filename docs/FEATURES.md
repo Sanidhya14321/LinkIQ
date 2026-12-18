@@ -549,6 +549,33 @@ against a live Meta app.
   retries are answered once. The webhook returns 200 at once; the answer is worked out and sent from a background
   thread. The access token is never logged.
 
+### F34. Watches: saved questions that tell you when a number moves
+**Status:** done (2026-12-18): `tests/test_watches.py` (13 tests, no network or Postgres; the runner is stubbed, plans go
+through the real `compile_plan`): above/below alert once per crossing and change / change-by-N% compare with the value
+at the last alert; due-ness per schedule; a run records ok/alert and alerts once (audit `watch.alert`, WhatsApp to the
+linked number only when asked); runs use the analyst's row rule as it is *now* (changed after the watch was made) and
+pause with a reason once she loses access, without running; a plan the schema no longer accepts pauses (and stays
+paused after resume); an answer that stops being one number pauses; alerts carry no row values; a masked column can't
+be watched and pauses an existing watch (no model call per run); personal columns refused; webhook URLs to metadata,
+loopback, private and non-http addresses refused at save and re-checked before every send; tokens can't set up
+watches and only the owner changes one; the background thread runs a due watch and stops; routes answer in LinkIQ's
+error shape. UI: **Watch this** on saved tools and a **Watches** tab on Tools. Not yet run against live Postgres or a
+real webhook / Meta app.
+- **What:** a person saves a watch on a saved tool or a stored plan of a database or dataset source: a schedule
+  (hourly, daily, weekly), a condition (any change, above or below a number, a change of more than N%) and where to
+  send the alert (in the app always; optionally a webhook URL and the WhatsApp number they linked in F33). A background
+  thread (one per process) runs the watches that are due.
+- **Rules:** each run rebuilds the person from the store (their *current* roles, row rules and sharing agreements) and
+  runs the stored plan through `query.compile_plan` with those scopes; no SIE call per run. A watch pauses, with the
+  reason shown and sent, when the person lost access, the saved tool is gone, the plan no longer compiles (the schema
+  changed), the answer stops being a single number for a numeric condition, or it would return a masked column (masking
+  needs a model call, so such plans can't be watched). Personal columns are refused by `compile_plan` as everywhere.
+  Alerts carry the watch name, the source and the number, never rows. One alert per crossing: above/below alert when
+  the condition becomes true, change conditions compare with the value at the last alert. Webhook URLs pass
+  `systems.check_url` when saved and before every send; redirects are not followed. Every run is recorded (value,
+  ok / alert / paused / error).
+- **Prove:** `tests/test_watches.py`.
+
 ### F35. Approval inbox: an owner signs off actions that change data
 **Status:** done (2026-12-18): `tests/test_approvals.py` (10 tests, no network: a fake MCP helpdesk): a non-owner
 member, a personal token (even the owner's) and a WhatsApp number create pending actions with frozen arguments and
@@ -628,6 +655,7 @@ against the live guard model on SIE Cloud or in the live check suites.
 | F31 | Tools from usage, role-aware joins, push-down | M | none |
 | F32 | Everything from the chat; folding menu | S | none |
 | F33 | Ask from WhatsApp | M | all (through ask everything) |
+| F34 | Watches: scheduled saved questions and alerts | M | none per run |
 | F35 | Approval inbox | M | none |
 | F36 | Guard on what comes back from systems | S | chat (Qwen3Guard) |
 

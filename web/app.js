@@ -1490,14 +1490,15 @@ async function viewTools() {
   const fresh = ticket(), ws = S.ws, w = S.wsInfo, owner = w.role === "owner";
   const intro = "Fixed, checked questions anyone here can run, the ones LinkIQ suggests from what people ask, and the tools Claude and Cursor get for this source. Every tool reads only.";
   $("#view").innerHTML = `${head("Tools", intro)}<div class="card">${skeleton()}</div>`;
-  const [tools, sug, man] = await Promise.all([
+  const [tools, sug, man, watches] = await Promise.all([
     api("GET", `/api/workspaces/${ws}/tools`).catch(() => null),
     api("GET", `/api/workspaces/${ws}/tools/suggested`).then(r => r.suggestions).catch(() => []),
-    api("GET", "/api/mcp/manifest").then(r => r.tools.filter(t => t.workspace === ws)).catch(() => null)]);
+    api("GET", "/api/mcp/manifest").then(r => r.tools.filter(t => t.workspace === ws)).catch(() => null),
+    api("GET", `/api/watches?workspace=${encodeURIComponent(ws)}`).then(r => r.watches).catch(() => null)]);
   if (!tools) { if (fresh()) loadError("Tools", "The tools for this source couldn't be read.", viewTools); return; }
   if (!fresh() || S.ws !== ws) return;
-  const tab = ["saved", "suggested", "generated"].includes(S.toolTab) ? S.toolTab : "saved";
-  const tabs = [["saved", "Saved", tools.length, "bookmark"], ["suggested", "Suggested", sug.length, "sparkle"], ["generated", "For Claude & Cursor", man ? man.length : 0, "plug"]];
+  const tab = ["saved", "suggested", "generated", "watches"].includes(S.toolTab) ? S.toolTab : "saved";
+  const tabs = [["saved", "Saved", tools.length, "bookmark"], ["suggested", "Suggested", sug.length, "sparkle"], ["generated", "For Claude & Cursor", man ? man.length : 0, "plug"], ["watches", "Watches", watches ? watches.length : 0, "clock"]];
   const systemTool = t => w.kind === "system" ? (w.tools || []).find(x => x.name === t.plan?.system_tool) : null;
   const what = t => t.plan?.system_tool ? `${esc(systemTool(t)?.title || t.plan.system_tool)}${Object.keys(t.plan.arguments || {}).length ? ` with ${esc(Object.entries(t.plan.arguments).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", "))}` : ""}`
     : planSummary(t.plan);
@@ -1506,6 +1507,7 @@ async function viewTools() {
       <button data-run="${t.slug}">${icon("play", 14)}Run</button>
       ${owner ? `<button class="ghost" data-edit="${t.slug}">${icon("pencil", 14)}Edit</button>` : ""}
       <button class="ghost" data-askq="${esc(t.question)}">${icon("message-square", 14)}Open in Ask</button>
+      ${w.kind !== "system" ? `<button class="ghost" data-watch="${t.slug}">${icon("clock", 14)}Watch this</button>` : ""}
       ${owner ? `<button class="ghost danger icon-only" data-del="${t.slug}" aria-label="Remove ${esc(t.name)}" title="Remove">${icon("trash-2", 14)}</button>` : ""}</div>
       <p class="toolplan small">${icon(t.plan?.system_tool ? "plug-zap" : "code", 13)}<span>${what(t)}</span></p><div id="out-${t.slug}"></div></div>`).join("")
     : `<div class="card empty"><h2>No saved tools yet</h2><p class="muted">After an answer you trust, choose <b>Save as a tool</b>${sug.length ? `, or save one of the ${plural(sug.length, "suggestion")} LinkIQ found` : ""}. The team, Claude and Cursor can then run exactly that plan.</p>
@@ -1528,11 +1530,22 @@ async function viewTools() {
         {key: "inputs", label: "Inputs", sort: false, num: false, render: t => { const p = Object.keys(t.input_schema?.properties || {}); return `<td class="small">${p.length ? p.map(x => `<code>${esc(x)}</code>`).join(" ") : `<span class="faint">none</span>`}</td>`; }},
       ], man, {flush: true, pageSize: 10, empty: "No generated tools for this source yet."})}</div>
       <div class="actions"><button data-view2="ai">${icon("plug", 14)}Connect Claude or Cursor</button>${w.kind === "system" ? `<button data-view2="data">${icon("plug-zap", 14)}Manage system tools</button>` : ""}</div>`;
+  const lastAlert = x => x.runs.find(r => r.status === "alert");
+  const watchHtml = watches == null ? `<div class="card empty"><h2>Couldn't read your watches</h2><p class="muted">Try again in a moment.</p></div>`
+    : `<p class="small muted tabintro">Your watches on ${esc(w.label)}. Each re-runs a saved tool on its schedule with your access at that time, and alerts you once each time its condition becomes true. Runs use no model and cost no credits. A watch pauses and says why rather than send a number it can't stand behind.</p>
+      ${watches.length ? watches.map(x => `<div class="card watch-card"><div class="row toolhead"><div class="grow"><h2>${esc(x.name)} <span class="pill ${x.active ? "ok" : "warn"}">${x.active ? "Active" : "Paused"}</span></h2>
+        <p class="small muted">${esc(watchRule(x))} · last value <b class="num">${x.last_value == null ? "–" : esc(fmtNum(x.last_value))}</b>${x.last_run ? ` · ran ${when(x.last_run)}` : ""}</p></div>
+        <button data-wact="${x.id}" data-on="${x.active ? 0 : 1}">${x.active ? "Pause" : "Resume"}</button>
+        <button class="ghost danger icon-only" data-wdel="${x.id}" aria-label="Delete ${esc(x.name)}" title="Delete">${icon("trash-2", 14)}</button></div>
+        ${x.reason && !x.active ? `<p class="small">${icon("triangle-alert", 13)} ${esc(x.reason)}</p>` : ""}
+        ${lastAlert(x) ? `<p class="small">${icon("info", 13)} Last alert: ${esc(lastAlert(x).message)}</p>` : ""}</div>`).join("")
+      : `<div class="card empty"><h2>No watches yet</h2><p class="muted">On a saved tool, choose <b>Watch this</b> to hear when its number moves: in the app, by webhook or on WhatsApp.</p></div>`}`;
   $("#view").innerHTML = `${head("Tools", intro)}
     <div class="tabs" role="tablist" aria-label="Kinds of tool">${tabs.map(([k, l, n, ic]) => `<button role="tab" id="tt-${k}" aria-controls="tp-${k}" aria-selected="${k === tab}" class="${k === tab ? "on" : ""}" data-ttab="${k}">${icon(ic, 14)}${l}<span class="count">${fmtNum(n)}</span></button>`).join("")}</div>
     <div role="tabpanel" id="tp-saved" aria-labelledby="tt-saved" ${tab === "saved" ? "" : "hidden"}>${savedHtml}</div>
     <div role="tabpanel" id="tp-suggested" aria-labelledby="tt-suggested" ${tab === "suggested" ? "" : "hidden"}>${sugHtml}</div>
-    <div role="tabpanel" id="tp-generated" aria-labelledby="tt-generated" ${tab === "generated" ? "" : "hidden"}>${genHtml}</div>`;
+    <div role="tabpanel" id="tp-generated" aria-labelledby="tt-generated" ${tab === "generated" ? "" : "hidden"}>${genHtml}</div>
+    <div role="tabpanel" id="tp-watches" aria-labelledby="tt-watches" ${tab === "watches" ? "" : "hidden"}>${watchHtml}</div>`;
   const show = k => { S.toolTab = k; $$("[data-ttab]").forEach(b => { const on = b.dataset.ttab === k; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
     $$("[role=tabpanel]").forEach(p => p.hidden = p.id !== `tp-${k}`); };
   $$("[data-ttab]").forEach(b => b.onclick = () => show(b.dataset.ttab));
@@ -1547,6 +1560,11 @@ async function viewTools() {
     out.innerHTML = `<p style="margin:12px 0 4px">${redacted(narrate({result: {rows: r.rows}}))}</p>${tableHtml(r.columns, r.rows)}`; },
     () => { const out = $(`#out-${b.dataset.run}`); if (out) out.innerHTML = `<div class="errbox small" style="margin-top:12px">The tool couldn't run. Check its source and try again.</div>`; }));
   $$("[data-edit]").forEach(b => b.onclick = () => editTool(tools.find(t => t.slug === b.dataset.edit), systemTool));
+  $$("[data-watch]").forEach(b => b.onclick = () => watchTool(tools.find(t => t.slug === b.dataset.watch)));
+  $$("[data-wact]").forEach(b => b.onclick = () => guard(async () => {
+    await api("POST", `/api/watches/${b.dataset.wact}/${b.dataset.on === "1" ? "resume" : "pause"}`); S.toolTab = "watches"; viewTools(); }));
+  $$("[data-wdel]").forEach(b => b.onclick = async () => { if (await confirmDialog({title: "Delete this watch?", body: "It stops running and its history is removed. The saved tool stays.", action: "Delete watch", danger: true}))
+    guard(async () => { await api("DELETE", `/api/watches/${b.dataset.wdel}`); S.toolTab = "watches"; viewTools(); }); });
   $$("[data-sugsave]").forEach(b => b.onclick = async () => { const g = sug[+b.dataset.sugsave];
     const name = await promptDialog({title: "Save as a tool", label: "Name", value: g.name.replace(/[^A-Za-z0-9 _-]/g, "").slice(0, 48) || "Tool", action: "Save tool",
       body: "The team, Claude and Cursor can then run exactly this plan, read-only."});
@@ -1569,6 +1587,37 @@ function planSummary(p) {
 
 /** An owner edits a saved tool: name, question, and its system-tool inputs or its plan. The server checks the plan
  *  against the schema exactly as when it was first saved (read-only, shared tables, no personal columns). */
+const WATCH_EVERY = {hourly: "Hourly", daily: "Daily", weekly: "Weekly"};
+/** One line for a watch's rule: "Daily · above 10". */
+const watchRule = x => `${WATCH_EVERY[x.schedule] || x.schedule} · ${{change: "any change", above: `above ${fmtNum(x.threshold)}`,
+  below: `below ${fmtNum(x.threshold)}`, change_pct: `changes by more than ${fmtNum(x.threshold)}%`}[x.condition] || x.condition}`;
+
+/** Watch a saved tool: how often, when to alert, and where (always in the app; a webhook and WhatsApp if chosen). */
+function watchTool(t) {
+  if (!t) return;
+  modal(`<h2>Watch “${esc(t.name)}”</h2><p>LinkIQ re-runs this saved tool with your access at the time and alerts you once each time the condition becomes true.</p>
+    <form id="wf"><label for="wn">Name</label><input id="wn" value="${esc(t.name)}" required maxlength="80" autocomplete="off">
+      <label for="wevery">How often</label><select id="wevery"><option value="hourly">Hourly</option><option value="daily" selected>Daily</option><option value="weekly">Weekly</option></select>
+      <label for="wc">Alert when</label><select id="wc"><option value="above">It goes above</option><option value="below">It goes below</option>
+        <option value="change_pct">It changes by more than (%)</option><option value="change">Anything in the answer changes</option></select>
+      <div id="wtbox"><label for="wt">Number</label><input id="wt" type="number" step="any" required style="width:12em"></div>
+      <label for="wh">Webhook URL <span class="faint">(optional)</span></label><input id="wh" type="url" placeholder="https://hooks.example.com/linkiq" autocomplete="off" spellcheck="false">
+      <label class="inline small"><input type="checkbox" id="wwa"> Also send to my linked WhatsApp number</label>
+      <p class="hint">${icon("shield-check", 13)} Alerts carry the name, the source and the number, never rows. Numeric conditions need an answer that is one number.</p>
+      <p class="errbox small" id="werr" role="alert" hidden></p>
+      <div class="foot"><button class="primary" type="submit">${icon("clock", 14)}Start watching</button><button type="button" data-close>Cancel</button></div></form>`, (bg, close) => {
+    const cond = $("#wc", bg), num = $("#wt", bg);
+    cond.onchange = () => { const off = cond.value === "change"; $("#wtbox", bg).hidden = off; num.required = !off; };
+    $("#wf", bg).onsubmit = e => { e.preventDefault(); const err = $("#werr", bg); err.hidden = true;
+      const btn = $("button[type=submit]", bg); btn.disabled = true;
+      api("POST", `/api/workspaces/${S.ws}/watches`, {name: $("#wn", bg).value.trim(), tool: t.slug, schedule: $("#wevery", bg).value, condition: cond.value,
+        threshold: cond.value === "change" ? null : Number(num.value), webhook: $("#wh", bg).value.trim() || null, whatsapp: $("#wwa", bg).checked})
+        .then(r => { close(); toast(`Watching “${r.name}”${r.value == null ? "" : `: now ${fmtNum(r.value)}`}${r.met ? ", already past your line, so you'll hear on the next crossing" : ""}.`); S.toolTab = "watches"; viewTools(); })
+        .catch(x => { err.textContent = x.message; err.hidden = false; btn.disabled = false; });
+    };
+  }, "narrow");
+}
+
 function editTool(t, systemTool) {
   if (!t) return;
   const st = systemTool(t), isSys = !!t.plan?.system_tool;
