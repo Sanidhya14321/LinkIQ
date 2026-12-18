@@ -527,6 +527,28 @@ and "what sources do I have" (14) all work, and "top 5 airlines by number of rou
 - **Menu:** the sidebar's groups (Sources, Build, Team, Platform) fold like dropdowns with a chevron. The group holding
   the open page is always open; the rest remember their state (`localStorage`), with `aria-expanded` on each header.
 
+### F33. Ask from WhatsApp
+**Status:** done (2026-12-18): `tests/test_whatsapp.py` (11 tests, no network): off without config (404), the
+`hub.challenge` handshake, a wrong signature refused before anything runs, an unlinked number gets only the instruction,
+`link <code>` binds once (reuse by another number and expired codes refused, codes made only from a session, only the
+hash stored), `unlink`, a linked question runs through ask everything as that member (read-only, their row rules) and
+returns the service's masked value, choices become numbered options answered by a number, a repeated message id is
+answered once, a long answer is cut under 4,096 characters, and an image gets the "text only" reply. Not yet tried
+against a live Meta app.
+- **What:** people ask their LinkIQ sources from WhatsApp (Meta's WhatsApp Cloud API) and get the same answers as in
+  the app: the message goes through ask everything (`Service.ask_all`) as that person, so routing, the guard, row
+  rules, personal columns and masking all apply. Answers come back as plain text (a few rows, cut under WhatsApp's
+  4,096 characters, pointing to the app for the rest). A question asked back becomes numbered options; replying with a
+  number picks one. Pictures, voice notes and other non-text messages get a polite "text only" reply.
+- **Linking:** in the app (**Use in Claude / Cursor**), a signed-in person creates a one-time code (10 minutes, only
+  its SHA-256 stored); sending `link <code>` from WhatsApp binds that number to them. Until then a number gets only the
+  instruction. `unlink` removes the binding. A linked number is read-only, like a personal token.
+- **Rules:** off unless `LINKIQ_WA_VERIFY_TOKEN`, `LINKIQ_WA_APP_SECRET`, `LINKIQ_WA_TOKEN` and `LINKIQ_WA_PHONE_ID`
+  are all set (the endpoints 404). Every webhook POST is checked first: HMAC-SHA256 of the raw body with the app secret
+  against `X-Hub-Signature-256` (`hmac.compare_digest`); anything else is refused. Message ids are stored so Meta's
+  retries are answered once. The webhook returns 200 at once; the answer is worked out and sent from a background
+  thread. The access token is never logged.
+
 ---
 
 ## Order and rough size
@@ -565,5 +587,6 @@ and "what sources do I have" (14) all work, and "top 5 airlines by number of rou
 | F30 | Knowledge base across sources | M | none (values); encode |
 | F31 | Tools from usage, role-aware joins, push-down | M | none |
 | F32 | Everything from the chat; folding menu | S | none |
+| F33 | Ask from WhatsApp | M | all (through ask everything) |
 
 For a hackathon demo, the highest-impact order is F1 → F4 → F2 → F5 → F9 → F7 → F12.

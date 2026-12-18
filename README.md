@@ -374,6 +374,24 @@ its own input schema. They are rebuilt from LinkIQ whenever the client lists too
 filtered on. Plain-`http://` systems are refused except on localhost in development, or for hosts listed in
 `LINKIQ_SYSTEMS_HTTP_HOSTS`.
 
+### WhatsApp (F33)
+
+People can ask from WhatsApp and get the same answers as in the app (row rules, personal columns and masking apply;
+a linked number is read-only). It is off until all four variables are set:
+
+| Variable | What |
+|---|---|
+| `LINKIQ_WA_VERIFY_TOKEN` | Any string you choose; type the same into the Meta app's webhook settings |
+| `LINKIQ_WA_APP_SECRET` | The Meta app's App Secret (App settings → Basic): checks `X-Hub-Signature-256` on every POST |
+| `LINKIQ_WA_TOKEN` | A WhatsApp Cloud API access token (a system user token for production); never logged |
+| `LINKIQ_WA_PHONE_ID` | The business phone number id replies are sent from |
+
+In the Meta app (WhatsApp → Configuration), set the callback URL to `https://<your host>/api/whatsapp/webhook`
+with your verify token, and subscribe to the `messages` field. Then, in LinkIQ, open **Use in Claude / Cursor**,
+create a WhatsApp code and send `link <code>` to the business number within 10 minutes. Ask questions as text; reply
+with a number to pick an option; send `unlink` to disconnect. Replies always answer a message you sent, so they fall
+inside WhatsApp's 24-hour customer-service window and need no templates.
+
 ## Oracle deployment
 
 Pull requests run lint, unit tests and a browser journey with disposable data. On the public demo host,

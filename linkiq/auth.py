@@ -172,11 +172,19 @@ class Auth:
         row = self.store.one("SELECT s.kind, u.id, u.email, u.name FROM sessions s JOIN users u ON u.id=s.user_id "
                              "WHERE s.hash=? AND s.revoked=0 AND (s.expires IS NULL OR s.expires>?)", (_digest(secret), time.time()))
         require(row, 401, "signed_out", "Your session ended. Sign in again.")
+        return self._who(row)
+
+    def who_user(self, uid: str, via: str) -> Who | None:
+        """A person reached by another channel (F33: a linked WhatsApp number): read-only, like a personal token."""
+        row = self.store.one("SELECT ? AS kind, id, email, name FROM users WHERE id=?", (via, uid))
+        return self._who(row) if row else None
+
+    def _who(self, row: dict) -> Who:
         rows = self.store.all("SELECT m.workspace, m.role, m.scope FROM members m JOIN workspaces w ON w.id=m.workspace "
                               "WHERE m.email=? AND m.status='active' AND w.removed=0", (row["email"],))
         roles = {r["workspace"]: r["role"] for r in rows}
         scopes = {r["workspace"]: json.loads(r["scope"]) for r in rows if r["scope"] and r["role"] != "owner"}
-        if row["kind"] == "token":  # personal tokens are read-only everywhere
+        if row["kind"] != "session":  # personal tokens (and linked WhatsApp numbers) are read-only everywhere
             roles = {ws: "analyst" for ws in roles}
         from .alliance import partner_access
         org, org_role, shared = partner_access(self.store, row["email"])

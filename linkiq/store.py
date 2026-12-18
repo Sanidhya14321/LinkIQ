@@ -133,6 +133,11 @@ MIGRATIONS = [
        CREATE INDEX IF NOT EXISTS knowledge_notes_ws ON knowledge_notes (ws);
        CREATE TABLE IF NOT EXISTS findings (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL,
          created REAL NOT NULL, summary TEXT NOT NULL, items TEXT NOT NULL);""",
+    # 10: WhatsApp (F33). A number is bound to one person only after it sends a one-time code that person made in the
+    #     app (only the code's SHA-256 is stored, with an expiry). wa_seen: message ids already handled (Meta retries).
+    """CREATE TABLE IF NOT EXISTS wa_links (phone TEXT PRIMARY KEY, user_id TEXT NOT NULL, created REAL NOT NULL);
+       CREATE TABLE IF NOT EXISTS wa_codes (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE, expires REAL NOT NULL);
+       CREATE TABLE IF NOT EXISTS wa_seen (id TEXT PRIMARY KEY, created REAL NOT NULL);""",
 ]
 
 
