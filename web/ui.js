@@ -9,11 +9,25 @@ export const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;",
 export const human = k => String(k).replace(/_/g, " ");
 export const plural = (n, word, many = word + "s") => `${fmtNum(n)} ${n === 1 ? word : many}`;
 
+// What a failed request says when the server gives no message of its own.
+const FALLBACK = {401: "Your session ended. Sign in again.", 403: "You don't have access to that.", 404: "That isn't there any more. Reload the page.",
+  413: "That's too large to send.", 429: "Too many requests. Wait a moment and try again."};
+
 export async function api(method, path, body) {
-  const r = await fetch(path, { method, headers: body ? {"Content-Type": "application/json"} : {}, body: body ? JSON.stringify(body) : undefined });
+  let r;
+  try { r = await fetch(path, { method, headers: body ? {"Content-Type": "application/json"} : {}, body: body ? JSON.stringify(body) : undefined }); }
+  catch { const e = new Error(navigator.onLine === false ? "You're offline. Reconnect and try again." : "Can't reach LinkIQ. Check your connection and try again."); e.status = 0; e.code = "network"; throw e; }
   const isJson = (r.headers.get("content-type") || "").includes("json");
-  const data = isJson ? await r.json() : await r.text();
-  if (!r.ok) { const e = new Error(data?.error?.message || `Request failed (${r.status})`); e.code = data?.error?.code; e.status = r.status; throw e; }
+  let data = null, unreadable = false;
+  try { data = isJson ? await r.json() : await r.text(); } catch { unreadable = true; }  // an empty or cut-off body
+  if (!r.ok) {
+    const e = new Error(data?.error?.message || FALLBACK[r.status] || (r.status >= 500 ? `LinkIQ hit a server error (${r.status}). Try again in a moment.` : `Request failed (${r.status}).`));
+    e.code = data?.error?.code; e.status = r.status;
+    // A session that ended mid-use sends the person back to sign in once, whichever call noticed it (app.js listens).
+    if (r.status === 401 && e.code === "signed_out" && path !== "/api/me") window.dispatchEvent(new Event("linkiq:signedout"));
+    throw e;
+  }
+  if (unreadable) throw Object.assign(new Error("LinkIQ sent a reply it couldn't read. Try again."), {status: r.status, code: "bad_reply"});
   // What this request cost in Superlinked SIE credits (the server measures every model call): shown under answers
   const credits = r.headers.get("x-linkiq-sie-credits");
   if (credits != null && data && typeof data === "object" && !Array.isArray(data)) data.sie_credits = Number(credits);

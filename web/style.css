@@ -525,7 +525,7 @@ button.danger.solid:hover { background: color-mix(in oklch, var(--bad) 88%, var(
 .guidewrap { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s-5); align-items: start; }
 .guidetoc { position: sticky; top: var(--s-4); display: grid; gap: 2px; font-size: var(--t-sm); }
 .guidetoc a { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; color: var(--muted); text-decoration: none; }
-.guidetoc a:hover, .guidetoc a:focus-visible { background: var(--hover, rgba(127,127,127,.08)); color: var(--text); }
+.guidetoc a:hover, .guidetoc a:focus-visible { background: var(--hover); color: var(--text); }
 .guidebody { display: grid; gap: var(--s-4); min-width: 0; }
 .card.guide h2 { display: flex; align-items: center; gap: 8px; font-size: var(--t-lg); margin-bottom: 8px; }
 .card.guide h3 { margin: 16px 0 6px; }
@@ -544,7 +544,7 @@ button.danger.solid:hover { background: color-mix(in oklch, var(--bad) 88%, var(
 /* F29 corrections: the tests a proposed fix ran */
 ul.checks { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 4px; font-size: 13px; }
 ul.checks li { display: flex; gap: 6px; align-items: baseline; }
-ul.checks li.ok svg { color: var(--ok, #2e7d32); }
+ul.checks li.ok svg { color: var(--ok); }
 ul.checks li.bad svg { color: var(--bad, #c62828); }
 
 /* --- knowledge base and results ----------------------------------------------------------------------------------- */

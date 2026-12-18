@@ -74,16 +74,16 @@ function authForm(signup, invited) {
   return `<button type="button" aria-label="Close" class="close-login">${icon("x",20)}</button>
     <img src="/static/icons/favicon.svg" width="45" height="45" alt="LinkIQ">
     <h2 id="account-title">${signup ? "Create your account" : "Welcome back"}</h2>
-    <p>${invited ? "Use the email address that received your invitation." : signup ? ($("meta[name=linkiq-demo]") ? "This demo uses Superlinked SIE Cloud. Try the sample data and keep sensitive information out." : "Try the sample sales data or connect a source.") : "Log in to your LinkIQ workspace."}</p>
+    <p>${invited ? "Use the email address that received your invitation." : signup ? ($("meta[name=linkiq-demo]") ? "This demo uses Superlinked SIE Cloud. Try the sample data and keep sensitive information out." : "Try the sample sales data or connect a source.") : "Sign in to your LinkIQ workspace."}</p>
     <form id="auth" novalidate>
       ${signup ? '<label for="n">Your name</label><input id="n" name="name" maxlength="80" autocomplete="name" required>' : ""}
       <label for="e">Email</label><input id="e" name="email" type="email" autocomplete="email" required>
       <label for="p">Password</label><input id="p" name="password" type="password" minlength="8" autocomplete="${signup ? "new-password" : "current-password"}" ${signup ? 'aria-describedby="auth-hint"' : ""} required>
       ${signup ? '<p id="auth-hint">Use at least 8 characters.</p>' : ""}
       <p id="autherr" role="alert" hidden></p>
-      <button class="action solid" type="submit">${signup ? "Create account" : "Log in"} ${icon("arrow-right",18)}</button>
+      <button class="action solid" type="submit">${signup ? "Create account" : "Sign in"} ${icon("arrow-right",18)}</button>
     </form>
-    <p class="switch-login">${signup ? 'Already have an account? <a href="#login" id="sw">Log in</a>' : 'New to LinkIQ? <a href="#signup" id="sw">Sign up</a>'}</p>`;
+    <p class="switch-login">${signup ? 'Already have an account? <a href="#login" id="sw">Sign in</a>' : 'New to LinkIQ? <a href="#signup" id="sw">Sign up</a>'}</p>`;
 }
 
 function mountAccount(onAuthed) {
@@ -132,7 +132,7 @@ function mountAccount(onAuthed) {
       if (f.password.length < 8) return show("Use at least 8 characters.", "#p");
       err.hidden = true;
       submitting = button.disabled = true;
-      button.innerHTML = `<span class="spin"></span> ${signup ? "Creating your account…" : "Logging in…"}`;
+      button.innerHTML = `<span class="spin"></span> ${signup ? "Creating your account…" : "Signing in…"}`;
       try {
         await api("POST", signup ? "/api/signup" : "/api/login", f);
       } catch (error) {
@@ -165,7 +165,7 @@ export function renderLanding(onAuthed) {
         <a href="#faq">FAQ</a>
         <a href="/guide">Docs ${up}</a>
       </nav>
-      <div class="accounts">${motionControl}<a href="#login" id="swtop">Log in</a><a href="#signup" class="action solid">Sign up ${up}</a>
+      <div class="accounts">${motionControl}<a href="#login" id="swtop">Sign in</a><a href="#signup" class="action solid">Sign up ${up}</a>
         <button type="button" aria-controls="public-nav" aria-expanded="false" class="toggle-menu" aria-label="Menu">${icon("menu",21)}</button>
       </div>
     </div></header>
