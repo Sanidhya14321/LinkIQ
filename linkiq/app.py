@@ -22,9 +22,11 @@ import uuid
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
 
 from . import connectors
 from .alliance import BILL, Alliances, apply_config, load_config
@@ -65,6 +67,22 @@ async def denied(_req: Request, exc: Denied):
     if exc.status >= 400:
         log.info("request failed code=%s status=%s", exc.code, exc.status)
     return JSONResponse({"error": {"code": exc.code, "message": exc.message}}, status_code=exc.status)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(_req: Request, exc: RequestValidationError):
+    """FastAPI's own checks (a body that isn't a JSON object, a missing or non-number query value) in LinkIQ's shape."""
+    first = (exc.errors() or [{}])[0]
+    where = ".".join(str(p) for p in first.get("loc", ()) if p not in ("body", "query", "path"))
+    message = "Send a JSON object." if not where else f"Check '{where}': {str(first.get('msg', 'invalid')).lower()}."
+    return JSONResponse({"error": {"code": "invalid_input", "message": message}}, status_code=422)
+
+
+@app.exception_handler(HTTPException)
+async def http_error(_req: Request, exc: HTTPException):
+    code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "http_error")
+    message = {404: "There's nothing here.", 405: "That route doesn't take this method."}.get(exc.status_code, str(exc.detail))
+    return JSONResponse({"error": {"code": code, "message": message}}, status_code=exc.status_code, headers=exc.headers)
 
 
 @app.exception_handler(Exception)
@@ -155,8 +173,18 @@ def who(request: Request) -> Who:
     return w
 
 
+TYPES = {"plan": dict, "arguments": dict, "left": dict, "right": dict, "auth": dict, "pinned": bool} | {k: str for k in (
+    "name", "email", "password", "label", "url", "question", "conversation", "title", "reason", "category", "tool", "role",
+    "kind", "base_url", "schema", "content", "filename", "format", "sheet", "text", "workspace", "key")}
+
+
 def body_of(data: dict, *keys: str) -> list:
-    return [data.get(k) for k in keys]
+    """Body fields by name; a field sent with the wrong JSON type is a 422 (missing fields are None)."""
+    out = [data.get(k) for k in keys]
+    for k, v in zip(keys, out):
+        if v is not None and (want := TYPES.get(k)) and not isinstance(v, want):
+            raise Denied(422, "invalid_input", f"'{k}' must be {({str: 'text', dict: 'an object', bool: 'true or false'})[want]}.")
+    return out
 
 
 JSON = Body(default_factory=dict)
@@ -283,7 +311,7 @@ def tokens(w: Who = Depends(who)):
 
 @app.post("/api/tokens")
 def make_token(data: dict = JSON, w: Who = Depends(who)):
-    label = data.get("label") or "MCP client"
+    label = body_of(data, "label")[0] or "MCP client"
     return {"token": auth.create_token(w, label), "note": "Shown once. It can read and ask; it can't change anything."}
 
 
@@ -433,7 +461,7 @@ def ask_everything(data: dict = JSON, w: Who = Depends(who)):
 
 @app.post("/api/workspaces/{ws}/query")
 def query(ws: str, data: dict = JSON, w: Who = Depends(who)):
-    return service.run_plan(w, ws, data.get("plan") or {})
+    return service.run_plan(w, ws, body_of(data, "plan")[0] or {})
 
 
 @app.get("/api/workspaces/{ws}/search")
@@ -906,14 +934,19 @@ def profile(ws: str, table: str, w: Who = Depends(who)):
 @app.post("/api/datasets/{ws}/recipe")
 def recipe(ws: str, data: dict = JSON, w: Who = Depends(who)):
     require(w.owns(ws), 403, "owner_only", "Prepare datasets you own.")
+    share = str(data.get("test_share") or 20)
+    require(share.isdigit() and 0 < int(share) < 100, 422, "invalid_input", "'test_share' must be a whole percent (1–99).")
     prof = datasets.profile(ws, data.get("table") or "")
-    return datasets.recipe(prof, data.get("target"), data.get("exclude"), int(data.get("test_share") or 20))
+    return datasets.recipe(prof, data.get("target"), data.get("exclude"), int(share))
 
 
 @app.post("/api/datasets/{ws}/prepare")
 def prepare(ws: str, data: dict = JSON, w: Who = Depends(who)):
     require(w.owns(ws), 403, "owner_only", "Prepare datasets you own.")
-    result = datasets.apply_recipe(ws, data.get("recipe") or {}, w.id, uuid.uuid4().hex)
+    recipe = data.get("recipe")
+    require(isinstance(recipe, dict) and isinstance(recipe.get("table"), str) and "." in recipe["table"], 422,
+            "invalid_recipe", "Send the recipe LinkIQ made for one of this dataset's tables.")
+    result = datasets.apply_recipe(ws, recipe, w.id, uuid.uuid4().hex)
     workspaces.refresh(ws)
     return result
 
@@ -1074,4 +1107,5 @@ def guide_page():
 
 @app.get("/{path:path}")
 def web(path: str):
+    require(not path.startswith("api/"), 404, "not_found", "There's no such API route.")
     return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})
