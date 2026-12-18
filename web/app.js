@@ -16,14 +16,35 @@ const S = { me: null, ws: localStorage.getItem("linkiq:ws"), view: localStorage.
 const hostedDemo = !!$("meta[name=linkiq-demo]");
 const KIND = { database: ["database", "Database"], dataset: ["layers", "Dataset"], system: ["plug-zap", "System"] };
 
-/** Run an action; on failure show why, run `onError` (to undo a spinner) and send a signed-out person to sign in. */
-async function guard(fn, onError) { try { return await fn(); } catch (e) { toast(e.message); onError?.(e); if (e.status === 401) boot(); } }
+/** Run an action; on failure show why and run `onError` (to undo a spinner). A signed-out person is sent to sign in by the
+ *  "linkiq:signedout" listener below. The form or button that started it is disabled meanwhile, so it can't run twice.
+ *  shortcut: reads document.activeElement (Safari doesn't focus clicked buttons), pass the element in if that matters. */
+let guardDepth = 0;
+async function guard(fn, onError) {
+  // A guard started inside another (a view reloading after a save) runs plainly: the outer one holds the form.
+  const el = guardDepth ? null : document.activeElement, form = el?.closest?.("form"), holder = form || (el?.tagName === "BUTTON" ? el : null);
+  if (holder?.getAttribute("aria-busy") === "true") return;
+  const btns = (form ? $$("button[type=submit], button:not([type])", form) : holder ? [holder] : []).filter(b => !b.disabled);
+  holder?.setAttribute("aria-busy", "true");
+  btns.forEach(b => { b.disabled = true; });
+  guardDepth++;
+  try { return await fn(); } catch (e) { if (e.code !== "signed_out") toast(e.message); onError?.(e); }
+  finally { guardDepth--; holder?.removeAttribute("aria-busy"); btns.forEach(b => { b.disabled = false; }); }
+}
+let signingOut = false;
+window.addEventListener("linkiq:signedout", () => {
+  if (signingOut || !S.me) return; signingOut = true;
+  S.me = null; toast("Your session ended. Sign in again.");
+  history.replaceState(null, "", "#login"); boot().finally(() => { signingOut = false; });
+});
+window.addEventListener("offline", () => toast("You're offline. LinkIQ will work again when the connection is back."));
+window.addEventListener("online", () => toast("Back online."));
 
 // ---------------------------------------------------------------- boot
 async function boot() {
   const invite = (location.hash.match(/^#invite=(liq_(?:inv|org|ally|key)_[\w-]+)/) || [])[1];
   if (invite) sessionStorage.setItem("linkiq:invite", invite);
-  try { S.me = await api("GET", "/api/me"); } catch { S.me = null; }
+  try { S.me = await api("GET", "/api/me"); } catch (e) { S.me = null; if (e.status !== 401) return bootError(e.message); }
   if (!S.me) return renderLanding(() => { clearThread(); S.view = "home"; S.prefill = ""; boot(); });
   document.body.classList.remove("land");
   const code = sessionStorage.getItem("linkiq:invite");
@@ -41,8 +62,17 @@ async function boot() {
     S.ws = (inSpace || spaces()[0]?.sources[0])?.id || null;  // Personal first, then organizations, then shared
   }
   S.space = spaceOf(S.me.workspaces.find(w => w.id === S.ws)).id;
-  await loadWorkspace();
+  try { await loadWorkspace(); } catch (e) { toast(e.message); S.wsInfo = null; S.convs = []; }
   render();
+}
+
+/** Not signed out, just unreachable or failing: say so instead of showing the sign-in page. */
+function bootError(message) {
+  document.body.classList.remove("land");
+  $("#root").innerHTML = `<main class="empty" role="alert"><h1>LinkIQ couldn't load</h1><p class="muted">${esc(message)}</p>
+    <div class="actions"><button class="primary" id="boot-retry">${icon("refresh-cw", 14)}Try again</button></div></main>`;
+  $("#boot-retry").onclick = () => { $("#root").innerHTML = `<p class="muted" style="padding:32px">${spinner("Loading LinkIQ…")}</p>`; boot(); };
+  $("#boot-retry").focus();
 }
 
 async function loadWorkspace() {
@@ -206,8 +236,11 @@ function render() {
     if (a) { go("convs"); }
   });
   if (!S.ws && NEEDS_WS.has(S.view)) return welcome();
-  ({home: viewHome, ask: viewAsk, convs: viewConversations, search: viewSearch, data: viewSources, analytics: viewAnalytics, quality: viewQuality, datasets: viewDatasets, tools: viewTools, team: viewTeam,
-    activity: viewActivity, org: viewOrg, knowledge: () => knowledgePage({head, guard, ticket}), results: () => resultsPage({head, guard, ticket}), models: viewModels, ai: viewAI, guide: viewGuide})[S.view]();
+  // A view whose data can't be read shows why and a retry, never a skeleton that spins forever.
+  const fresh = ticket(), title = TITLES[S.view];
+  const fail = e => { if (fresh() && e?.code !== "signed_out") { console.error(e); loadError(title, e?.message || "Something went wrong.", render); } };
+  try { Promise.resolve(({home: viewHome, ask: viewAsk, convs: viewConversations, search: viewSearch, data: viewSources, analytics: viewAnalytics, quality: viewQuality, datasets: viewDatasets, tools: viewTools, team: viewTeam,
+    activity: viewActivity, org: viewOrg, knowledge: () => knowledgePage({head, guard, ticket}), results: () => resultsPage({head, guard, ticket}), models: viewModels, ai: viewAI, guide: viewGuide})[S.view]()).catch(fail); } catch (e) { fail(e); }
 }
 
 /** The sidebar's recent conversations for the current source: pinned first, then the latest few, then a link to all. */
@@ -228,7 +261,7 @@ function head(title, text, actions = "") {
 
 function loadError(title, message, retry) {
   $("#view").innerHTML = `${head(title, "")}<div class="card empty"><h2>Couldn't load this page</h2>
-    <p class="muted">${esc(message)} Check the connection and try again.</p>
+    <p class="muted">${esc(message)}</p>
     <div class="actions"><button class="primary" id="view-retry">${icon("refresh-cw", 14)}Try again</button></div></div>`;
   $("#view-retry").onclick = retry;
 }
@@ -288,8 +321,8 @@ function welcome() {
     button.disabled = true;
     status.innerHTML = spinner("Preparing your sample workspace…");
     await guard(async () => {
-      const file = await fetch("/static/sample-sales.sqlite");
-      if (!file.ok) throw new Error("Could not load the sample. Please try again.");
+      const file = await fetch("/static/sample-sales.sqlite").catch(() => null);
+      if (!file?.ok) throw new Error("Could not load the sample. Please try again.");
       const r = await api("POST", "/api/sqlite", {
         label: "Sample sales", filename: "sample-sales.sqlite", content: await fileB64(await file.blob())
       });
@@ -660,7 +693,7 @@ function turnHtml(t, i) {
       ${t.alternatives?.length > 1 ? `<p class="small muted" style="margin-top:10px">Other tools: ${t.alternatives.slice(1).map(a => `<button class="link" data-alt="${i}:${esc(a.name)}">${esc(a.title)}</button>`).join(" · ")}</p>` : ""}
       ${t.trace?.length ? `<details><summary>How LinkIQ decided</summary>${traceHtml(t.trace)}</details>` : ""}`;
   } else {
-    const kl = KINDLINE[kind] || KINDLINE.clarify;
+    const kl = t.retry ? ["triangle-alert", "LinkIQ couldn't get an answer"] : KINDLINE[kind] || KINDLINE.clarify;
     body = `<div class="kindline">${icon(kl[0], 15)}${kl[1]}</div>
       ${t.interpreted ? `<div class="understood">${icon("refresh-cw", 13)}Understood as <q>${esc(t.interpreted)}</q></div>` : ""}<div class="answer">${esc(t.message)}</div>
       ${t.define ? `<form class="well" data-define="${i}" style="margin-top:10px"><div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
@@ -670,6 +703,7 @@ function turnHtml(t, i) {
         <label class="sr-only" for="dv${i}">Value</label><input id="dv${i}" name="val" required placeholder="value" style="width:9em">
         <button class="primary small" type="submit">Answer with this</button></div>
         <p class="xs faint" style="margin-top:6px">Or reply in your own words, like “${esc(t.define.word)} = ${esc(t.define.columns[0] || "column")} &gt; 100”.</p></form>` : ""}
+      ${t.retry ? `<div class="actions"><button class="small" data-retry="${i}">${icon("refresh-cw", 14)}Try again</button></div>` : ""}
       ${kind === "unlock" ? (t.can_unlock ? `<div class="actions"><button class="primary" data-unlock="${esc(t.table)}">${icon("lock", 14)}Share ${esc(t.table)} and ask again</button></div>` : `<p class="small muted" style="margin-top:8px">Ask an owner of this workspace to share it.</p>`) : ""}
       ${t.sources?.length && !t.sources[0].table ? `<div class="chips" style="margin-top:12px">${t.sources.map(s => `<button data-src="${i}:${esc(s.workspace)}">${icon(s.kind === "system" ? "plug-zap" : "database", 13)}${esc(s.label)}</button>`).join("")}</div>` : ""}
       ${t.choices?.length ? `<div class="chips" style="margin-top:12px">${t.choices.map((c, k) => typeof c === "string"
@@ -717,6 +751,7 @@ function viewAsk() {
   S.prefill = "";
   $("#askf").onsubmit = e => { e.preventDefault(); const q = $("#qi").value.trim(); if (q) ask(q); };
   $$(".thread [data-ask]").forEach(b => b.onclick = () => ask(b.dataset.ask));
+  $$("[data-retry]").forEach(b => b.onclick = () => { if (S.busy) return; const t = S.thread[+b.dataset.retry]; S.thread.splice(+b.dataset.retry, 1); ask(t.question, t.retry.choice, t.retry.source); });
   $$("[data-cmdgo]").forEach(b => b.onclick = () => go(b.dataset.cmdgo));
   $$("[data-cmdsrc]").forEach(b => b.onclick = () => switchTo(b.dataset.cmdsrc, "ask"));
   $("#every")?.addEventListener("change", e => { localStorage.setItem("linkiq:everywhere", e.target.checked ? "1" : "0"); clearThread(); viewAsk(); });
@@ -802,7 +837,7 @@ async function ask(question, choice, source) {
       if (!conv && !every) api("GET", `/api/conversations?ws=${ws}`).then(convs => { if (S.ws === ws) S.convs = convs; }).catch(() => {});
     }
   } catch (e) {
-    const i = target.indexOf(pending); if (i >= 0) target[i] = {question, kind: "error", message: e.message};
+    const i = target.indexOf(pending); if (i >= 0) target[i] = {question, kind: "error", message: e.message, retry: {choice, source}};
     if (S.threadVersion === version) S.announce = "LinkIQ couldn't answer.";
   } finally {
     if (S.askSeq === req) { S.busy = false; if (S.threadVersion === version && S.view === "ask") render(); }
