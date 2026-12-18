@@ -1282,10 +1282,14 @@ class Systems:
         if fix.get("columns") and (keep := [c for c in columns if c in set(fix["columns"])]):
             columns, rows = keep, [{c: r.get(c) for c in keep} for r in rows]
         columns, rows, withheld, masked = protect(self.sie, columns, rows)
+        from .guard import screen, strip_controls
+        _, flagged = screen(self.sie, rows, [], use_model=False)  # F36: marked for the person; kept from models later
+        rows = [{c: strip_controls(v) if isinstance(v, str) else v for c, v in r.items()} for r in rows]
         ms = round((time.perf_counter() - started) * 1000)
         self.store.audit(ws, who.id, "system.call", tool=name, read_only=tool["read_only"], inputs=sorted(args),
                          rows=len(rows), ms=ms, via=who.via, **({"fixed": sorted(fixed)} if fixed else {}))
         return {"columns": columns, "rows": rows, "capped": capped, "withheld_columns": withheld, "masked": masked,
+                **({"flagged": flagged} if flagged else {}),
                 "tool": {"name": name, "title": tool["title"], "arguments": args, "read_only": tool["read_only"],
                          **({"fixed": fixed} if fixed else {}),
                          **({"version": fix["version"], "correction": fix.get("note")} if fix.get("version") else {})},

@@ -97,10 +97,13 @@ def _numbers(text: str) -> set[float]:
     return {float(x.replace(",", "")) for x in NUMBER.findall(text)}
 
 
-def verified_insight(sie, question: str, rows: list[dict]) -> dict | None:
+def verified_insight(sie, question: str, rows: list[dict], trace: list | None = None) -> dict | None:
+    from .guard import kept_note, screen
     if not rows or not sie.gen_ready():
         return None
-    shown = rows[:20]
+    trace = [] if trace is None else trace
+    shown, flags = screen(sie, rows[:20], trace)  # F36: flagged or unscreened text never reaches the model
+    guarded = {"guard": {"flags": flags, "note": kept_note(flags)}} if flags else {}
     data = json.dumps(shown, default=str)
     allowed = set()
     for r in shown:
@@ -119,8 +122,8 @@ def verified_insight(sie, question: str, rows: list[dict]) -> dict | None:
         text = text.strip().split("\n")[0]
         bad = [n for n in _numbers(text) if not any(abs(n - a) < 0.006 for a in allowed)]
         if not bad:
-            return {"text": text, "verified": True, "how": "small LLM on SIE; every number checked against the rows"}
-    return {"text": None, "verified": False, "dropped": f"numbers not in the result: {bad[:3]}"}
+            return {"text": text, "verified": True, "how": "small LLM on SIE; every number checked against the rows", **guarded}
+    return {"text": None, "verified": False, "dropped": f"numbers not in the result: {bad[:3]}", **guarded}
 
 
 # --- F13 --------------------------------------------------------------------------------------------------------------
