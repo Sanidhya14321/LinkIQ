@@ -670,6 +670,7 @@ function turnHtml(t, i) {
           : `<span class="num" title="${t.sie_credits.toFixed(1)} Superlinked SIE credits">Superlinked SIE · $${(t.sie_credits * 0.00001).toFixed(5)}</span>`}` : ""}
         ${t.masked?.length ? `<span class="sep"></span><span class="redact" title="Emails, phone numbers and similar spans inside these columns are masked">${icon("eye-off", 11)}${plural(t.masked.length, "column")} masked</span>` : ""}
         ${withheld.length ? `<span class="sep"></span><span class="redact" title="${esc(withheld.join(", "))}">${icon("eye-off", 11)}${plural(withheld.length, "personal column")} withheld</span>` : ""}
+        ${t.flagged?.length ? `<span class="sep"></span><span class="redact" title="${esc(t.flagged.map(f => `${f.column}, row ${f.row + 1}: ${f.why}`).join("\n"))}">${icon("eye-off", 11)}${plural(t.flagged.length, "cell")} never sent to a model</span>` : ""}
       </div>
       ${t.steps ? stepsHtml(t) : t.tool ? `<details><summary>Tool call that ran</summary>${codeBlock(`${t.call}\n${JSON.stringify(t.tool.arguments, null, 2)}`, {label: "Copy call"})}</details>`
         : `<details><summary>SQL that ran (read-only)</summary>${codeBlock(t.sql, {label: "Copy SQL"})}</details>`}
@@ -783,6 +784,7 @@ function viewAsk() {
     const t = S.thread[+b.dataset.insight]; b.disabled = true; b.innerHTML = spinner("Checking numbers");
     const r = await api("POST", `/api/workspaces/${t.workspace || S.ws}/insight`, {question: t.interpreted || t.question, plan: t.plan});
     if (r.verified) t.insight = r.text; else toast(r.dropped ? `No takeaway: ${r.dropped}` : "No takeaway this time.");
+    if (r.guard?.note) toast(r.guard.note);
     viewAsk();
   }));
   $$("[data-unlock]").forEach(b => b.onclick = () => guard(async () => {
@@ -1305,7 +1307,8 @@ function readFields(el) {
 const runTool = (name, args, opts = {}) => api("POST", `/api/workspaces/${S.ws}/system/call`, {tool: name, arguments: args, ...opts});
 function resultNotes(r) {
   return `${r.withheld_columns?.length ? `<p class="small muted" style="margin-top:8px">Withheld as personal data: ${r.withheld_columns.map(c => `<span class="redact">${icon("eye-off", 11)}${esc(c)}</span>`).join(" ")}</p>` : ""}${
-    r.masked?.length ? `<p class="small muted" style="margin-top:6px">Personal details masked inside: ${r.masked.map(esc).join(", ")}</p>` : ""}`;
+    r.masked?.length ? `<p class="small muted" style="margin-top:6px">Personal details masked inside: ${r.masked.map(esc).join(", ")}</p>` : ""}${
+    r.flagged?.length ? `<p class="small muted" style="margin-top:6px">Looks like instructions to an AI, so never sent to a model: ${r.flagged.map(f => `<span class="redact" title="${esc(f.why)}">${esc(f.column)}, row ${f.row + 1}</span>`).join(" ")}</p>` : ""}`;
 }
 
 function viewSystem() {

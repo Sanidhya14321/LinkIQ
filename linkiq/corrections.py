@@ -129,7 +129,9 @@ class Corrections:
             props = (next((t for t in tools if t["name"] == name), {}).get("input_schema") or {}).get("properties") or {}
             return {k: v.get("type") if v.get("type") != "array" else f"array of {(v.get('items') or {}).get('type', 'string')}"
                     for k, v in props.items() if isinstance(v, dict)}
-        sample = json.dumps((before.get("rows") or [])[:3], default=str)[:900]
+        from .guard import screen
+        rows, _ = screen(sie, (before.get("rows") or [])[:3], trace)  # F36: a system's text may carry instructions
+        sample = json.dumps(rows, default=str)[:900]
         system = (f"A person says a call to {w['label']} gave a wrong result. Propose a fixed call. Use only these tools:\n"
                   + "\n".join(f"- {t['name']}: {card(t)[:300]}" for t in tools[:24])
                   + "\nUse only input values the question or the person's explanation states. `defaults`: inputs to use "

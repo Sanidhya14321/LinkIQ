@@ -569,8 +569,9 @@ class Service:
         """F12: one sentence from the small LLM, only if every number in it is in the rows."""
         from .extras import verified_insight
         result = self.run_plan(who, ws, plan)
-        out = self.sie.safe(verified_insight, self.sie, question, result["rows"])
-        return out or {"text": None, "verified": False, "dropped": "the generation model isn't running"}
+        trace: list = []
+        out = self.sie.safe(verified_insight, self.sie, question, result["rows"], trace)
+        return (out or {"text": None, "verified": False, "dropped": "the generation model isn't running"}) | {"trace": trace}
 
     def insights(self, who: Who, ws: str) -> dict:
         """F11: what people ask in this workspace, grouped by meaning. Owners only (it shows everyone's questions)."""

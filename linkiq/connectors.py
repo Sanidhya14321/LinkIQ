@@ -30,6 +30,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from .auth import Denied, require
+from .guard import strip_controls
 from .systems import Http, display_url
 
 MAX_FILE_BYTES = int(os.environ.get("LINKIQ_FILE_MAX_BYTES", str(20 * 1024 * 1024)))
@@ -110,7 +111,7 @@ def _csv(header: list[str], rows) -> str:
     w.writerow(header)
     for r in rows:
         w.writerow([_cell(v) for v in r])
-    return buf.getvalue()
+    return strip_controls(buf.getvalue())
 
 
 def _book(data: bytes):
@@ -242,7 +243,7 @@ def to_csv(data: bytes, fmt: str, sheet: str | None = None) -> tuple[str, dict]:
     require(not re.match(r"\s*<(?:!doctype\s+html|html)\b", text[:200], re.I), 422, "not_a_file",
             "That address answered with a web page, not a CSV file. Use the direct download link (or share a Google "
             "Sheet as \"Anyone with the link\").")
-    return text, {}
+    return strip_controls(text), {}  # F36: invisible controls hide text from people
 
 
 def decode(content_b64: str, limit: int) -> bytes:

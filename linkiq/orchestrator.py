@@ -1474,7 +1474,9 @@ class Orchestrator:
                         v = v.isoformat()[:10]
                     if isinstance(v, str):
                         vals.append(v)
-            values = ", ".join(list(dict.fromkeys(vals))[:30])
+            from .guard import screen
+            safe, _ = screen(self.sie, [{"value": v} for v in dict.fromkeys(vals)][:30], inner)  # F36: before the LLM reads them
+            values = ", ".join(r["value"] for r in safe if r["value"])
         frm, to = s.get("rate") or (None, None)
         if fixed:
             name, args, model = fixed["tool"]["name"], fixed["tool"]["arguments"], "the stored call"
