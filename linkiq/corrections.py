@@ -407,7 +407,12 @@ class Corrections:
                 self._record_case(ws, tool["name"], None, args, got, "connect")
                 done += 1
         if background:
-            threading.Thread(target=work, daemon=True, name=f"testcases-{ws}").start()
+            import contextvars
+
+            from .alliance import BILL
+            ctx = contextvars.Context()
+            ctx.run(BILL.set, {"ws": ws})  # F37: the workspace's daily budget
+            threading.Thread(target=ctx.run, args=(work,), daemon=True, name=f"testcases-{ws}").start()
         else:
             work()
 

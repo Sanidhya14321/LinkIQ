@@ -616,6 +616,27 @@ against the live guard model on SIE Cloud or in the live check suites.
   longer than 120 characters are withheld from the model too. Each screen is a trace step (which model, ms, flagged).
   Zero-width and text-direction control characters are stripped from system results and imported files.
 
+### F37. Budgets with a safe fallback
+**Status:** done (2026-12-18): `tests/test_budgets.py` (10 tests, SIE answering from an httpx mock, no network): credits
+accumulate per workspace, member and org scope and persist per UTC day; at a workspace cap that workspace's calls never
+reach SIE (`ready()` false, `safe()` returns its default, not even cached vectors) while a concurrent request on another
+thread for another workspace still gets vectors; a member cap stops only that member, an org cap only that org; the next
+UTC day reopens the models; alerts fire once each at 80% and 100% (audit plus the owner's WhatsApp), not again after a
+restart; the search index and self-test threads are billed to their workspace and stop spending at its cap; settings are
+owner-only (org: admin-only), session-only, validated; through the API an answer at the cap carries the note, also on the
+reloaded conversation. `check_real` with SIE off: 38/39, 0 wrong, 1 asked back; `check_heldout` with SIE off: 26/32, 0
+wrong. Not yet run against SIE Cloud with a real cap (locally SIE charges 0 credits, so caps only bite on the cloud).
+- **What:** owners set a daily SIE credit cap per workspace and per member of it; an org admin sets one for the
+  organization (`PUT /api/budgets`, the Models page). F22 already measures what each call costs; `linkiq/budgets.py`
+  adds every charge to the request's scopes (`alliance.BILL`: source, person, org) for the UTC day. When a scope reaches
+  its cap, that request's SIE calls behave exactly as if SIE were unreachable, so it takes the SIE-off path that
+  `check_real` holds at 0 wrong (rules, plan memory, asking back) instead of failing. Other people's requests are held in
+  their own context and keep the models. Background jobs (search index, self-test, value vectors, MCP descriptions,
+  system test cases, watches) are billed to their workspace and stop spending at its cap.
+- **Rules:** the answer and its trace say "answering without models (daily budget reached)", and the app shows it on the
+  answer. Owners see today's spend against each cap. One alert per scope per day at 80% and one at 100% (audit, plus
+  WhatsApp to linked owners or org admins). Caps change only from a signed-in web session by an owner (org: an admin).
+
 ### F39. Ask from Slack
 **Status:** done (2026-12-18): `tests/test_slack.py` (12 tests, no network; sends captured, the service stubbed, the
 approval test on F35's fake MCP helpdesk): off without config (404, also through the route); the `url_verification`
@@ -688,6 +709,7 @@ unchanged on the shared `Channel` code. Not yet tried against a live Slack app.
 | F34 | Watches: scheduled saved questions and alerts | M | none per run |
 | F35 | Approval inbox | M | none |
 | F36 | Guard on what comes back from systems | S | chat (Qwen3Guard) |
+| F37 | Budgets with a safe fallback | S | none (falls back to the SIE-off path) |
 | F39 | Ask from Slack | M | all (through ask everything) |
 
 For a hackathon demo, the highest-impact order is F1 → F4 → F2 → F5 → F9 → F7 → F12.

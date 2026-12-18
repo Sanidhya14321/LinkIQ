@@ -145,6 +145,9 @@ class Service:
             conv = self.store.one("SELECT * FROM conversations WHERE id=? AND user_id=?", (conversation, who.id))
             require(conv and conv["workspace"] == ws, 404, "no_conversation", "That conversation isn't yours or is in another workspace.")
         started = time.perf_counter()
+        from .alliance import BILL
+        if (bill := BILL.get()) is not None:
+            bill["ws"] = ws  # F37: this source's budget (and its owner's caps on this member) apply from here on
         w = self.view(who, ws, self.ws.get(ws))
         from . import guard
         blocked, guard_step = (None, guarded) if guarded else (None, None)
@@ -161,7 +164,7 @@ class Service:
         if w["kind"] == "system":
             out = self._ask_system(who, ws, w, question, conversation, started)
             out["trace"].insert(0, guard_step)
-            return out
+            return self.budget_note(out)
         turns = self.store.all("SELECT question, response FROM turns WHERE conversation=? ORDER BY created DESC LIMIT 4",
                                (conversation,)) if conversation else []
         history = []
@@ -274,10 +277,21 @@ class Service:
             out["definition"] = {"entry": e, "meaning": describe(e), "can_save": who.owns(ws),
                                  "exists": bool(have and have.get("source") != "suggested")}
         out["ms"] = round((time.perf_counter() - started) * 1000)
+        self.budget_note(out)  # F37: kept with the turn, so a reloaded conversation still says so
         conversation = self._save_turn(who, ws, conversation, question, out)
         out["conversation"] = conversation
         self.store.audit(ws, who.id, "ask", out["kind"], question=question[:200], planner=res.planner,
                          rows=len(out.get("rows", [])), ms=out["ms"], via=who.via)
+        return out
+
+    def budget_note(self, out: dict) -> dict:
+        """F37: when this request's daily model budget is reached, say the answer was made without models."""
+        from .alliance import BILL
+        from .budgets import NOTE
+        bill = BILL.get()
+        if "budget" not in out and self.sie.budget is not None and ((bill or {}).get("budget") or self.sie.budget.over()):
+            out["budget"] = NOTE
+            out.setdefault("trace", []).append({"step": "budget", "how": "daily model budget reached", "result": NOTE})
         return out
 
     # --- company systems over HTTPS (systems.py) -----------------------------------------------------------------

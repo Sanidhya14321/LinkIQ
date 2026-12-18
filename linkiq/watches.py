@@ -214,6 +214,8 @@ class Watches:
         return ran
 
     def run_one(self, w: dict, now: float) -> str:
+        from .alliance import BILL
+        BILL.set({"ws": w["ws"]})  # F37: anything a run ever spends counts against the workspace's daily budget
         label = (self.store.one("SELECT label FROM workspaces WHERE id=?", (w["ws"],)) or {}).get("label") or "a source"
         who = self.auth.who_user(w["user_id"], "watch")
         if who is None or not who.can_read(w["ws"]):

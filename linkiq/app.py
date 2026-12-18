@@ -32,6 +32,7 @@ from starlette.exceptions import HTTPException
 from . import connectors
 from .alliance import BILL, Alliances, apply_config, load_config
 from .auth import Auth, Denied, Who, require
+from .budgets import Budgets
 from .datasets import Datasets, python_recipe
 from .glue import Ledger, Sources
 from .mcp_tools import McpTools
@@ -67,6 +68,9 @@ service.approvals.notify = whatsapp.tell  # F35: a WhatsApp asker hears the owne
 slack = Slack(store, auth, service)  # F39: off unless LINKIQ_SLACK_SIGNING_SECRET and LINKIQ_SLACK_BOT_TOKEN are set
 service.approvals.notify_slack = slack.tell
 watches = Watches(store, auth, service, whatsapp)  # F34
+budgets = Budgets(store)  # F37: daily credit caps; over budget, a request's SIE calls take the SIE-off path
+budgets.notify = whatsapp.tell
+sie.budget = budgets
 
 
 @asynccontextmanager
@@ -187,6 +191,7 @@ def who(request: Request) -> Who:
     w = auth.who(secret)
     if (bill := BILL.get()) is not None:
         bill["org"] = w.org
+        bill["user"] = w.email  # F37: the member's own daily cap
     return w
 
 
@@ -473,7 +478,7 @@ def ask_everything(data: dict = JSON, w: Who = Depends(who)):
     out = service.ask_all(w, question or "", conversation, ws)
     if (bill := BILL.get()) is not None and out.get("workspace"):
         bill["ws"] = out["workspace"]  # bill the routed source (F25)
-    return out
+    return service.budget_note(out)
 
 
 @app.post("/api/workspaces/{ws}/query")
@@ -1199,6 +1204,21 @@ def slack_links(w: Who = Depends(who)):
 def slack_code(w: Who = Depends(who)):
     """A one-time code (10 minutes): DM "link <code>" to the LinkIQ Slack app to bind your Slack account to you."""
     return slack.new_code(w)
+
+
+# --- Budgets (F37) -------------------------------------------------------------------------------------------------------
+@app.get("/api/budgets")
+def budgets_view(w: Who = Depends(who)):
+    """Today's (UTC) model credits against the cap, for the workspaces you own (and their members) and your org if admin."""
+    return budgets.overview(w)
+
+
+@app.put("/api/budgets")
+def budgets_set(data: dict = JSON, w: Who = Depends(who)):
+    """{workspace, cap} or {workspace, email, cap} (owners) or {org: true, cap} (org admins); cap null removes it.
+    From the web app only."""
+    body_of(data, "workspace", "email")
+    return budgets.set(w, data)
 
 
 # --- status and the web app ----------------------------------------------------------------------------------------------

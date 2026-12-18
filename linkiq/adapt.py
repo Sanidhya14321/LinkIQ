@@ -317,6 +317,8 @@ class SelfTest:
         from .sie import FEATURE, SPENT
         FEATURE.set("self-test (background)")
         SPENT.set([0.0, 0])
+        from .alliance import BILL
+        BILL.set({"ws": ws})  # F37: the workspace's daily budget
         try:
             self.run(ws, paraphrase)
         except Exception as exc:  # shown on the Quality page

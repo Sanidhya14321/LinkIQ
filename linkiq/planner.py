@@ -355,10 +355,13 @@ class Planner:
             if job is None or (not job.is_alive() and key not in self._values):
                 import contextvars
 
+                from .alliance import BILL
                 from .sie import FEATURE
+                ws = (BILL.get() or {}).get("ws")
 
                 def build():
                     FEATURE.set("value vectors (background)")
+                    BILL.set({"ws": ws})  # F37: billed to the workspace that asked
                     texts = [v for _, _, v in cand]
                     parts = [self.sie.safe(self.sie.encode, texts[i:i + 256], is_query=False) for i in range(0, len(texts), 256)]
                     if all(p is not None for p in parts):
