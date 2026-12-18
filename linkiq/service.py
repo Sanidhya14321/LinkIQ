@@ -36,6 +36,8 @@ class Service:
         self._search_lock = threading.Lock()
         from .systems import Systems
         self.systems = Systems(store, workspaces, sie)
+        from .approvals import Approvals
+        self.approvals = Approvals(store, self.systems)
         from .router import Router
         self.router = Router(sie)
         from .orchestrator import Orchestrator
@@ -335,6 +337,9 @@ class Service:
         if conversation:
             conv = self.store.one("SELECT * FROM conversations WHERE id=? AND user_id=?", (conversation, who.id))
             require(conv and conv["workspace"] == ws, 404, "no_conversation", "That conversation isn't yours or is in another workspace.")
+        tool = next((t for t in w["meta"]["tools"] if t["name"] == name), None)
+        if tool and not tool.get("read_only") and not who.owns(ws) and (confirmed or who.via != "session"):
+            return self.approvals.request(who, ws, name, args or {}, question)  # F35: to the owners' approval inbox
         started = time.perf_counter()
         trace = [{"step": "plan", "how": "inputs checked and confirmed by you" if confirmed else "inputs filled in by you"}]
         out = {"question": question or name, "interpreted": None, "trace": trace, "planner": "tool", "workspace": ws,

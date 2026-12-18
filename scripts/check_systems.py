@@ -81,9 +81,13 @@ def main():
     check("a data-changing call needs confirmation", code == 409 and bad["error"]["code"] == "confirm", bad["error"])
     token = api("POST", "/api/tokens", json={"label": "systems check"})["token"]
     tc = httpx.Client(base_url=BASE, timeout=120, headers={"Authorization": f"Bearer {token}"})
-    code, bad = api("POST", f"/api/workspaces/{mcp['id']}/system/call", client=tc, expect=True,
-                    json={"tool": "close_ticket", "arguments": {"ticket_id": 106}, "confirmed": True})
-    check("personal tokens can't run data-changing tools", code == 403 and bad["error"]["code"] == "read_only_token", bad["error"])
+    r = api("POST", f"/api/workspaces/{mcp['id']}/system/call", client=tc,
+            json={"tool": "close_ticket", "arguments": {"ticket_id": 106}, "confirmed": True})
+    check("personal tokens can't run data-changing tools: the call goes to the approval inbox (F35)",
+          r.get("kind") == "pending" and r["approval"]["status"] == "pending" and "rows" not in r, r)
+    code, bad = api("POST", f"/api/approvals/{r['approval']['id']}/approve", client=tc, expect=True)
+    check("a token can't approve", code == 403 and bad["error"]["code"] == "session_only", bad["error"])
+    api("POST", f"/api/approvals/{r['approval']['id']}/reject", json={"reason": "systems check"})
     r = api("POST", f"/api/workspaces/{mcp['id']}/system/call", client=tc, json={"tool": "ticket_counts_by_status", "arguments": {}})
     check("personal tokens run read-only tools", {x["status"]: x["tickets"] for x in r["rows"]} ==
           {x["status"]: x["tickets"] for x in truth("/stats/status")}, r["rows"])

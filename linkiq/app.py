@@ -60,6 +60,7 @@ if (_alliance_config := load_config()) is not None:  # F25: LINKIQ_ALLIANCE_CONF
 files = connectors.Files(STATE)
 http = connectors.Http()
 whatsapp = WhatsApp(store, auth, service)  # F33: off unless the LINKIQ_WA_* variables are set
+service.approvals.notify = whatsapp.tell  # F35: a WhatsApp asker hears the owner's decision there
 
 app = FastAPI(title="LinkIQ", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
@@ -263,7 +264,7 @@ def me(w: Who = Depends(who)):
         else:
             item["space"] = {"id": "personal", "label": "Personal"}
     return {"name": w.name, "email": w.email, "via": w.via, "workspaces": listed, "org": org,
-            "datasets_enabled": datasets.enabled(), "sie": sie.status()}
+            "datasets_enabled": datasets.enabled(), "sie": sie.status(), "approvals": service.approvals.pending_count(w)}
 
 
 @app.get("/api/mcp/manifest")
@@ -1115,6 +1116,25 @@ def whatsapp_links(w: Who = Depends(who)):
 def whatsapp_code(w: Who = Depends(who)):
     """A one-time code (10 minutes): send "link <code>" from WhatsApp to bind that number to you."""
     return whatsapp.new_code(w)
+
+
+# --- Approvals (F35) -------------------------------------------------------------------------------------------------
+@app.get("/api/approvals")
+def approvals_list(w: Who = Depends(who)):
+    """Data-changing tool calls waiting for an owner: those in sources you own, and your own requests."""
+    return service.approvals.listing(w)
+
+
+@app.post("/api/approvals/{aid}/approve")
+def approvals_approve(aid: str, w: Who = Depends(who)):
+    """Owners only, from the web app: runs the frozen call once."""
+    return service.approvals.approve(w, aid)
+
+
+@app.post("/api/approvals/{aid}/reject")
+def approvals_reject(aid: str, data: dict = JSON, w: Who = Depends(who)):
+    (reason,) = body_of(data, "reason")
+    return service.approvals.reject(w, aid, reason or "")
 
 
 # --- status and the web app ----------------------------------------------------------------------------------------------

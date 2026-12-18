@@ -1225,11 +1225,8 @@ class Systems:
         self.store.audit(ws, who.id, "system.tool", tool=name, enabled=bool(enabled), read_only=tool["read_only"])
         return public(tool)
 
-    # --- calling ----------------------------------------------------------------------------------------------------
-    def call(self, who: Who, ws: str, name: str, args: dict | None, confirmed: bool = False, overlay: dict | None = None) -> dict:
-        """Run one tool with checked arguments. Returns rows (personal data withheld or masked) and what ran.
-        F29: the tool's applied correction (`tool["fix"]`: default inputs, fields to keep) is used on every call; a
-        correction being tested passes its own as `overlay` instead."""
+    def _resolve(self, who: Who, ws: str, name: str, args: dict | None, overlay: dict | None = None):
+        """The tool and the arguments that would be sent (its correction's defaults, an agreement's fixed inputs)."""
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
         w, secret = self._system(ws)
         tool = next((t for t in w["meta"]["tools"] if t["name"] == name), None)
@@ -1246,10 +1243,28 @@ class Systems:
             fixed = shared["fixed"]  # always sent as the agreement says, whatever was asked for
             if isinstance(args, dict):
                 args = {**args, **fixed}
+        return w, secret, tool, args, fixed, fix
+
+    def freeze(self, who: Who, ws: str, name: str, args: dict | None) -> tuple[dict, dict, dict]:
+        """F35: (workspace, tool, exact arguments) of a data-changing call to put in the approval inbox, checked now."""
+        w, _, tool, args, _, _ = self._resolve(who, ws, name, args)
+        require(not tool["read_only"], 422, "read_only", f"{tool['title']} only reads: run it directly.")
+        problems = check_arguments(tool, args)
+        require(not problems, 422, "invalid_input", "Those inputs don't fit the tool: " + "; ".join(problems))
+        return w, tool, args
+
+    # --- calling ----------------------------------------------------------------------------------------------------
+    def call(self, who: Who, ws: str, name: str, args: dict | None, confirmed: bool = False, overlay: dict | None = None) -> dict:
+        """Run one tool with checked arguments. Returns rows (personal data withheld or masked) and what ran.
+        F29: the tool's applied correction (`tool["fix"]`: default inputs, fields to keep) is used on every call; a
+        correction being tested passes its own as `overlay` instead."""
+        w, secret, tool, args, fixed, fix = self._resolve(who, ws, name, args, overlay)
         if not tool["read_only"]:
             require(who.via == "session", 403, "read_only_token",
                     f"{tool['title']} may change data, so it can't run from Claude or Cursor. Use the web app.")
             require(confirmed, 409, "confirm", f"{tool['title']} may change data. Check the inputs and confirm the call.")
+            require(who.owns(ws), 403, "approval_needed",  # F35: anyone else's request goes to the owner's approval inbox
+                    f"{tool['title']} may change data, so an owner of {w['label']} has to approve the call.")
         problems = check_arguments(tool, args)
         require(not problems, 422, "invalid_input", "Those inputs don't fit the tool: " + "; ".join(problems))
         started = time.perf_counter()

@@ -549,6 +549,27 @@ against a live Meta app.
   retries are answered once. The webhook returns 200 at once; the answer is worked out and sent from a background
   thread. The access token is never logged.
 
+### F35. Approval inbox: an owner signs off actions that change data
+**Status:** done (2026-12-18): `tests/test_approvals.py` (10 tests, no network: a fake MCP helpdesk): a non-owner
+member, a personal token (even the owner's) and a WhatsApp number create pending actions with frozen arguments and
+nothing runs; bad inputs and read-only tools are refused at creation; tokens can't approve or reject (`session_only`),
+members can't (`owner_only`), strangers get 404; a double approve runs the call once; reject keeps the reason; an expired
+request can't be approved; a failed call is recorded once; the stored result has the personal column withheld and the
+phone number masked; the WhatsApp asker is told the outcome; `Service.call_tool` routes token and confirmed member calls
+to the inbox while the owner's confirmed call still runs; every step is in the audit log. `make check-systems` updated
+(token call -> pending, token approve refused); not yet run live, and the Approvals page not yet checked in a browser.
+- **What:** a call to a system tool that may change data, asked by someone who can't approve it (a member who isn't
+  the source's owner, a personal token from Claude / Cursor, or a WhatsApp number), becomes a *pending action* instead
+  of a refusal: the tool and its arguments frozen exactly as they will run (a change means a new request), who asked,
+  from where, the question, which values the question itself states, and an expiry (24 hours). Owners see it on the
+  **Approvals** page (with a count in the menu) and approve or reject it with a reason. Approving runs the frozen call
+  once (`systems.call(..., confirmed=True)`; a second approve doesn't run it again), keeps the result (personal columns
+  withheld and spans masked as for every tool result) and who approved; the asker sees the outcome on the same page, and
+  on WhatsApp if they asked from there.
+- **Rules:** only an owner of that source, signed in to the web app (`who.via == "session"`), approves or rejects;
+  tokens and channels never can. Expired requests can't be approved. Every request, approval, rejection and failure is
+  audited (`approval.*`). Read-only tools are unaffected.
+
 ### F36. Guard on what comes back from systems
 **Status:** done (2026-12-18): `tests/test_output_guard.py` (8 tests, SIE stubbed): the rules catch 10 injection
 patterns (overrides, chat-template tags, `System:` lines, tool-call JSON, "new instructions:", a text-direction override,
@@ -607,6 +628,7 @@ against the live guard model on SIE Cloud or in the live check suites.
 | F31 | Tools from usage, role-aware joins, push-down | M | none |
 | F32 | Everything from the chat; folding menu | S | none |
 | F33 | Ask from WhatsApp | M | all (through ask everything) |
+| F35 | Approval inbox | M | none |
 | F36 | Guard on what comes back from systems | S | chat (Qwen3Guard) |
 
 For a hackathon demo, the highest-impact order is F1 → F4 → F2 → F5 → F9 → F7 → F12.
