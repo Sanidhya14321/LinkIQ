@@ -7,13 +7,15 @@ const { chromium } = require(process.env.PLAYWRIGHT || "playwright");
 const base = (process.argv[2] || "http://127.0.0.1:8300").replace(/\/$/, ""), out = process.argv[3] || "ux-scan";
 const WIDTHS = process.env.UX_WIDTHS ? JSON.parse(process.env.UX_WIDTHS) : [[1440, 900], [1024, 768], [390, 844]];
 const PAGES = ["home", "ask", "convs", "search", "data", "analytics", "quality", "tools", "datasets", "team", "activity", "org", "knowledge", "results",
-               "models", "ai", "guide"];
+               "approvals", "models", "ai", "guide"];
+const THEMES = (process.env.UX_THEMES || "light,dark").split(",");
 fs.mkdirSync(out, { recursive: true });
 (async () => {
   const b = await chromium.launch({ channel: "chrome" });
   const report = {};
-  for (const [w, h] of WIDTHS) {
+  for (const theme of THEMES) for (const [w, h] of WIDTHS) {
     const ctx = await b.newContext({ viewport: { width: w, height: h } });
+    await ctx.addInitScript(t => localStorage.setItem("linkiq:theme", t), theme);
     const p = await ctx.newPage();
     p.on("dialog", d => d.dismiss());
     await p.goto(base + "/#login"); await p.waitForSelector("#auth");
@@ -46,12 +48,18 @@ fs.mkdirSync(out, { recursive: true });
           if (el.children.length === 0 && el.scrollWidth > el.clientWidth + 2 && s.overflow !== "visible" && s.textOverflow !== "ellipsis" && !/(auto|scroll)/.test(s.overflowX)
               && el.textContent.trim() && !el.closest(".sr-only")) issues.push({ kind: "text cut off", el: path(el), text: el.textContent.trim().slice(0, 40) });
         }
+        // One page-level scroll: anything else that scrolls vertically must be one of the deliberate regions.
+        for (const el of document.querySelectorAll("body *")) {
+          const s = getComputedStyle(el); if (!/(auto|scroll)/.test(s.overflowY) || el.scrollHeight <= el.clientHeight + 2 || !el.clientHeight) continue;
+          if (el.matches("select, .thread, pre, .codeblock, .codeblock *, dialog, dialog *, .side, .side *, .palette, .palette *") ) continue;
+          issues.push({ kind: "nested vertical scroll", el: path(el), by: el.scrollHeight - el.clientHeight });
+        }
         for (const pg of document.querySelectorAll(".pager")) { const r = pg.getBoundingClientRect(); if (r.height > 90) issues.push({ kind: "pager wraps into many lines", h: Math.round(r.height) }); }
         const seen = new Set();
         return issues.filter(i => { const k = i.kind + (i.el || ""); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 25);
       });
-      report[`${v}@${w}`] = found;
-      await p.screenshot({ path: `${out}/${v}-${w}.png`, fullPage: w < 500 });
+      report[`${v}@${w}@${theme}`] = found;
+      await p.screenshot({ path: `${out}/${v}-${w}-${theme}.png`, fullPage: w < 500 });
     }
     await ctx.close();
   }

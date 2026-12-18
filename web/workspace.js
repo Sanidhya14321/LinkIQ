@@ -6,7 +6,10 @@ import { pauseIcon, ribbon } from "./story.js";
 
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 const mobile = matchMedia("(max-width: 820px)");
-const isPaused = () => reduced.matches || localStorage.getItem("linkiq:motion") === "off";
+// Read the setting once and then only in its change listener: Chrome drops the change event when script reads
+// .matches after the setting flips but before the next style recalc (as the animation loop below would).
+let reducedNow = reduced.matches;
+const isPaused = () => reducedNow || localStorage.getItem("linkiq:motion") === "off";
 let stopWaves = () => {};
 
 export function syncMotion() {
@@ -23,7 +26,7 @@ export function syncMotion() {
   };
   mountWaves();
 }
-reduced.addEventListener("change",syncMotion);
+reduced.addEventListener("change",e => { reducedNow = e.matches; syncMotion(); });
 
 // Reuse the homepage linework. Animate only in direct response to pointer movement.
 export function mountWaves() {

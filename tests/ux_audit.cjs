@@ -1,4 +1,4 @@
-// UX floor audit (DESIGN.md, "UX floor"): objective checks that must all pass. Signs up a throwaway user and connects Chinook.
+// UX floor audit (DESIGN.md, "UX floor"): objective checks that must all pass. Signs up a throwaway user and connects a database (AUDIT_DB_URL, default the Flights reader).
 // Usage: AXE_CORE=/path/to/axe-core/axe.min.js PLAYWRIGHT=/path/to/playwright node tests/ux_audit.cjs http://127.0.0.1:8300 [label]
 // Run it against an app with a throwaway LINKIQ_STATE; it writes ux-audit-<label>.json in the current folder.
 const fs = require("fs");
@@ -22,11 +22,11 @@ const safe = async (k, fn) => { try { M[k] = await fn(); } catch (e) { M[k] = "e
   await p.goto(base + "/#signup"); await p.waitForSelector("#auth"); await scan("landing");
   await p.fill("#n", "Audit"); await p.fill("#e", `audit${Date.now()}@example.com`); await p.fill("#p", "local-demo-pass");
   await p.click("#auth button"); await p.waitForSelector("#newconn");
-  await p.click("#newconn"); await p.fill("#cl", "Chinook"); await p.fill("#cu", "postgresql://chinook_reader@127.0.0.1:55432/chinook");
+  await p.click("#newconn"); await p.fill("#cl", "Audit DB"); await p.fill("#cu", process.env.AUDIT_DB_URL || "postgresql://flights_reader@127.0.0.1:55432/flights");
   await p.click("#cf button[type=submit]"); await p.waitForSelector("#qi", { timeout: 120000 }); await p.waitForTimeout(500);
-  await p.fill("#qi", "top 5 genres by revenue"); await p.click("#askf button[type=submit]");
+  await p.fill("#qi", process.env.AUDIT_Q1 || "top 5 countries by number of airports"); await p.click("#askf button[type=submit]");
   await p.waitForFunction(() => !document.querySelector(".thread .a:last-child .spin"), null, { timeout: 120000 });
-  await p.fill("#qi", "how many tracks per genre"); await p.click("#askf button[type=submit]");
+  await p.fill("#qi", process.env.AUDIT_Q2 || "how many routes per airline"); await p.click("#askf button[type=submit]");
   await p.waitForFunction(() => !document.querySelector(".thread .a:last-child .spin"), null, { timeout: 120000 });
   await p.waitForTimeout(400); await scan("ask");
   for (const v of ["home", "convs", "data", "analytics", "search", "datasets", "tools", "team", "activity", "quality", "org", "models", "ai", "guide"]) {

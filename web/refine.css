@@ -82,8 +82,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .chart-point.s2 { fill: var(--warn); }
 .chart-data { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
 .chart-data summary { font-size: var(--t-xs); }
-.chart-data .tablewrap { max-height: 240px; margin-top: 10px; }
-.chart-empty { min-height: 180px; display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; color: var(--muted); border: 1px dashed var(--line-2); border-radius: var(--r-md); padding: 24px; }
+.chart-data .tablewrap { margin-top: 10px; }
+.chart-empty { min-height: 120px; display: grid; align-content: center; gap: 10px; color: var(--muted); padding: 0; }
 .chart-empty p { font-size: var(--t-sm); max-width: 36ch; }
 
 /* Horizontal bars */
@@ -245,7 +245,7 @@ tbody tr:last-child td { border-bottom: 0; }
 
 /* --- Sources tab: list of sources beside the selected one -------------------------------------------------------- */
 .srcwrap { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 24px; align-items: start; }
-.srcrail { position: sticky; top: 76px; display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-surf); background: var(--surface); max-height: calc(100vh - 100px); overflow: auto; }
+.srcrail { display: grid; gap: 10px; align-content: start; padding: 0 var(--s-5) 0 0; border-right: 1px solid var(--line); }
 .srcrailhead { display: flex; align-items: center; gap: 8px; }
 .srcrailhead h2 { font-size: var(--t-ui); }
 .srcrailhead button { margin-left: auto; }
@@ -289,7 +289,7 @@ tbody tr:last-child td { border-bottom: 0; }
 
 @media (max-width: 1020px) {
   .srcwrap { grid-template-columns: 1fr; gap: 16px; }
-  .srcrail { position: static; max-height: none; padding: 12px; }
+  .srcrail { padding: 0 0 var(--s-4); border-right: 0; border-bottom: 1px solid var(--line); }
   .srcgroups { display: flex; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; padding-bottom: 4px; scrollbar-width: thin; }
   .srcgroup { display: flex; gap: 6px; align-items: stretch; flex: none; }
   .srcgroup h3 { display: none; }
@@ -320,7 +320,7 @@ tbody tr:last-child td { border-bottom: 0; }
 }
 @media (max-width: 560px) {
   .pager .pgsize { order: 0; }
-  .pager .pgnav { order: 1; flex-basis: 100%; justify-content: space-between; }
+  .pager .pgnav { margin-left: auto; }
   .tabs { scrollbar-width: none; }
   .tabs button { padding: 0 10px; }
 }
