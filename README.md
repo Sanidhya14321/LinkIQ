@@ -393,6 +393,10 @@ create a WhatsApp code and send `link <code>` to the business number within 10 m
 with a number to pick an option; send `unlink` to disconnect. Replies always answer a message you sent, so they fall
 inside WhatsApp's 24-hour customer-service window and need no templates.
 
+Voice notes work too (F42): LinkIQ downloads the note from Meta (1 MB cap, Meta's media host only), transcribes it with
+SIE (`openai/whisper-large-v3-turbo`, `LINKIQ_SPEECH_MODEL` to change), replies "I heard: …" and then answers it as if
+typed. Silence, noise or a transcript it can't read in English gets "please type it"; the audio is never stored.
+
 ### Slack (F39)
 
 People can ask from Slack, in a direct message to the LinkIQ app or by @mentioning it in a channel, and get the same
