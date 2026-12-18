@@ -120,28 +120,81 @@ export function cell(v, plain = false) {
   return `<td>${v == null ? `<span class="faint" aria-label="empty">–</span>` : redacted(v)}</td>`;
 }
 
+// ---------------------------------------------------------------- the one pager
+// Every list or table that can run past 10 items pages the same way: "1–10 of 57", a page size, previous / "Page 2 of 6" /
+// next. Tables (tableHtml), repeated lists (listPager) and the Conversations page all draw it with pagerHtml.
+const SIZES = [10, 25, 50, 100];
+const prevIcon = () => icon("chevron-right", 14).replace('class="ico"', 'class="ico flip"');
+
+/** total items, zero-based page, page size; `unit` names the items for the page-size label. Empty when one page holds them all. */
+export function pagerHtml({total, page, size, unit = "rows", sizes = SIZES}) {
+  if (total <= sizes[0]) return "";
+  const pages = Math.max(1, Math.ceil(total / size)), from = page * size;
+  return `<div class="pager" role="navigation" aria-label="${esc(unit)} pages">
+    <span class="range num" aria-live="polite">${fmtNum(from + 1)}–${fmtNum(Math.min(total, from + size))} of ${fmtNum(total)}</span>
+    <label class="pgsize">Per page <select data-size aria-label="${esc(unit)} per page">${sizes.map(n => `<option ${n === size ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+    ${pages > 1 ? `<span class="pgnav"><button type="button" class="small icon-only" data-page="prev" ${page ? "" : "disabled"} aria-label="Previous page">${prevIcon()}</button>
+      <span class="num">Page ${fmtNum(page + 1)} of ${fmtNum(pages)}</span>
+      <button type="button" class="small icon-only" data-page="next" ${page < pages - 1 ? "" : "disabled"} aria-label="Next page">${icon("chevron-right", 14)}</button></span>` : ""}
+  </div>`;
+}
+
+/** The next page for a pager button, clamped. */
+export const turnPage = (which, page, total, size) => Math.max(0, Math.min(Math.ceil(total / size) - 1, page + (which === "next" ? 1 : -1)));
+
+/** Pages repeated items already in the DOM (list rows, notes, tool cards): hidden, not removed, so filters and ids keep
+ *  working. `filter` narrows the items; pager.refresh(fn) re-filters and goes back to page 1; pager.show(el) opens its page. */
+export function listPager(selector, {size = 10, unit = "items", filter = null, root = document} = {}) {
+  const items = $$(selector, root);
+  if (!items.length) return null;
+  let page = 0, pageSize = size, predicate = filter || (() => true);
+  const pager = document.createElement("div");
+  items.at(-1).after(pager);
+  const draw = () => {
+    const shown = items.filter(predicate), pages = Math.max(1, Math.ceil(shown.length / pageSize));
+    page = Math.min(page, pages - 1);
+    const visible = new Set(shown.slice(page * pageSize, (page + 1) * pageSize));
+    for (const el of items) el.hidden = !visible.has(el);
+    pager.innerHTML = pagerHtml({total: shown.length, page, size: pageSize, unit, sizes: SIZES.slice(0, 3)});
+    return shown.length;
+  };
+  pager.addEventListener("click", e => {
+    const b = e.target.closest("[data-page]"); if (!b) return;
+    page = turnPage(b.dataset.page, page, items.filter(predicate).length, pageSize);
+    draw(); ($(`[data-page="${b.dataset.page}"]:not([disabled])`, pager) || $("[data-page]:not([disabled])", pager))?.focus({preventScroll: true});
+  });
+  pager.addEventListener("change", e => { if (!e.target.matches("[data-size]")) return; pageSize = +e.target.value; page = 0; draw(); $("[data-size]", pager)?.focus({preventScroll: true}); });
+  pager.refresh = fn => { if (fn) predicate = fn; page = 0; return draw(); };
+  pager.show = el => { const index = items.filter(predicate).indexOf(el); if (index >= 0) { page = Math.floor(index / pageSize); draw(); } };
+  draw();
+  return pager;
+}
+
 // ---------------------------------------------------------------- data tables: sort and paginate on the client
 // Results come back whole (at most 1,000 rows, capped by query.py), so paging is local and instant. The DOM holds one page.
 const TABLES = new Map();
 let tableSeq = 0;
-const SIZES = [10, 25, 50, 100];
 
 /**
  * cols: column names, or {key, label, num, render(row) -> "<td>…</td>", sort: false, value(row)} objects.
- * opts: {pageSize = 25, flush = false, empty = "No rows.", label = "rows"}
+ * A column with key "actions" is the right-aligned action column; render its cells with actionsCell().
+ * opts: {pageSize = 10, flush = false, empty = "No rows.", unit = "rows"}
  */
 export function tableHtml(cols, rows, opts = {}) {
   const now = Date.now();
   for (const [k, t] of TABLES) if (now - t.made > 4000 && !document.getElementById(k)) TABLES.delete(k);
   const spec = cols.map(c => typeof c === "string" ? {key: c, label: human(c)} : {label: human(c.key), ...c});
-  for (const c of spec) if (c.num == null) c.num = rows.length > 0 && rows.every(r => r[c.key] == null || typeof r[c.key] === "number");
+  for (const c of spec) if (c.num == null) c.num = rows.some(r => typeof r[c.key] === "number") && rows.every(r => r[c.key] == null || typeof r[c.key] === "number");
   // A year reads as 2020, not 2,020: a year-named column of whole numbers in 1000-9999 is shown without grouping.
   for (const c of spec) c.year = c.num && /(^|[_\s])(year|yr)$/i.test(c.key) && rows.every(r => r[c.key] == null || (Number.isInteger(r[c.key]) && r[c.key] >= 1000 && r[c.key] <= 9999));
   const id = `dt${++tableSeq}`;
-  const st = {id, spec, rows, page: 0, size: opts.pageSize || 25, sort: -1, dir: 1, made: now, opts};
+  const st = {id, spec, rows, page: 0, size: opts.pageSize || SIZES[0], sort: -1, dir: 1, made: now, opts};
   TABLES.set(id, st);
   return `<div class="dtable${opts.flush ? " flush" : ""}" id="${id}">${drawTable(st)}</div>`;
 }
+
+/** A cell of a table's action column: right-aligned, never wrapping. */
+export const actionsCell = (html = "") => `<td class="cellact">${html}</td>`;
 
 function sortedRows(st) {
   if (st.sort < 0) return st.rows;
@@ -161,22 +214,14 @@ function drawTable(st) {
   const canSort = n > 1;
   const head = spec.map((c, i) => {
     const on = st.sort === i, aria = on ? (st.dir > 0 ? "ascending" : "descending") : "none";
+    const cls = c.key === "actions" ? "cellact" : c.num ? "num" : "";
     const label = c.label ? esc(c.label) : `<span class="sr-only">${esc(c.sr || "Actions")}</span>`;
-    if (!canSort || c.sort === false || !c.label) return `<th scope="col" class="${c.num ? "num" : ""}">${label}</th>`;
-    return `<th scope="col" class="${c.num ? "num" : ""}" aria-sort="${aria}"><button type="button" class="sortbtn${on ? " on" : ""}" data-sort="${i}" title="Sort by ${esc(c.label)}">${label}<span class="sorticon" aria-hidden="true">${on ? (st.dir > 0 ? "↑" : "↓") : "↕"}</span></button></th>`;
+    if (!canSort || c.sort === false || !c.label) return `<th scope="col" class="${cls}">${label}</th>`;
+    return `<th scope="col" class="${cls}" aria-sort="${aria}"><button type="button" class="sortbtn${on ? " on" : ""}" data-sort="${i}" title="Sort by ${esc(c.label)}">${label}<span class="sorticon" aria-hidden="true">${on ? (st.dir > 0 ? "↑" : "↓") : "↕"}</span></button></th>`;
   }).join("");
   const body = view.map(r => `<tr>${spec.map(c => c.render ? c.render(r) : cell(r[c.key], c.year)).join("")}</tr>`).join("")
     || `<tr><td colspan="${spec.length}" class="muted">${esc(opts.empty || "No rows.")}</td></tr>`;
-  const pager = n > SIZES[0] && n > Math.min(size, SIZES[0]) ? `<div class="pager" role="navigation" aria-label="Pages">
-      <span class="range num" aria-live="polite">${fmtNum(n ? from + 1 : 0)}–${fmtNum(from + view.length)} of ${fmtNum(n)}</span>
-      <label class="pgsize">Rows per page <select data-size aria-label="Rows per page">${SIZES.map(s => `<option ${s === size ? "selected" : ""}>${s}</option>`).join("")}</select></label>
-      ${pages > 1 ? `<span class="pgnav"><button type="button" class="small" data-page="first" ${st.page ? "" : "disabled"} aria-label="First page">«</button>
-      <button type="button" class="small" data-page="prev" ${st.page ? "" : "disabled"} aria-label="Previous page">${icon("chevron-right", 14).replace('class="ico"', 'class="ico flip"')}</button>
-      <span class="small muted num">Page ${st.page + 1} of ${pages}</span>
-      <button type="button" class="small" data-page="next" ${st.page < pages - 1 ? "" : "disabled"} aria-label="Next page">${icon("chevron-right", 14)}</button>
-      <button type="button" class="small" data-page="last" ${st.page < pages - 1 ? "" : "disabled"} aria-label="Last page">»</button></span>` : ""}
-    </div>` : "";
-  return `<div class="tablewrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${pager}`;
+  return `<div class="tablewrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${pagerHtml({total: n, page: st.page, size, unit: opts.unit || "rows"})}`;
 }
 
 function redraw(el, st, focusSel) {
@@ -193,9 +238,9 @@ document.addEventListener("click", e => {
     else if (st.dir === (st.spec[i].num ? -1 : 1)) st.dir = -st.dir; else st.sort = -1;  // third click: back to the source order
     st.page = 0; redraw(el, st, `[data-sort="${i}"]`);
   } else {
-    const pages = Math.ceil(st.rows.length / st.size), p = t.dataset.page;
-    st.page = p === "first" ? 0 : p === "last" ? pages - 1 : Math.max(0, Math.min(pages - 1, st.page + (p === "next" ? 1 : -1)));
-    redraw(el, st, `[data-page="${p}"]`);
+    const p = t.dataset.page;
+    st.page = turnPage(p, st.page, st.rows.length, st.size);
+    redraw(el, st, `[data-page="${p}"]:not([disabled])`);
   }
 });
 document.addEventListener("change", e => {
