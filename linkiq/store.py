@@ -138,15 +138,26 @@ MIGRATIONS = [
     """CREATE TABLE IF NOT EXISTS wa_links (phone TEXT PRIMARY KEY, user_id TEXT NOT NULL, created REAL NOT NULL);
        CREATE TABLE IF NOT EXISTS wa_codes (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE, expires REAL NOT NULL);
        CREATE TABLE IF NOT EXISTS wa_seen (id TEXT PRIMARY KEY, created REAL NOT NULL);""",
-    # 12: approval inbox (F35). A data-changing tool call someone can't approve becomes a pending action: the tool and
+    # 11: approval inbox (F35). A data-changing tool call someone can't approve becomes a pending action: the tool and
     #     arguments frozen as they will run, who asked and from where, an expiry; an owner approves (runs it once) or
-    #     rejects it. status: pending | approved | rejected | expired | failed. (Merged after F34's migration 11.)
+    #     rejects it. status: pending | approved | rejected | expired | failed.
     """CREATE TABLE IF NOT EXISTS pending_actions (id TEXT PRIMARY KEY, ws TEXT NOT NULL, tool TEXT NOT NULL,
          title TEXT NOT NULL, arguments TEXT NOT NULL, grounded TEXT NOT NULL DEFAULT '[]', question TEXT,
          asked_by TEXT NOT NULL, via TEXT NOT NULL, status TEXT NOT NULL, reason TEXT, result TEXT, error TEXT,
          created REAL NOT NULL, expires REAL NOT NULL, decided_by TEXT, decided REAL);
        CREATE INDEX IF NOT EXISTS pending_actions_by_ws ON pending_actions (ws, status);
        CREATE INDEX IF NOT EXISTS pending_actions_by_asker ON pending_actions (asked_by, created);""",
+    # 12: watches (F34). A saved tool (`tool`, its slug, read at run time) or a stored plan, run on a schedule as its
+    #     owner's current self; `ref` is JSON {value, digest} at the baseline or last alert, `firing` whether an
+    #     above/below condition already alerted. watch_runs: one row per run (ok | alert | paused | error).
+    """CREATE TABLE IF NOT EXISTS watches (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ws TEXT NOT NULL, name TEXT NOT NULL,
+         tool TEXT, plan TEXT, schedule TEXT NOT NULL, condition TEXT NOT NULL, threshold REAL, webhook TEXT,
+         whatsapp INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, reason TEXT, ref TEXT,
+         firing INTEGER NOT NULL DEFAULT 0, last_value TEXT, last_run REAL, next_run REAL NOT NULL, created REAL NOT NULL);
+       CREATE INDEX IF NOT EXISTS watches_due ON watches (active, next_run);
+       CREATE TABLE IF NOT EXISTS watch_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, watch TEXT NOT NULL, created REAL NOT NULL,
+         status TEXT NOT NULL, value TEXT, message TEXT);
+       CREATE INDEX IF NOT EXISTS watch_runs_by_watch ON watch_runs (watch, seq);""",
 ]
 
 

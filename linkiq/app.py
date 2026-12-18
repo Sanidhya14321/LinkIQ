@@ -19,6 +19,7 @@ import os
 import re
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Body, Depends, FastAPI, Query, Request
@@ -38,6 +39,7 @@ from .query import FILE_ENGINES
 from .service import Service
 from .sie import FEATURE, SIE, SPENT
 from .store import Store
+from .watches import Watches
 from .whatsapp import WhatsApp
 from .workspaces import Workspaces
 
@@ -61,8 +63,17 @@ files = connectors.Files(STATE)
 http = connectors.Http()
 whatsapp = WhatsApp(store, auth, service)  # F33: off unless the LINKIQ_WA_* variables are set
 service.approvals.notify = whatsapp.tell  # F35: a WhatsApp asker hears the owner's decision there
+watches = Watches(store, auth, service, whatsapp)  # F34
 
-app = FastAPI(title="LinkIQ", docs_url="/api/docs", openapi_url="/api/openapi.json")
+
+@asynccontextmanager
+async def lifespan(_app):
+    watches.start()  # one background thread per process runs the due watches
+    yield
+    watches.stop()
+
+
+app = FastAPI(title="LinkIQ", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
 
 
 @app.exception_handler(Denied)
@@ -143,7 +154,7 @@ FEATURES = [  # route -> the feature its SIE calls are billed to (first match wi
     (r"^/api/workspaces/[^/]+/unlock$", "unlock tables"), (r"^/api/datasets", "datasets and ML"),
     (r"^/api/mcp/", "MCP generated tools"), (r"^/api/models/warm$", "warm-up"),
     (r"^/api/conversations", "conversation summaries"), (r"^/api/workspaces/[^/]+/(selftest|glossary|learned)", "quality (F27)"), (r"^/api/workspaces/[^/]+/(query|tools)", "saved tools and queries"),
-    (r"^/api/(org|orgs|alliances|shares|join|keys)\b", "alliances"), (r"^/api/knowledge", "knowledge base (F30)"),
+    (r"^/api/(org|orgs|alliances|shares|join|keys)\b", "alliances"), (r"^/api/(watches|workspaces/[^/]+/watches)", "Watches (F34)"), (r"^/api/knowledge", "knowledge base (F30)"),
 ]
 
 
@@ -1135,6 +1146,36 @@ def approvals_approve(aid: str, w: Who = Depends(who)):
 def approvals_reject(aid: str, data: dict = JSON, w: Who = Depends(who)):
     (reason,) = body_of(data, "reason")
     return service.approvals.reject(w, aid, reason or "")
+
+
+# --- Watches (F34) -------------------------------------------------------------------------------------------------------
+@app.get("/api/watches")
+def watch_list(workspace: str | None = None, w: Who = Depends(who)):
+    return {"watches": watches.list(w, workspace)}
+
+
+@app.post("/api/workspaces/{ws}/watches")
+def watch_create(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    """Watch a saved tool ({tool}) or a plan ({plan}): schedule hourly|daily|weekly, condition change|above|below|change_pct
+    with a threshold, optional webhook (an https URL) and whatsapp (true to send to your linked number)."""
+    body_of(data, "name", "tool", "plan")
+    return watches.create(w, ws, data)
+
+
+@app.post("/api/watches/{wid}/pause")
+def watch_pause(wid: str, w: Who = Depends(who)):
+    return watches.set_active(w, wid, False)
+
+
+@app.post("/api/watches/{wid}/resume")
+def watch_resume(wid: str, w: Who = Depends(who)):
+    return watches.set_active(w, wid, True)
+
+
+@app.delete("/api/watches/{wid}")
+def watch_delete(wid: str, w: Who = Depends(who)):
+    watches.delete(w, wid)
+    return {"ok": True}
 
 
 # --- status and the web app ----------------------------------------------------------------------------------------------
