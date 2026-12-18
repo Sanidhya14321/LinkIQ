@@ -31,6 +31,7 @@ META["shared"] = sorted(META["tables"])
 
 class NoSIE:
     stats = {}
+    budget = None  # F37: no daily cap
 
     def ready(self): return False
     def gen_ready(self): return False

@@ -76,7 +76,10 @@ def tool_arguments(args) -> dict:
 
 def clean_question(q) -> str | None:
     from .profiling import mask_text, regex_hits
-    return mask_text(q, regex_hits(q))[:500] if isinstance(q, str) else None
+    if not isinstance(q, str):
+        return None
+    q = q[:600]  # cut before masking: the regexes are slow on huge input, and asks over 500 chars are refused anyway
+    return mask_text(q, regex_hits(q))[:500]
 
 
 def fields(meta: dict, out: dict, args: dict | None = None) -> dict:
