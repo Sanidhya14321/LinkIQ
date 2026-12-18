@@ -746,6 +746,41 @@ fallback (`LINKIQ_DECIDE_MODEL` set to a model SIE doesn't offer). No UI yet.
 
 ---
 
+### F41. Documents into data (PDF invoices, statements, scans)
+**Status:** done (2026-12-18): probed on SIE Cloud first (`docling` and `docling:ocr` listed by `GET /v1/models`; a
+1-page generated invoice PDF through `POST /v1/extract/docling` with `{"items": [{"document": {"data": <base64>,
+"format": "pdf"}}]}` returned `data.markdown` and `data.document` (DoclingDocument 1.10.0, `tables[].data.grid`, `prov`
+page numbers, `pages`) in 11.4 s cold / 1-2 s warm for 40 credits a page; `docling:ocr` read the same table from a PNG
+and from an image-only PDF in 3-6 s for 186 credits; plain `docling` on the scan returned empty markdown).
+`tests/test_documents.py` (11 tests, SIE stubbed with that reply shape, no network or database): formats from magic
+bytes and a name/format/bytes mismatch refused; a table becomes rows with page, index, model and a trace step, and a
+European `4,25` stays text; scans (no embedded text) and images go to the OCR profile; no table is refused; page caps
+(declared and as read) and the size cap; SIE down, over budget, failing or answering without a document all refuse with
+503 and import nothing; an injection cell is flagged by the F36 rules; the extracted rows profile like any source (an
+all-e-mail column withheld, a column with one phone number masked); through the API, two tables become
+`<file>_1`/`<file>_2` with provenance in the dataset's source and the original kept 0600 under `files/`; a refused
+document keeps no file; refresh re-reads the stored file and refuses when the table count changed. Run live on port 8311
+against SIE Cloud and Postgres: the invoice PDF became `invoice_1` and "total amount" answered 46.25 (the printed total);
+a PDF with an e-mail column had it withheld; a PNG scan became a table through `docling:ocr`; a letter with no table was
+refused; refresh and delete (stored file removed) worked. Not in `scripts/demo.py` or a check suite, not probed on a
+local `sie-server`, and no UI yet.
+- **What:** a PDF or page image (PNG, JPEG) uploaded through `POST /api/datasets/file` (or a public URL through
+  `/api/datasets/url`) is read by Docling on SIE (`sie.document`, model role `document`, `LINKIQ_DOCUMENT_MODEL`). Each
+  table with a header and at least one row becomes a dataset table named `<file>_<n>` through `datasets.import_tables`,
+  so column types, personal-data withholding and masking, search and every feature work unchanged. A PDF with no
+  embedded text and every image are read with the OCR profile (`docling:ocr`).
+- **Provenance:** the dataset's source keeps the file name, format, model, the stored copy's name and, per table, page,
+  index, model and rows; the response carries the `document` and `screen` trace steps. The original is kept under
+  `<state>/files/` (`<hex>.<format>`, 0600, never served) and removed with the dataset. Refresh reads it again (fetched
+  again for a URL import) and replaces each table in place.
+- **Rules:** bytes decide the format, and a name or format that says otherwise is refused. Up to 20 pages
+  (`LINKIQ_DOC_MAX_PAGES`, checked from the PDF before the call and from Docling's page count after), 50 tables and the
+  F28 20 MB cap. No document model (SIE down, over budget, an error) or no table refuses the whole file: nothing is
+  imported in part and no table is invented. Cells pass the F36 rules (flags kept in the source and returned) before
+  profiling; every later model path screens them again. Totals are not yet cross-checked against line items, and answers
+  don't yet say "extracted from a document".
+- **Prove:** `tests/test_documents.py`.
+
 ### F42. Voice questions on WhatsApp
 **Status:** done (2026-12-18): `tests/test_whatsapp.py` (19 new tests, no network; Meta's media API and SIE stubbed): a
 voice note from a linked number is echoed ("I heard: …") and then answered through ask everything as that member, the
@@ -819,6 +854,7 @@ a live Meta app.
 | F38 | Decision records and OpenTelemetry export | S-M | none (records the models called) |
 | F39 | Ask from Slack | M | all (through ask everything) |
 | F40 | Labels over text columns | M | decisions (GLiNER2.5-Decide), extract (GLiClass fallback) |
+| F41 | Documents into data (PDF, scans) | M | extract (Docling) |
 | F42 | Voice questions on WhatsApp | S | extract (Whisper) + all (through ask everything) |
 
 For a hackathon demo, the highest-impact order is F1 → F4 → F2 → F5 → F9 → F7 → F12.

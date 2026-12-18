@@ -48,6 +48,7 @@ LOCAL_MODELS = {
     "guard": "",  # no guard model on the local generation server by default: rules only (LINKIQ_GUARD_MODEL to add one)
     "speech": "openai/whisper-large-v3-turbo",  # F42 voice notes; only if the local server offers it, else "please type"
     "decide": "",  # no decision model locally by default: column labels (F40) use "classify" (LINKIQ_DECIDE_MODEL to add one)
+    "document": "docling",  # F41: PDFs and page images to tables (not probed on a local server)
 }
 # SIE Cloud (api.superlinked.com) offers a different catalogue; each was probed with a 1-item call (make check-cloud).
 CLOUD_MODELS = {
@@ -64,11 +65,12 @@ CLOUD_MODELS = {
     "guard": "Qwen/Qwen3Guard-Gen-4B",                   # question guardrail: jailbreaks, violence, illegal acts...
     "speech": "openai/whisper-large-v3-turbo",           # F42: voice notes (OGG/Opus probed via /v1/extract)
     "decide": "fastino/GLiNER2.5-Decide",                # F40 column labels: POST /v1/decisions, one text per call
+    "document": "docling",                               # F41: PDF/PNG/JPEG -> DoclingDocument JSON; `docling:ocr` for scans
 }
 ENV = {"embed": "LINKIQ_EMBED_MODEL", "sparse": "LINKIQ_SPARSE_MODEL", "multilingual": "LINKIQ_MULTILINGUAL_MODEL",
        "rerank": "LINKIQ_RERANK_MODEL", "entities": "LINKIQ_NER_MODEL", "pii": "LINKIQ_PII_MODEL",
        "slots": "LINKIQ_SLOTS_MODEL", "classify": "LINKIQ_CLASSIFY_MODEL", "types": "LINKIQ_TYPES_MODEL", "llm": "LINKIQ_LLM",
-       "guard": "LINKIQ_GUARD_MODEL", "speech": "LINKIQ_SPEECH_MODEL", "decide": "LINKIQ_DECIDE_MODEL"}
+       "guard": "LINKIQ_GUARD_MODEL", "speech": "LINKIQ_SPEECH_MODEL", "decide": "LINKIQ_DECIDE_MODEL", "document": "LINKIQ_DOCUMENT_MODEL"}
 
 
 def default_models(cloud: bool) -> dict:
@@ -84,7 +86,7 @@ ROLES = {"guard": "Guardrail on questions (jailbreaks, harmful requests)", "embe
          "multilingual": "Questions in other languages", "rerank": "Reranking", "entities": "Entities in questions",
          "pii": "Personal data detection and masking", "slots": "Question slots (structured extraction)",
          "classify": "Intent guard (fast)", "types": "Column types and text labels (zero-shot)", "llm": "Plans and insights (generation)",
-         "speech": "Voice questions (speech to text)", "decide": "Labels over text columns (F40)"}
+         "speech": "Voice questions (speech to text)", "decide": "Labels over text columns (F40)", "document": "Tables from PDFs and scans (F41)"}
 PERSONAL_LABELS = ["email", "phone number", "person", "street address", "credit card number", "iban", "passport number",
                    "ip address", "date of birth"]
 
@@ -454,6 +456,16 @@ class SIE:
         data = item.get("data") or {}
         return {"text": (data.get("text") or "").strip(), "duration_ms": data.get("duration_ms"), "model": model,
                 "ms": round((time.perf_counter() - started) * 1000)}
+
+    def document(self, data: bytes, fmt: str, ocr: bool = False) -> dict:
+        """F41: a PDF or page image (pdf | png | jpeg) parsed by Docling: {"markdown", "document"}, the document being
+        DoclingDocument JSON (`tables[].data.grid`, `pages`). `ocr`: the OCR profile (`docling:ocr`), for scans."""
+        import base64
+        name = self.models["document"] + (":ocr" if ocr and ":" not in self.models["document"] else "")
+        out = self._post(self.url, f"/v1/extract/{name}",
+                         {"items": [{"id": "0", "document": {"data": base64.b64encode(data).decode(), "format": fmt}}]},
+                         "extract", timeout=180)
+        return out["items"][0]["data"]
 
     def _chat(self, messages: list[dict], max_tokens: int, tools: list | None = None) -> dict | None:
         if not self.gen_ready():

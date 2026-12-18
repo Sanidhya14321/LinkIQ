@@ -416,7 +416,10 @@ def call_system_tool(ws: str, data: dict = JSON, w: Who = Depends(who)):
 def remove_workspace(ws: str, w: Who = Depends(who)):
     if workspaces.get(ws)["kind"] == "dataset":
         require(w.owns(ws), 403, "owner_only", "Only the owner can remove it.")
+        stored = ((datasets.lineage(ws) or {}).get("source") or {}).get("stored")
         datasets.remove(ws, w.id, uuid.uuid4().hex)
+        if stored:
+            files.document(stored).unlink(missing_ok=True)  # F41: the original document goes with the dataset
     else:
         sqlite_file = workspaces.url(ws) if workspaces.get(ws)["meta"].get("engine") in FILE_ENGINES else None
         workspaces.remove(w, ws)
@@ -764,7 +767,9 @@ def upload_csv(data: dict = JSON, w: Who = Depends(who)):
 
 # --- more source kinds (F28): files, file URLs, Google Sheets, SQLite/DuckDB/Parquet files ---------------------------
 def _file_dataset(w: Who, name: str, data: bytes, fmt: str | None, hint: str, sheet, key, source: dict | None, sheets=None):
-    fmt = fmt or connectors.detect(data, hint)
+    fmt = connectors.doc_format(data, fmt, hint) or fmt or connectors.detect(data, hint)
+    if fmt in connectors.DOC_FORMATS:
+        return _document_dataset(w, name, data, fmt, hint, key, source)
     require(fmt not in ("sqlite", "duckdb", "parquet"), 422, "is_sqlite",
             f"That's a {dict(sqlite='SQLite', duckdb='DuckDB', parquet='Parquet').get(fmt)} file: connect it as a database file instead.")
     if sheets is not None:  # several sheets of one workbook: a table each, in one dataset
@@ -780,6 +785,55 @@ def _file_dataset(w: Who, name: str, data: bytes, fmt: str | None, hint: str, sh
     store.audit(made["workspace"], w.id, "file.import", format=fmt, rows=made["dataset"]["rows"], via="url" if source else "upload")
     service.index.build_async(made["workspace"])
     return made | {"format": fmt, **info}
+
+
+def _document_dataset(w: Who, name: str, data: bytes, fmt: str, hint: str, key, source: dict | None):
+    """F41: each table Docling finds in a PDF or page image becomes a dataset table `<file>_<n>` (the same import, so
+    personal data is withheld or masked as for any file). The original is kept under files/ for refresh."""
+    from .guard import kept_note
+    trace: list = []
+    tables, model, flags = connectors.read_document(sie, data, fmt, trace)
+    stem = re.sub(r"[^a-z0-9]+", "_", Path(str(hint).split("?")[0]).stem.lower()).strip("_")[:20] or "document"
+    labels = [f"{stem}_{t['index']}" for t in tables]
+    stored = files.store_document(data, fmt)
+    source = (source or {"type": "upload", "file": str(hint)[:120]}) | {
+        "format": fmt, "stored": stored, "model": model, "extracted": time.time(), "guard": flags[:50],
+        "provenance": [{"sheet": label, "page": t["page"], "index": t["index"], "model": model, "rows": len(t["rows"])}
+                       for label, t in zip(labels, tables)]}
+    try:
+        made = datasets.import_tables(name, [(label, connectors.table_csv(t)) for label, t in zip(labels, tables)], key,
+                                      w.id, w.email, uuid.uuid4().hex, source=source)
+    except Exception:
+        files.document(stored).unlink(missing_ok=True)
+        raise
+    store.audit(made["workspace"], w.id, "file.import", format=fmt, rows=made["dataset"]["rows"], via="url" if "secret" in source else "upload",
+                tables=len(tables), model=model)
+    service.index.build_async(made["workspace"])
+    return made | {"format": fmt, "trace": trace, "tables": source["provenance"],
+                   **({"guard": {"flags": flags, "note": kept_note(flags)}} if flags else {})}
+
+
+def _refresh_document(w: Who, ws: str, found: dict, source: dict) -> dict:
+    """F41: read the document again (fetched again when it came from a URL) and replace each table in place."""
+    if source.get("secret"):
+        _, _, raw = connectors.fetch(http, workspaces.fernet.decrypt(source["secret"].encode()).decode(), connectors.MAX_FILE_BYTES)
+    else:
+        raw = files.document(source["stored"]).read_bytes()
+    fmt = connectors.doc_format(raw, source["format"])
+    trace: list = []
+    tables, model, flags = connectors.read_document(sie, raw, fmt, trace)
+    labels = [p["sheet"] for p in source.get("provenance") or []]
+    require(len(tables) == len(labels), 422, "document_changed", f"The document now reads as {len(tables)} table(s), not "
+            f"{len(labels)}. Import it again as a new dataset.")
+    if source.get("secret"):
+        files.store_document(raw, fmt, source["stored"])
+    fresh = source | {"fetched": time.time(), "extracted": time.time(), "model": model, "guard": flags[:50],
+                      "provenance": [{"sheet": label, "page": t["page"], "index": t["index"], "model": model, "rows": len(t["rows"])}
+                                     for label, t in zip(labels, tables)]}
+    by_sheet = {t["sheet"]: t["table"] for t in found.get("tables") or []}
+    for label, t in zip(labels, tables):
+        out = datasets.replace_csv(ws, connectors.table_csv(t), fresh, w.id, uuid.uuid4().hex, table=by_sheet.get(label))
+    return out | {"trace": trace, "tables": fresh["provenance"]}
 
 
 def _sheets_arg(sheets):
@@ -809,7 +863,8 @@ def upload_file(data: dict = JSON, w: Who = Depends(who)):
     _datasets_on()
     require(w.via == "session", 403, "session_only", "Upload from the web app.")
     name, fmt, filename, text, content, sheet, key, sheets = body_of(data, "name", "format", "filename", "text", "content", "sheet", "key", "sheets")
-    require(fmt in (None, "", *connectors.FORMATS), 422, "invalid_format", "Import a CSV, Excel (.xlsx) or JSON file.")
+    require(fmt in (None, "", *connectors.FORMATS, *connectors.DOC_FORMATS), 422, "invalid_format",
+            "Import a CSV, Excel (.xlsx), JSON, PDF, PNG or JPEG file.")
     raw = str(text).encode() if text else connectors.decode(content, connectors.MAX_FILE_BYTES)
     require(len(raw) <= connectors.MAX_FILE_BYTES, 413, "too_large", "Files up to 20 MB.")
     return _file_dataset(w, name or "", raw, fmt or None, filename or "", sheet, key, None, _sheets_arg(sheets))
@@ -821,7 +876,8 @@ def import_url(data: dict = JSON, w: Who = Depends(who)):
     _datasets_on()
     require(w.via == "session", 403, "session_only", "Import from the web app.")
     name, url, fmt, sheet, key, sheets = body_of(data, "name", "url", "format", "sheet", "key", "sheets")
-    require(fmt in (None, "", *connectors.FORMATS), 422, "invalid_format", "Import a CSV, Excel (.xlsx) or JSON file.")
+    require(fmt in (None, "", *connectors.FORMATS, *connectors.DOC_FORMATS), 422, "invalid_format",
+            "Import a CSV, Excel (.xlsx), JSON, PDF, PNG or JPEG file.")
     sheets = _sheets_arg(sheets)
     url = str(url or "").strip()
     target = connectors.sheets_url(url) or url
@@ -858,6 +914,22 @@ def _store_db(parts: list[tuple[str, bytes]], replace: str | None = None) -> tup
     return files.store(parts[0][1], replace)
 
 
+def _refresh_file(w: Who, ws: str, found: dict, source: dict) -> dict:
+    """A URL import or Google Sheet, fetched again."""
+    require(source.get("secret"), 422, "not_refreshable", "Only datasets imported from a URL, a Google Sheet or a document can be refreshed.")
+    url = workspaces.fernet.decrypt(source["secret"].encode()).decode()
+    final, ctype, raw = connectors.fetch(http, connectors.sheets_url(url) or url, connectors.MAX_FILE_BYTES)
+    fresh = source | {"fetched": time.time()}
+    if source.get("sheets"):  # several sheets of one workbook: each table again
+        by_sheet = {t["sheet"]: t["table"] for t in found.get("tables") or []}
+        for sheet, text, _ in connectors.xlsx_csvs(raw, source["sheets"]):
+            out = datasets.replace_csv(ws, text, fresh, w.id, uuid.uuid4().hex, table=by_sheet.get(sheet))
+    else:
+        text, extra = connectors.to_csv(raw, source.get("format") or "csv", source.get("sheet"))
+        out = datasets.replace_csv(ws, text, fresh, w.id, uuid.uuid4().hex)
+    return out
+
+
 @app.post("/api/workspaces/{ws}/refresh")
 def refresh_source(ws: str, data: dict = JSON, w: Who = Depends(who)):
     """Fetch a URL import or Google Sheet again (or a database file from its URL) and replace its rows in place. For a
@@ -871,17 +943,10 @@ def refresh_source(ws: str, data: dict = JSON, w: Who = Depends(who)):
         require(not content and not files_, 422, "not_refreshable", "Upload a new version of database files only; import a new file as a new dataset.")
         found = datasets.lineage(ws) or {}
         source = found.get("source") or {}
-        require(source.get("secret"), 422, "not_refreshable", "Only datasets imported from a URL or Google Sheet can be refreshed.")
-        url = workspaces.fernet.decrypt(source["secret"].encode()).decode()
-        final, ctype, raw = connectors.fetch(http, connectors.sheets_url(url) or url, connectors.MAX_FILE_BYTES)
-        fresh = source | {"fetched": time.time()}
-        if source.get("sheets"):  # several sheets of one workbook: each table again
-            by_sheet = {t["sheet"]: t["table"] for t in found.get("tables") or []}
-            for sheet, text, _ in connectors.xlsx_csvs(raw, source["sheets"]):
-                out = datasets.replace_csv(ws, text, fresh, w.id, uuid.uuid4().hex, table=by_sheet.get(sheet))
+        if source.get("format") in connectors.DOC_FORMATS and source.get("stored"):
+            out = _refresh_document(w, ws, found, source)
         else:
-            text, extra = connectors.to_csv(raw, source.get("format") or "csv", source.get("sheet"))
-            out = datasets.replace_csv(ws, text, fresh, w.id, uuid.uuid4().hex)
+            out = _refresh_file(w, ws, found, source)
     else:
         file = info["meta"].get("file") or {}
         require(info["meta"].get("engine") in FILE_ENGINES, 422, "not_refreshable", "Only files and URL imports can be refreshed.")
