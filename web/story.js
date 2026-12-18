@@ -1,7 +1,6 @@
 // Public examples use the same local rows that a new user can import. All motion runs in the browser.
 import { $, $$, icon } from "./ui.js";
 import { sales } from "./sample-sales.js";
-import { contours } from "./assembly.js";
 
 const usd = n => "$" + Math.round(n).toLocaleString("en-US");
 const sum = rows => rows.reduce((total, row) => total + row[4], 0);
@@ -31,7 +30,7 @@ function proof() {
   const question = "How much did the West region earn?";
   return `<section id="how" class="proof" aria-labelledby="proof-title"><div class="frame split">
     <div class="proof-copy">
-      <h2 id="proof-title">Where did that <em>number come from?</em></h2>
+      <h2 id="proof-title">Where did that number come from?</h2>
       <div class="proof-steps" role="group" aria-label="Explore the calculation">
         ${steps.map(([name, detail], i) => `<button type="button" data-stage="${i}" aria-pressed="${i===0}">
           <span class="step-n">${i+1}</span><span><strong>${name}</strong><span class="step-txt">${detail}</span></span></button>`).join("")}
@@ -78,7 +77,7 @@ function followups() {
   const mix = productMix(0);
   return `<section id="followups" class="frame split followups" aria-labelledby="follow-title">
     <div class="section-copy">
-      <h2 id="follow-title">Keep asking <em>follow-ups.</em></h2>
+      <h2 id="follow-title">Ask a follow-up</h2>
       <p>Start with revenue by product. Then ask “Only online?” LinkIQ keeps the original question in context and uses your new filter.</p>
       <div class="follow-choices" role="group" aria-label="Filter the sales example">
         ${channels.map((channel,i)=>`<button type="button" data-channel="${i}" aria-pressed="${i===0}">${i ? channel+" only" : channel}</button>`).join("")}
@@ -110,7 +109,7 @@ const privacyRows = [
 function privacy() {
   return `<section id="privacy" class="frame split privacy" aria-labelledby="privacy-title">
     <div class="section-copy">
-      <h2 id="privacy-title">Share the result. <em>Keep names out.</em></h2>
+      <h2 id="privacy-title">Share the result, not the names</h2>
       <p>LinkIQ checks column names and sample values for personal details. In this example the team can compare revenue by region without seeing customer names or emails.</p>
       <div class="privacy-choices" role="group" aria-label="Compare the views of fictional records">
         <button type="button" data-mask="no" aria-pressed="false">${icon("table",16)} Source</button>
@@ -121,7 +120,7 @@ function privacy() {
       <div class="mix-heading">${icon("shield-check",18)} Fictional customer data</div>
       <table><thead><tr><th>Name</th><th>Email</th><th>Region</th><th>Revenue</th></tr></thead>
         <tbody>${privacyRows.map((row,i)=>`<tr>${row.map((cell,j)=>`<td>${j<2?
-          `<span class="mask-cell" style="--order:${2*i+j}"><span aria-hidden="true">${cell.replace("@","@<wbr>")}</span><i>Hidden</i></span>` :cell}</td>`).join("")}</tr>`).join("")}</tbody>
+          `<span class="mask-cell" style="--order:${2*i+j}"><span aria-hidden="true">${cell}</span><i>Hidden</i></span>` :cell}</td>`).join("")}</tr>`).join("")}</tbody>
       </table>
       <p aria-live="polite" class="mask-status">Two personal columns withheld</p>
     </div>
@@ -145,25 +144,28 @@ export function story({start,logo,repo,themeSwitch}) {
     <section id="faq" class="faq" aria-labelledby="faq-heading">
       <div class="frame split">
         <div class="section-copy">
-          <h2 id="faq-heading">Common <em>questions.</em></h2>
+          <h2 id="faq-heading">Questions</h2>
           <a href="/guide" class="guide-link">Read the guide ${icon("arrow-right",17)}</a>
         </div>
         <div class="faq-list">${faq.map(([q,a],i)=>`<details name="questions" ${i===0?"open":""}><summary>${q}${icon("plus",19)}</summary><p>${a}</p></details>`).join("")}</div>
       </div>
     </section>
-    <section class="invitation">${contours()}<h2>Ask your first <em>question.</em></h2>${start}</section>
+    <section class="invitation"><div class="frame">
+      <h2>Ask your first question</h2>
+      <p>Sign up, choose “Use sample data” and ask about the same eight sales rows. Connect your own source when you are ready.</p>
+      ${start}</div></section>
     </main>
     <footer class="frame"><div class="footer-home">${logo}<p>Open source under <a href="${repo}/blob/main/LICENSE">Apache 2.0</a>.</p></div>
       <nav aria-label="More about LinkIQ">
         <div><strong>Product</strong><a href="#demo">Demo</a><a href="#how">How it works</a><a href="#integrations">Integrations</a></div>
-        <div><strong>Resources</strong><a href="/guide">Docs</a><a href="${repo}">GitHub</a><a href="#faq">FAQ</a></div>
+        <div><strong>Resources</strong><a href="/guide">Guide</a><a href="${repo}">GitHub</a><a href="#faq">FAQ</a></div>
       </nav>
       <div class="footer-mode">Appearance ${themeSwitch()}</div>
     </footer>`;
 }
 
 // Deform the control points of the original curves, keeping both ends anchored.
-// Curves offscreen, behind the account dialog or in background tabs do no work.
+// Used by the workspace dashboard; the homepage keeps its curves still.
 export function ribbon(svg) {
   const sign = svg.classList.contains("east") ? -1 : 1;
   const curves = $$("path",svg).map(path => {
@@ -195,10 +197,13 @@ export function mountStory(root) {
   const stepButtons = $$("[data-stage]",root), meter = $("#exact-total",root);
   const mix = $(".mix",root), circle = $$(".mix-sector",root), legend = $$(".mix-key span",root);
   const number = $("#mix-number",root), mask = $(".mask-demo",root);
-  const lines = new Map($$(".contours",root).map(svg=>[svg,ribbon(svg)]));
   const visible = new Set(), account = $("#account",root);
-  const moving = () => !media.matches && !root.classList.contains("still");
-  let frame=0, last=0, elapsed=0, ribbonTime=0, targetX=0, targetY=0, x=0, y=0;
+  // Read media.matches only here and in its change event: Chrome evaluates the query lazily, so a read between an OS
+  // change and the next style recalc takes the new value and the change event never fires.
+  let reduced = media.matches;
+  const paused = () => reduced || localStorage.getItem("linkiq:motion")==="off";
+  const moving = () => !paused();
+  let frame=0, last=0;
   let stage=-1, proofPlaying=false, proofStarted=false, proofTime=0, countTime=0;
   let values = productMix(0), tween=null, mixStarted=false;
 
@@ -278,7 +283,7 @@ export function mountStory(root) {
 
   const ready = () => root.isConnected && !document.hidden && !account.open && moving();
   const working = () => (visible.has(visual)&&(proofPlaying || countTime<780)) ||
-    (visible.has(mix)&&tween) || [...lines.keys()].some(svg=>visible.has(svg));
+    (visible.has(mix)&&tween);
   function start(){
     if(!frame && ready() && working()) {last=0; frame=requestAnimationFrame(tick);}
   }
@@ -286,7 +291,7 @@ export function mountStory(root) {
     frame=0;
     if(!ready() || !working()) return;
     const dt=last ? Math.min(55, now-last) : 16;
-    last=now; elapsed+=dt;
+    last=now;
     if(visible.has(visual)) {
       if(proofPlaying) {
         proofTime+=dt;
@@ -304,11 +309,6 @@ export function mountStory(root) {
       paintMix(tween.next.map((n,i)=>tween.from[i]+(n-tween.from[i])*progress),tween.entry ? progress : 1);
       if(tween.ms>=680) tween=null;
     }
-    if(elapsed-ribbonTime>=1000/32) {
-      x+=(targetX-x)*.13; y+=(targetY-y)*.13;
-      lines.forEach((wave,svg)=>{ if(visible.has(svg)) wave.draw(elapsed,x,y); });
-      ribbonTime=elapsed;
-    }
     if(!frame && working()) frame=requestAnimationFrame(tick);
   }
   function activate(el) {
@@ -320,19 +320,13 @@ export function mountStory(root) {
   }
   const watch = new IntersectionObserver(entries=>{
     for (const {isIntersecting,intersectionRatio,target} of entries) {
-      if(isIntersecting && (lines.has(target) || intersectionRatio>=.35)) activate(target);
+      if(isIntersecting && intersectionRatio>=.35) activate(target);
       else visible.delete(target);
     }
   },{threshold:[0,.35]});
-  for(const target of [...lines.keys(),visual,mask,mix]) watch.observe(target);
-  root.addEventListener("pointermove",e=>{
-    if(e.pointerType==="mouse" && moving()) {
-      targetX=e.clientX/innerWidth-.5; targetY=e.clientY/innerHeight-.5;
-    }
-  },eventOptions);
-  root.addEventListener("pointerleave",()=>{targetX=targetY=0;},eventOptions);
+  for(const target of [visual,mask,mix]) watch.observe(target);
   function motionState() {
-    const disabled=localStorage.getItem("linkiq:motion")==="off" || media.matches;
+    const disabled=paused();
     root.classList.toggle("still",disabled);
     motionButton.innerHTML=disabled ? icon("play",15) : pauseIcon;
     motionButton.title=disabled ? "Enable animations" : "Pause animations";
@@ -340,24 +334,18 @@ export function mountStory(root) {
     if(disabled) {
       proofPlaying=false; setStage(2,false);
       if(tween) { paintMix(tween.next); tween=null; }
-      lines.forEach(wave=>wave.reset());
     } else start();
   }
   motionButton.onclick=()=>{
     localStorage.setItem("linkiq:motion",moving()?"off":"on");
     motionState();
   };
-  media.addEventListener("change",motionState,eventOptions);
+  media.addEventListener("change",e=>{ reduced=e.matches; motionState(); },eventOptions);
   document.addEventListener("visibilitychange",start,eventOptions);
   account.addEventListener("close",start,eventOptions);
   const titlebar=$("header",root);
-  const progress=()=>{
-    const distance=document.documentElement.scrollHeight-innerHeight;
-    titlebar.classList.toggle("pinned",scrollY>12);
-    titlebar.style.setProperty("--read",Math.min(1,Math.max(0,scrollY/Math.max(distance,1))));
-  };
+  const progress=()=>titlebar.classList.toggle("pinned",scrollY>12);
   window.addEventListener("scroll",progress,{...eventOptions,passive:true});
-  window.addEventListener("resize",progress,eventOptions);
   progress(); motionState(); setStage(moving()?0:2,false);
 
   return () => {

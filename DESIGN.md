@@ -59,7 +59,7 @@ Ratios are used where they set a real relationship, not as decoration.
 - **Space (φ):** Fibonacci steps `--s-1…--s-8` = 3, 5, 8, 13, 21, 34, 55, 89px; each ≈ the previous × φ.
 - The overview puts sources and recent work in a wider column beside activity and setup. Below 991px these sections stack.
 - Use 8px corners for controls and 14–16px for panels and dialogs.
-- Controls: 28 / 34 / 42px heights (small, default, large).
+- Controls: 28 / 34 / 42px heights (small, default, large). The public homepage and guide use the same heights.
 
 ## Type
 
@@ -186,11 +186,13 @@ the content on a phone). Elsewhere the right measure is pass/fail, and the floor
 ## Motion
 
 The homepage and workspace share the saved pause setting and respect reduced motion. Contours in the dashboard
-respond to pointer movement. Navigation, dialogs and progress feedback use brief transitions. Draw plots from their
+respond to pointer movement; on the homepage they stay still. Motion explains a result (a calculation drawing, a
+chart filling, a column being redacted); it never decorates (no scroll-linked bars, heading reveals, staggered rows or
+icons that wiggle on hover). Navigation, dialogs and progress feedback use brief transitions. Draw plots from their
 actual values and keep earlier answers still when a new turn appears. See the [interactive walkthrough](docs/product-page.md#interactive-walkthrough).
 
 ## Bans (from Impeccable's craft floor and Anthropic's frontend-design skill)
 
-Gradient text, glass as decoration, side-stripe borders, emoji as icons, eyebrow labels above headings, all-caps
+Gradient text, glow or blob backgrounds, scroll-jacking or scroll-linked effects, pill badges as decoration, glass as decoration, side-stripe borders, emoji as icons, eyebrow labels above headings, all-caps
 labels, hero-metric templates, identical icon-heading-text card grids, modals for tasks that don't need protected
 focus, raw colours in components, a dark theme that is the light palette inverted.
