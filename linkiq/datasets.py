@@ -22,12 +22,13 @@ import io
 import os
 import re
 import time
+import unicodedata
 from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
 from psycopg import sql as S
 
-from .auth import require
+from .auth import Denied, require
 from .query import is_sqlite, lite_select, lite_source
 from .workspaces import PII
 
@@ -42,6 +43,7 @@ MAX_ROWS = int(os.environ.get("LINKIQ_DATASET_MAX_ROWS", "200000"))
 PREVIEW_ROWS = int(os.environ.get("LINKIQ_DATASET_PREVIEW_ROWS", "50000"))
 MASK_BATCH = 256
 TIMEOUT_MS = int(os.environ.get("LINKIQ_DATASET_TIMEOUT_MS", "60000"))
+MAX_COLUMNS = 1000  # Postgres allows 1600 per table
 MAX_CSV_BYTES = int(os.environ.get("LINKIQ_DATASET_MAX_CSV_BYTES", str(20 * 1024 * 1024)))
 READER = "linkiq_dataset_reader"
 NAME = re.compile(r"^[A-Za-z][A-Za-z0-9 _-]{1,39}$")
@@ -575,7 +577,8 @@ class Datasets:
                 return "text"
             if all(re.fullmatch(r"[-+]?\d{1,18}", v) for v in vals):
                 return "bigint"
-            if all(re.fullmatch(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?", v.replace(",", "")) for v in vals):
+            # commas only as thousands separators: a European "3,5" stays text, never 35
+            if all(re.fullmatch(r"[-+]?((\d{1,3}(,\d{3})+|\d+)\.?\d*|\.\d+)([eE][-+]?\d+)?", v) for v in vals):
                 return "numeric"
             if all(v.lower() in {"true", "false", "yes", "no", "t", "f"} for v in vals):
                 return "boolean"
@@ -590,25 +593,34 @@ class Datasets:
     def _parse_csv(self, text):
         """(header, rows, column names, column types) of a CSV text."""
         require(len(text.encode()) <= MAX_CSV_BYTES, 413, "too_large", f"CSV files up to {MAX_CSV_BYTES // (1024 * 1024)} MB.")
+        text = text.replace("\x00", "")  # Postgres text can't hold NUL
         sample = text[:4096]
         try:
             dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
         except csv.Error:
             dialect = csv.excel
-        reader = list(csv.reader(io.StringIO(text), dialect))
-        require(len(reader) >= 2, 422, "empty_csv", "The CSV needs a header row and at least one data row.")
-        header, rows = reader[0], [r for r in reader[1:] if any(c.strip() for c in r)]
+        try:
+            reader = list(csv.reader(io.StringIO(text), dialect))
+        except csv.Error as exc:
+            raise Denied(422, "invalid_file", f"That file can't be read as CSV ({exc}). Check for an unclosed quote.") from None
+        header, rows = (reader[0] if reader else []), [r for r in reader[1:] if any(c.strip() for c in r)]
+        require(header and rows, 422, "empty_csv", "The CSV needs a header row and at least one data row.")
         require(len(rows) <= MAX_ROWS, 413, "too_large", f"CSV files up to {MAX_ROWS:,} rows.")
+        width = max(i + 1 for r in rows for i, c in enumerate(r) if c.strip()) if rows else 0
+        header = header + [""] * max(0, width - len(header))  # cells past the header get a column, never dropped
+        require(len(header) <= MAX_COLUMNS, 413, "too_large", f"CSV files up to {MAX_COLUMNS} columns.")
         cols, seen = [], set()
         for i, h in enumerate(header):
-            c = re.sub(r"[^a-z0-9]+", "_", (h or f"column_{i + 1}").strip().lower()).strip("_") or f"column_{i + 1}"
+            plain = unicodedata.normalize("NFKD", h or "").encode("ascii", "ignore").decode()  # Café -> cafe
+            c = re.sub(r"[^a-z0-9]+", "_", plain.strip().lower()).strip("_")[:56] or f"column_{i + 1}"
             c = c if re.match(r"[a-z_]", c) else f"c_{c}"
+            base, n = c, 2
             while c in seen:
-                c += "_2"
+                c, n = f"{base}_{n}", n + 1
             seen.add(c)
-            cols.append(c[:60])
-        kinds = self.infer(rows)[:len(cols)] + ["text"] * max(0, len(cols) - len(self.infer(rows)))
-        return header, rows, cols, kinds
+            cols.append(c)
+        kinds = self.infer(rows)[:len(cols)]
+        return header, rows, cols, kinds + ["text"] * (len(cols) - len(kinds))
 
     def import_csv(self, name, text, key, actor, email, correlation, source: dict | None = None) -> dict:
         self.ensure()
@@ -717,10 +729,14 @@ class Datasets:
         defs = ([] if natural else [S.SQL("{} bigint GENERATED ALWAYS AS IDENTITY").format(S.Identifier(kname))]) + [
             S.SQL("{} {}").format(S.Identifier(c), S.SQL(k)) for c, k in zip(cols, kinds)]
         conn.execute(S.SQL("CREATE TABLE {} ({})").format(target, S.SQL(", ").join(defs)))
-        with conn.cursor().copy(S.SQL("COPY {} ({}) FROM STDIN").format(
-                target, S.SQL(", ").join(S.Identifier(c) for c in cols))) as copy:
-            for r in rows:
-                copy.write_row([cast(r[i] if i < len(r) else "", k) for i, k in enumerate(kinds)])
+        try:
+            with conn.cursor().copy(S.SQL("COPY {} ({}) FROM STDIN").format(
+                    target, S.SQL(", ").join(S.Identifier(c) for c in cols))) as copy:
+                for r in rows:
+                    copy.write_row([cast(r[i] if i < len(r) else "", k) for i, k in enumerate(kinds)])
+        except psycopg.errors.DataError as exc:  # e.g. 2024-02-30 in a date column; the caller's transaction rolls back
+            raise Denied(422, "bad_value", f"A value doesn't fit its column ({str(exc).splitlines()[0][:160]}). "
+                                           "Fix it in the file and import again.") from None
         try:
             conn.execute(S.SQL("ALTER TABLE {} ADD PRIMARY KEY ({})").format(target, S.Identifier(kname)))
         except (psycopg.errors.UniqueViolation, psycopg.errors.NotNullViolation):

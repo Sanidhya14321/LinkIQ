@@ -45,6 +45,7 @@ MAX_BYTES = 2 * 1024 * 1024
 MAX_ROWS = 1000
 MAX_COLUMNS = 50
 TIMEOUT = httpx.Timeout(20.0, connect=5.0)
+DEADLINE = 60.0  # seconds for a whole answer
 PROTOCOL = "2025-06-18"
 HEADER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
 RESERVED_HEADERS = {"host", "content-length", "content-type", "accept", "connection", "transfer-encoding", "mcp-session-id",
@@ -62,12 +63,19 @@ def http_hosts() -> set[str]:
     return {h.strip().lower().rstrip(".") for h in os.environ.get("LINKIQ_SYSTEMS_HTTP_HOSTS", "").split(",") if h.strip()}
 
 
+NAT64 = ipaddress.ip_network("64:ff9b::/96")
+# Cloud metadata services outside link-local space (Alibaba; AWS over IPv6): never called, even inside a network.
+METADATA = {ipaddress.ip_address("100.100.100.200"), ipaddress.ip_address("fd00:ec2::254")}
+
+
 def _addresses(host: str, port: int) -> set:
     infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
     out = set()
     for info in infos:
         a = ipaddress.ip_address(info[4][0].split("%")[0])
-        out.add(a.ipv4_mapped if a.version == 6 and a.ipv4_mapped else a)
+        if a.version == 6:  # an IPv4 address inside IPv6 (mapped, 6to4, NAT64) is judged as that IPv4 address
+            a = a.ipv4_mapped or a.sixtofour or (ipaddress.IPv4Address(int(a) & 0xFFFFFFFF) if a in NAT64 else a)
+        out.add(a)
     return out
 
 
@@ -83,9 +91,9 @@ def check_url(url: str) -> str:
     except (socket.gaierror, UnicodeError, ValueError):
         raise Denied(422, "unreachable", f"Couldn't find {parts.hostname}.") from None
     require(addrs, 422, "unreachable", f"Couldn't find {parts.hostname}.")
-    require(not any(a.is_link_local or a.is_multicast or a.is_unspecified or a.is_reserved for a in addrs), 422,
+    require(not any(a.is_link_local or a.is_multicast or a.is_unspecified or a.is_reserved or a in METADATA for a in addrs), 422,
             "blocked_address", f"{parts.hostname} points at a link-local or reserved address, which LinkIQ never calls.")
-    internal = any(a.is_private or a.is_loopback for a in addrs)
+    internal = any(not a.is_global for a in addrs)  # private, loopback, shared (100.64/10) and other non-public ranges
     require(not internal or private_allowed(), 422, "private_address",
             f"{parts.hostname} is a private or local address. LinkIQ calls these only when it runs inside your network "
             "(set LINKIQ_SYSTEMS_PRIVATE=1).")
@@ -153,7 +161,7 @@ class Reply:
     def json(self):
         try:
             return json.loads(self.body)
-        except ValueError:
+        except (ValueError, RecursionError):
             raise Denied(502, "bad_reply", "The system didn't answer with JSON.") from None
 
 
@@ -164,9 +172,11 @@ class Http:
         self.client = httpx.Client(timeout=TIMEOUT, follow_redirects=False, transport=transport,
                                    headers={"User-Agent": "LinkIQ (+https://github.com/Sanidhya14321/LinkIQ)"})
 
-    def request(self, method: str, url: str, limit: int = MAX_BYTES, redirect: bool = False, **kw) -> Reply:
-        """`redirect=True` hands a 3xx reply back so the caller can check the next address itself (file URLs, F28)."""
+    def request(self, method: str, url: str, limit: int = MAX_BYTES, redirect: bool = False, raw: bool = False, **kw) -> Reply:
+        """`redirect=True` hands a 3xx reply back so the caller can check the next address itself (file URLs, F28);
+        `raw=True` hands back every status for the caller to explain."""
         check_url(url)
+        deadline = time.monotonic() + DEADLINE  # the read timeout is per chunk: a slow drip could last forever
         try:
             with self.client.stream(method, url, **kw) as r:
                 body = bytearray()
@@ -174,10 +184,12 @@ class Http:
                     body += chunk
                     if len(body) > limit:
                         raise Denied(502, "too_large", f"The answer is larger than {limit // (1024 * 1024)} MB.")
+                    if time.monotonic() > deadline:
+                        raise Denied(504, "too_slow", f"The answer took longer than {DEADLINE:g} seconds.")
                 reply = Reply(r.status_code, r.headers, bytes(body))
         except httpx.HTTPError as exc:
             raise Denied(502, "system_unreachable", f"Couldn't reach the system ({type(exc).__name__}).") from None
-        if redirect and 300 <= reply.status < 400 and reply.headers.get("location"):
+        if raw or (redirect and 300 <= reply.status < 400 and reply.headers.get("location")):
             return reply
         if 300 <= reply.status < 400:
             raise Denied(502, "redirect", "The system answered with a redirect. LinkIQ doesn't follow redirects: use the final URL.")
@@ -198,7 +210,7 @@ def _sse_messages(text: str) -> list[dict]:
         elif not line.strip() and data:
             try:
                 out.append(json.loads("\n".join(data)))
-            except ValueError:
+            except (ValueError, RecursionError):
                 pass
             data = []
     return out
@@ -234,8 +246,11 @@ class MCPClient:
         answer = next((m for m in found if isinstance(m, dict) and m.get("id") == msg["id"]), None)
         require(answer is not None, 502, "bad_reply", f"The MCP server sent no answer to {method}.")
         if "error" in answer:
-            raise Denied(502, "system_error", f"The MCP server refused {method}: {str(answer['error'].get('message'))[:200]}")
-        return answer.get("result") or {}
+            err = answer["error"]
+            raise Denied(502, "system_error", f"The MCP server refused {method}: {str(err.get('message') if isinstance(err, dict) else err)[:200]}")
+        result = answer.get("result") or {}
+        require(isinstance(result, dict), 502, "bad_reply", f"The MCP server's answer to {method} isn't an object.")
+        return result
 
     def open(self) -> dict:
         res = self._send("initialize", {"protocolVersion": PROTOCOL, "capabilities": {},
@@ -903,6 +918,7 @@ def graphql_data(reply, field: str):
     """The field's data, or Denied with the service's own error message."""
     require(isinstance(reply, dict), 502, "bad_reply", "The GraphQL service didn't answer with JSON.")
     errors = reply.get("errors") or []
+    errors = errors if isinstance(errors, list) else [errors]
     data = reply["data"].get(field) if isinstance(reply.get("data"), dict) else None
     if errors and data is None:
         msg = "; ".join(str(e.get("message") if isinstance(e, dict) else e) for e in errors[:3])
@@ -1005,13 +1021,13 @@ def mcp_content(result: dict):
     if len(texts) == 1:
         try:
             return json.loads(texts[0])
-        except ValueError:
+        except (ValueError, RecursionError):
             return texts[0]
     parsed = []
     for t in texts:
         try:
             parsed.append(json.loads(t))
-        except ValueError:
+        except (ValueError, RecursionError):
             parsed.append(t)
     return parsed if parsed else None
 
@@ -1086,8 +1102,8 @@ def check_arguments(tool: dict, args) -> list[str]:
     try:
         validator = jsonschema.Draft202012Validator(tool.get("input_schema") or {"type": "object"})
         return [f"{'.'.join(map(str, e.path)) or 'input'}: {e.message}"[:200] for e in validator.iter_errors(args)][:5]
-    except jsonschema.SchemaError:
-        return []  # the system's own schema is broken: the system will judge the call
+    except Exception:  # noqa: BLE001 - a broken schema (or a $ref LinkIQ won't fetch): the system will judge the call
+        return []
 
 
 def public(tool: dict) -> dict:
@@ -1106,6 +1122,13 @@ class Systems:
 
     # --- connecting ----------------------------------------------------------------------------------------------
     def _discover(self, kind: str, url: str, auth: dict, base_url: str | None, schema: str | None = None) -> dict:
+        try:
+            return self._read_tools(kind, url, auth, base_url, schema)
+        except (AttributeError, TypeError, KeyError, IndexError, ValueError, RecursionError) as exc:  # a malformed tool list or spec
+            raise Denied(422, "invalid_spec", f"The {KINDS[kind]} described its tools in a shape LinkIQ can't read "
+                                              f"({type(exc).__name__}).") from None
+
+    def _read_tools(self, kind: str, url: str, auth: dict, base_url: str | None, schema: str | None = None) -> dict:
         headers = auth_headers(auth)
         if kind == "mcp":
             client = MCPClient(self.http, url, headers)
@@ -1114,13 +1137,13 @@ class Systems:
             client.close()
             tools = []
             for t in raw:
-                notes = t.get("annotations") or {}
+                notes = t.get("annotations") if isinstance(t.get("annotations"), dict) else {}
                 tools.append({"name": str(t["name"])[:128], "fn": _fn_name(str(t["name"])),
                               "title": str(notes.get("title") or t.get("title") or t["name"])[:120],
                               "description": str(t.get("description") or "")[:600],
                               "input_schema": t.get("inputSchema") if isinstance(t.get("inputSchema"), dict) else {"type": "object"},
                               "read_only": notes.get("readOnlyHint") is True})
-            server = info.get("serverInfo") or {}
+            server = info.get("serverInfo") if isinstance(info.get("serverInfo"), dict) else {}
             return {"tools": tools, "base": None, "server": f"{server.get('name', 'MCP server')} {server.get('version', '')}".strip(),
                     "protocol": info.get("protocolVersion")}
         if kind == "graphql":
