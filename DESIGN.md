@@ -78,7 +78,7 @@ Ratios are used where they set a real relationship, not as decoration.
 
 Buttons (primary, secondary, ghost, danger; sizes sm/md/lg), inputs, selects, segmented control, theme switch, tabs,
 table, status pill, redaction mark, toast, dialog, skeleton, empty state, KPI facts, line chart, horizontal bar chart,
-outcome donut and card pager. Every interactive component has hover, focus (2px ring, offset 2px), active, disabled and
+outcome donut and pager. Every interactive component has hover, focus (2px ring, offset 2px), active, disabled and
 loading states, in both themes. Charts are live DOM/SVG, not images: every one has a summary and a data-table fallback.
 
 The shared layout and chart styles live in `web/refine.css`. The dashboard, navigation and responsive adjustments
@@ -89,8 +89,8 @@ The activity view displays daily counts from the same source and scope as Analyt
 
 - **Tables** (`tableHtml` in `web/ui.js`): every result table sorts by clicking a header (numbers start biggest-first,
   text A–Z, a third click restores the source order; empty cells always sort last; `aria-sort` on the header). Over 10
-  rows it pages on the client (10 / 25 / 50 / 100 per page, "1–25 of 340", first / previous / next / last). Results
-  are capped at 1,000 rows by `query.py`, so paging locally is instant and the DOM holds one page.
+  rows it pages on the client with the one pager (below). Results are capped at 1,000 rows by `query.py`, so paging
+  locally is instant and the DOM holds one page.
 - **Evidence** (SQL, tool calls, MCP config, invite links) sits in a code block with a copy button.
 - **Finding things:** the Data page filters tables and columns as you type and outlines matching columns; Activity
   filters by text and outcome. Counts say "x of y".
@@ -110,12 +110,37 @@ primitives give Quality a self-test outcome view and Models latency/cost compari
 - **Answer charts** are conservative: a date/year series becomes a line chart, and a categorical result with at most 24
   categories becomes a ranked bar chart (at most 10 shown). One-row results, large high-cardinality results and ambiguous
   numeric columns get no chart. The paged result table remains the source of truth.
-- **Pagination** is for every long repeated collection: result tables page at 10 / 25 / 50 / 100 rows; table cards, system
-  tools and saved tools page at 12 / 24 / 48 per page with the same range and first/previous/next/last conventions.
-  Filters reset to the first page and keep all matching cards in the DOM.
+- **Pagination** is for every repeated collection that can pass 10 items; see "Page conventions".
 - **Containment** is part of the component contract: grid tracks use `minmax(0, …)`, text can break anywhere it needs to,
   tables and wide charts scroll inside their own region, dialogs and tab strips stay within the viewport, and `html` /
   `body` use `overflow-x: clip`. The page itself never scrolls sideways at 320px, 390px, 820px, 1024px or desktop widths.
+
+## Page conventions
+
+The signed-in workspace follows these on every page; `web/workspace.css` ("Conventions") holds the rules, so a page
+gets them by using the shared classes, never inline `style=`.
+
+- **One pager.** `pagerHtml` in `web/ui.js` is the only pager: "1–10 of 57", a "Per page" select (10 / 25 / 50, and
+  100 for result tables), previous and next as icon buttons with "Page 2 of 6" between them. It renders nothing for 10
+  items or fewer, stays on one line on a phone, and keeps focus on the button that was pressed. `tableHtml` uses it for
+  tables; `listPager(selector, {unit, filter})` for lists of cards or rows already in the DOM (tables on the Data page,
+  tools, saved tools, suggestions, search hits, approvals, notes); Conversations draws it itself. Typing in a filter
+  resets to page 1. Every table, list and log uses it: members, tokens, keys, audit and decision logs, datasets, watches.
+- **Scrolling.** Each page has one vertical scroll: the window. Only three things scroll inside themselves: a table
+  that is wider than the page (sideways only, never a fixed height), a code or SQL block, and the dialog body. Wrappers
+  that clip (`.tablewrap`) are `position: relative`, so even visually hidden labels inside them can't widen the page.
+  A page that reloads after an action keeps its content and scroll position until the new data arrives (`loading()`
+  shows a skeleton only on first arrival). The chat follows the newest answer only when you were already at the end.
+- **Sections, not boxes.** A page is a column of sections divided by a hairline, each with a `.cardhead`: the heading
+  and its actions on one baseline, the description under it. No cards inside cards, no shadows on page content.
+- **Action rows.** Secondary actions first, the primary last (rightmost); one gap and one control height. In tables
+  the buttons sit in a right-aligned `actions` column (`actionsCell`, or a column with key `actions`). Dialog actions
+  stay pinned at the bottom of the dialog, primary on the right. Text buttons carry no icon; icons are for icon-only
+  buttons, which have an `aria-label`.
+- **Forms.** Inputs, selects and buttons in a row share the 34px height and align to the bottom of their labels;
+  widths come from `.grow` or the `w6`–`w12` classes.
+- **Quiet states.** Counts in the navigation and tabs are plain numbers. Pills mean a state (Waiting, Active, Models
+  off), nothing else. Empty states are one plain sentence, left-aligned, with at most one next step.
 
 ## Information architecture
 
@@ -158,7 +183,7 @@ delete; **Watch this** on a saved tool opens the setup dialog.
 "Better" is only provable when it is measured, and most of what makes an interface good is bounded: zero
 accessibility violations can't improve, a page Back already reaches can't be reached faster. So instead of a
 multiplier, LinkIQ keeps a **floor**: every check below must pass. `tests/ux_audit.cjs` measures it in Chrome across
-16 screens × 2 themes (32 axe-core scans, WCAG 2.1 A/AA plus best practice).
+17 screens × 2 themes (34 axe-core scans, WCAG 2.1 A/AA plus best practice).
 
 | Check | Before | Floor (now) |
 |---|---|---|
@@ -169,18 +194,18 @@ multiplier, LinkIQ keeps a **floor**: every check below must pass. `tests/ux_aud
 | A link like `#/models` opens that page | no | yes |
 | Tab title names the page | no | yes |
 | Skip link | no | yes |
-| 1,000-row result: rows in the DOM | 1,000 (4,151 nodes) | 25 (137 nodes) |
-| 1,000-row result: sortable, paged, says "1–25 of 1,000" | no | yes |
+| 1,000-row result: rows in the DOM | 1,000 (4,151 nodes) | 10 (73 nodes) |
+| 1,000-row result: sortable, paged, says "1–10 of 1,000" | no | yes |
 | Dialog keeps Tab inside, is named, returns focus | no | yes |
 | Native browser dialogs for rename and delete | 2 | 0 |
 | Data page: find a table or column by name | scroll 12 cards | filter, 2 shown for "invoice" |
 | Copy the SQL behind an answer | select by hand | one button |
 | Phone (390px): height above the page content | 597px | 146px |
 | Phone (390px): page scrolls sideways | yes | no |
-| Layout scan, 16 views × 3 widths | — | 0 issues in 48 scans |
+| Layout scan (`make ux-scan`), 18 views × 3 widths × 2 themes: overflow, squeezed columns, cut-off text, nested vertical scroll | 82 of 108 views | 0 issues in 108 scans |
 | Analytics and answer-chart axe scans, both themes | — | 0 violations |
 
-Where a ratio means something it is large (40× fewer table rows in the DOM, 30× fewer nodes, 4× less chrome above
+Where a ratio means something it is large (100× fewer table rows in the DOM, 57× fewer nodes, 4× less chrome above
 the content on a phone). Elsewhere the right measure is pass/fail, and the floor is that nothing fails.
 
 ## Motion
