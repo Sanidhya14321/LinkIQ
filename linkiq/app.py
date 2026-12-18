@@ -38,6 +38,7 @@ from .mcp_tools import McpTools
 from .query import FILE_ENGINES
 from .service import Service
 from .sie import FEATURE, SIE, SPENT
+from .slack import Slack
 from .store import Store
 from .watches import Watches
 from .whatsapp import WhatsApp
@@ -63,6 +64,8 @@ files = connectors.Files(STATE)
 http = connectors.Http()
 whatsapp = WhatsApp(store, auth, service)  # F33: off unless the LINKIQ_WA_* variables are set
 service.approvals.notify = whatsapp.tell  # F35: a WhatsApp asker hears the owner's decision there
+slack = Slack(store, auth, service)  # F39: off unless LINKIQ_SLACK_SIGNING_SECRET and LINKIQ_SLACK_BOT_TOKEN are set
+service.approvals.notify_slack = slack.tell
 watches = Watches(store, auth, service, whatsapp)  # F34
 
 
@@ -1176,6 +1179,26 @@ def watch_resume(wid: str, w: Who = Depends(who)):
 def watch_delete(wid: str, w: Who = Depends(who)):
     watches.delete(w, wid)
     return {"ok": True}
+
+
+# --- Slack (F39) ---------------------------------------------------------------------------------------------------------
+@app.post("/api/slack/events")
+async def slack_events(request: Request):
+    """Async only to read the raw body (the signature covers its exact bytes); the work runs in the thread pool."""
+    raw = await request.body()
+    h = request.headers
+    return await run_in_threadpool(slack.receive, raw, h.get("x-slack-request-timestamp", ""), h.get("x-slack-signature", ""))
+
+
+@app.get("/api/slack")
+def slack_links(w: Who = Depends(who)):
+    return {"links": slack.links(w)}
+
+
+@app.post("/api/slack/code")
+def slack_code(w: Who = Depends(who)):
+    """A one-time code (10 minutes): DM "link <code>" to the LinkIQ Slack app to bind your Slack account to you."""
+    return slack.new_code(w)
 
 
 # --- status and the web app ----------------------------------------------------------------------------------------------

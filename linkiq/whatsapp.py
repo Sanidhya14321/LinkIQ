@@ -79,22 +79,112 @@ def render(out: dict) -> tuple[str, list[dict]]:
     return out.get("message") or "I couldn't answer that. Try asking in LinkIQ.", []
 
 
-class WhatsApp:
+class Channel:
+    """What every chat channel shares (F33 WhatsApp, F39 Slack): a one-time code binds a channel identity to a person,
+    who then asks read-only as themselves; asked-back options are numbered; a data-changing tool call goes to the F35
+    approval inbox. A subclass names its tables, words and how it sends."""
+    NAME, LABEL, FEATURE, TABLE, COL, NOUN = "whatsapp", "WhatsApp", "WhatsApp (F33)", "wa", "phone", "number"
+    HELP = HELP
+
+    def __init__(self, store, auth, service):
+        self.store, self.auth, self.service = store, auth, service
+        self.limiter = Limiter(limit=5)  # wrong link codes per identity in 15 minutes
+        # shortcut: pending numbered options live in memory (lost on restart: the person asks again); fine for one process
+        self.pending: dict[str, dict] = {}
+
+    def _on(self) -> None:
+        require(self.enabled, 404, "not_found", "Not found.")
+
+    def _first_time(self, mid: str) -> bool:
+        with self.store.tx() as db:
+            return db.execute(f"INSERT OR IGNORE INTO {self.TABLE}_seen VALUES (?,?)", (mid[:200], time.time())).rowcount == 1
+
+    # --- linking ---------------------------------------------------------------------------------------------
+    def new_code(self, who) -> dict:
+        self._on()
+        require(who.via == "session", 403, "session_only", f"Create {self.LABEL} codes from the web app.")
+        code = "".join(secrets.choice(ALPHABET) for _ in range(8))
+        with self.store.tx() as db:  # one live code per person: a new one replaces the last
+            db.execute(f"INSERT INTO {self.TABLE}_codes VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET hash=excluded.hash,"
+                       " expires=excluded.expires", (_digest(code), who.id, time.time() + CODE_TTL))
+        self.store.audit(None, who.id, f"{self.NAME}.code")
+        return {"code": code, "expires_in": CODE_TTL}
+
+    def links(self, who) -> list[dict]:
+        self._on()
+        return [{self.COL: "…" + r["k"][-4:], "created": r["created"]} for r in self.store.all(
+            f"SELECT {self.COL} AS k, created FROM {self.TABLE}_links WHERE user_id=? ORDER BY created", (who.id,))]
+
+    def _link(self, key: str, code: str) -> str:
+        if self.limiter.blocked(key):
+            return "Too many wrong codes. Try again in 15 minutes."
+        with self.store.tx() as db:
+            row = db.execute(f"SELECT user_id FROM {self.TABLE}_codes WHERE hash=? AND expires>?",
+                             (_digest(code), time.time())).fetchone()
+            if row:
+                db.execute(f"DELETE FROM {self.TABLE}_codes WHERE user_id=?", (row["user_id"],))  # one use only
+                db.execute(f"INSERT INTO {self.TABLE}_links VALUES (?,?,?) ON CONFLICT({self.COL}) DO UPDATE SET"
+                           " user_id=excluded.user_id, created=excluded.created", (key, row["user_id"], time.time()))
+        if not row:
+            self.limiter.fail(key)
+            return "That code isn't valid or has expired. Create a new one in LinkIQ."
+        self.store.audit(None, row["user_id"], f"{self.NAME}.link", **{self.COL: "…" + key[-4:]})
+        return f"Linked. Ask me anything about your LinkIQ sources. Send unlink to disconnect this {self.NOUN}."
+
+    # --- a message ------------------------------------------------------------------------------------------
+    def _answer(self, key: str, text: str, can_link: bool = True) -> str:
+        """The reply to one text from `key`: link, unlink, a numbered pick, or a question asked as the linked person."""
+        from .sie import FEATURE
+        FEATURE.set(self.FEATURE)  # a background thread: bill its SIE calls to this feature
+        if m := re.fullmatch(r"link\s+([A-Za-z0-9]{4,16})", text, re.I):
+            if can_link:
+                return self._link(key, m.group(1))
+            with self.store.tx() as db:  # seen by everyone in the channel: void it
+                db.execute(f"DELETE FROM {self.TABLE}_codes WHERE hash=?", (_digest(m.group(1)),))
+            return "Link codes only work in a direct message. That code is now void: create a new one and DM it to me."
+        link = self.store.one(f"SELECT user_id FROM {self.TABLE}_links WHERE {self.COL}=?", (key,))
+        who = self.auth.who_user(link["user_id"], self.NAME) if link else None
+        if who is None:
+            return self.HELP
+        if text.lower() == "unlink":
+            with self.store.tx() as db:
+                db.execute(f"DELETE FROM {self.TABLE}_links WHERE {self.COL}=?", (key,))
+            self.pending.pop(key, None)
+            self.store.audit(None, who.id, f"{self.NAME}.unlink", **{self.COL: "…" + key[-4:]})
+            return f"Unlinked. This {self.NOUN} can't ask LinkIQ any more."
+        pending = self.pending.pop(key, None)
+        if pending and text.isdigit() and 1 <= int(text) <= len(pending["options"]):
+            o = pending["options"][int(text) - 1]
+            if "plan" in o:
+                out = self.service.ask(who, o["workspace"], pending["question"], pending.get("conversation"), choice=o["plan"])
+            else:
+                out = self.service.ask_all(who, pending["question"], workspace=o["workspace"])
+        else:
+            out = self.service.ask_all(who, text)
+        tool = out.get("tool") or {}
+        if out.get("kind") == "confirm" and tool.get("read_only") is False:  # F35: a change goes to the owner's inbox
+            try:
+                out = self.service.approvals.request(who, out["workspace"], tool["name"], out.get("arguments"),
+                                                     out.get("question") or text)
+            except Denied:  # inputs missing or not shared: the person checks them in the app
+                pass
+        reply, options = render(out)
+        if options:
+            self.pending[key] = {"question": out.get("question") or text, "options": options,
+                                 "conversation": out.get("conversation")}
+        return reply
+
+
+class WhatsApp(Channel):
     def __init__(self, store, auth, service, env=None):
         env = os.environ if env is None else env
         self.verify_token, self.secret = env.get("LINKIQ_WA_VERIFY_TOKEN", ""), env.get("LINKIQ_WA_APP_SECRET", "")
         self.token, self.phone_id = env.get("LINKIQ_WA_TOKEN", ""), env.get("LINKIQ_WA_PHONE_ID", "")
-        self.store, self.auth, self.service = store, auth, service
-        self.limiter = Limiter(limit=5)  # wrong link codes per number in 15 minutes
-        # shortcut: pending numbered options live in memory (lost on restart: the person asks again); fine for one process
-        self.pending: dict[str, dict] = {}
+        super().__init__(store, auth, service)
 
     @property
     def enabled(self) -> bool:
         return all((self.verify_token, self.secret, self.token, self.phone_id))
-
-    def _on(self) -> None:
-        require(self.enabled, 404, "not_found", "Not found.")
 
     # --- Meta's webhook ----------------------------------------------------------------------------------------
     def verify(self, mode: str, token: str, challenge: str) -> str:
@@ -127,42 +217,6 @@ class WhatsApp:
                         self.handle(sender, msg)
         return {"ok": True}
 
-    def _first_time(self, mid: str) -> bool:
-        with self.store.tx() as db:
-            return db.execute("INSERT OR IGNORE INTO wa_seen VALUES (?,?)", (mid[:200], time.time())).rowcount == 1
-
-    # --- linking ---------------------------------------------------------------------------------------------
-    def new_code(self, who) -> dict:
-        self._on()
-        require(who.via == "session", 403, "session_only", "Create WhatsApp codes from the web app.")
-        code = "".join(secrets.choice(ALPHABET) for _ in range(8))
-        with self.store.tx() as db:  # one live code per person: a new one replaces the last
-            db.execute("INSERT INTO wa_codes VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET hash=excluded.hash,"
-                       " expires=excluded.expires", (_digest(code), who.id, time.time() + CODE_TTL))
-        self.store.audit(None, who.id, "whatsapp.code")
-        return {"code": code, "expires_in": CODE_TTL}
-
-    def links(self, who) -> list[dict]:
-        self._on()
-        return [{"phone": "…" + r["phone"][-4:], "created": r["created"]}
-                for r in self.store.all("SELECT phone, created FROM wa_links WHERE user_id=? ORDER BY created", (who.id,))]
-
-    def _link(self, phone: str, code: str) -> str:
-        if self.limiter.blocked(phone):
-            return "Too many wrong codes. Try again in 15 minutes."
-        with self.store.tx() as db:
-            row = db.execute("SELECT user_id FROM wa_codes WHERE hash=? AND expires>?", (_digest(code), time.time())).fetchone()
-            if row:
-                db.execute("DELETE FROM wa_codes WHERE user_id=?", (row["user_id"],))  # one use only
-                db.execute("INSERT INTO wa_links VALUES (?,?,?) ON CONFLICT(phone) DO UPDATE SET user_id=excluded.user_id,"
-                           " created=excluded.created", (phone, row["user_id"], time.time()))
-        if not row:
-            self.limiter.fail(phone)
-            return "That code isn't valid or has expired. Create a new one in LinkIQ."
-        self.store.audit(None, row["user_id"], "whatsapp.link", phone="…" + phone[-4:])
-        return "Linked. Ask me anything about your LinkIQ sources. Send unlink to disconnect this number."
-
-    # --- a message ------------------------------------------------------------------------------------------
     def handle(self, phone: str, msg: dict) -> None:
         try:
             reply = self._reply(phone, msg)
@@ -174,44 +228,9 @@ class WhatsApp:
         self.send(phone, clip(reply))
 
     def _reply(self, phone: str, msg: dict) -> str:
-        from .sie import FEATURE
-        FEATURE.set("WhatsApp (F33)")  # a background thread: bill its SIE calls to this feature
         if msg.get("type") != "text":
             return TEXT_ONLY
-        text = ((msg.get("text") or {}).get("body") or "").strip()
-        if m := re.fullmatch(r"link\s+([A-Za-z0-9]{4,16})", text, re.I):
-            return self._link(phone, m.group(1))
-        link = self.store.one("SELECT user_id FROM wa_links WHERE phone=?", (phone,))
-        who = self.auth.who_user(link["user_id"], "whatsapp") if link else None
-        if who is None:
-            return HELP
-        if text.lower() == "unlink":
-            with self.store.tx() as db:
-                db.execute("DELETE FROM wa_links WHERE phone=?", (phone,))
-            self.pending.pop(phone, None)
-            self.store.audit(None, who.id, "whatsapp.unlink", phone="…" + phone[-4:])
-            return "Unlinked. This number can't ask LinkIQ any more."
-        pending = self.pending.pop(phone, None)
-        if pending and text.isdigit() and 1 <= int(text) <= len(pending["options"]):
-            o = pending["options"][int(text) - 1]
-            if "plan" in o:
-                out = self.service.ask(who, o["workspace"], pending["question"], pending.get("conversation"), choice=o["plan"])
-            else:
-                out = self.service.ask_all(who, pending["question"], workspace=o["workspace"])
-        else:
-            out = self.service.ask_all(who, text)
-        tool = out.get("tool") or {}
-        if out.get("kind") == "confirm" and tool.get("read_only") is False:  # F35: a change goes to the owner's inbox
-            try:
-                out = self.service.approvals.request(who, out["workspace"], tool["name"], out.get("arguments"),
-                                                     out.get("question") or text)
-            except Denied:  # inputs missing or not shared: the person checks them in the app
-                pass
-        reply, options = render(out)
-        if options:
-            self.pending[phone] = {"question": out.get("question") or text, "options": options,
-                                   "conversation": out.get("conversation")}
-        return reply
+        return self._answer(phone, ((msg.get("text") or {}).get("body") or "").strip())
 
     def tell(self, user_id: str, text: str) -> None:
         """F35: tell a person on every number linked to them (an approval decided); sent in the background."""

@@ -392,6 +392,27 @@ create a WhatsApp code and send `link <code>` to the business number within 10 m
 with a number to pick an option; send `unlink` to disconnect. Replies always answer a message you sent, so they fall
 inside WhatsApp's 24-hour customer-service window and need no templates.
 
+### Slack (F39)
+
+People can ask from Slack, in a direct message to the LinkIQ app or by @mentioning it in a channel, and get the same
+answers as in the app (row rules, personal columns and masking apply; a linked Slack account is read-only). Replies go
+in a thread as plain text, with `&`, `<` and `>` escaped so data can't ping `@channel` or post links. It is off until
+both variables are set:
+
+| Variable | What |
+|---|---|
+| `LINKIQ_SLACK_SIGNING_SECRET` | The Slack app's Signing Secret (Basic Information): checks `X-Slack-Signature` on every event and refuses timestamps more than five minutes off |
+| `LINKIQ_SLACK_BOT_TOKEN` | The bot token (`xoxb-…`, OAuth & Permissions) replies are posted with; never logged |
+
+In the Slack app (https://api.slack.com/apps): add the bot scopes `app_mentions:read`, `im:history` and `chat:write`;
+under App Home allow messages in the Messages tab; under Event Subscriptions set the request URL to
+`https://<your host>/api/slack/events` (LinkIQ answers Slack's `url_verification` challenge) and subscribe to the bot
+events `app_mention` and `message.im`; install the app to the workspace. Then, in LinkIQ, open **Use in Claude /
+Cursor**, create a Slack code and send `link <code>` to the app in a DM within 10 minutes (a code posted in a channel is
+voided). Reply with a number to pick an option; send `unlink` to disconnect. A tool call that would change data goes to
+the owner's **Approvals** page, and you hear the decision in a DM. Plain DMs and mentions work on every Slack plan;
+Slack's agent surfaces (app threads, status, suggested prompts) are not used.
+
 ## Oracle deployment
 
 Pull requests run lint, unit tests and a browser journey with disposable data. On the public demo host,

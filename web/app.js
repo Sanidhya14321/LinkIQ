@@ -2048,7 +2048,7 @@ async function viewModels() {
 async function viewAI() {
   const fresh = ticket();
   $("#view").innerHTML = `${head("Use LinkIQ from Claude or Cursor", "A personal read-only token connects Claude or Cursor to exactly what you can see.")}<div class="card">${skeleton()}</div>`;
-  const [toks, wa] = await Promise.all([guard(() => api("GET", "/api/tokens")), api("GET", "/api/whatsapp").catch(() => null)]);
+  const [toks, wa, sk] = await Promise.all([guard(() => api("GET", "/api/tokens")), api("GET", "/api/whatsapp").catch(() => null), api("GET", "/api/slack").catch(() => null)]);
   if (!toks) { if (fresh()) loadError("Use LinkIQ from Claude or Cursor", "Your tokens couldn't be read.", viewAI); return; }
   if (!fresh()) return;
   const cfg = tok => JSON.stringify({mcpServers: {linkiq: {command: "/ABSOLUTE/PATH/TO/LinkIQ/.venv/bin/python", args: ["-m", "linkiq.mcp_server"],
@@ -2061,10 +2061,17 @@ async function viewAI() {
     <div class="card flush"><div class="cardhead"><h2>Your tokens</h2></div>${toks.length ? `<table><tbody>${toks.map(t => `<tr><td>${icon("key-round", 14)} ${esc(t.label)}</td><td class="small muted">created ${when(t.created)}</td><td style="text-align:right"><button class="small ghost danger" data-rv="${t.id}">Revoke</button></td></tr>`).join("")}</tbody></table>` : `<p class="muted small cardpad">None yet.</p>`}</div>
     ${wa ? `<div class="card"><h2>Ask from WhatsApp</h2><p class="small">Create a one-time code (valid 10 minutes) and send <code>link CODE</code> to LinkIQ's WhatsApp number. The number can then ask what you can see, read-only. Send <code>unlink</code> to disconnect it.</p>
       <p class="small muted">${wa.links.length ? `Linked: ${wa.links.map(l => esc(l.phone)).join(", ")}` : "No number linked yet."}</p>
-      <div id="wacode"></div><div class="actions"><button id="wamk">${icon("message-square", 14)}Create a WhatsApp code</button></div></div>` : ""}`;
+      <div id="wacode"></div><div class="actions"><button id="wamk">${icon("message-square", 14)}Create a WhatsApp code</button></div></div>` : ""}
+    ${sk ? `<div class="card"><h2>Ask from Slack</h2><p class="small">Create a one-time code (valid 10 minutes) and send <code>link CODE</code> to the LinkIQ app in a Slack direct message. Your Slack account can then ask what you can see, read-only, in DMs or by mentioning the app; answers come in a thread. Send <code>unlink</code> to disconnect it.</p>
+      <p class="small muted">${sk.links.length ? `Linked: ${sk.links.map(l => esc(l.user)).join(", ")}` : "No Slack account linked yet."}</p>
+      <div id="skcode"></div><div class="actions"><button id="skmk">${icon("message-square", 14)}Create a Slack code</button></div></div>` : ""}`;
   if ($("#wamk")) $("#wamk").onclick = () => guard(async () => {
     const r = await api("POST", "/api/whatsapp/code");
     $("#wacode").innerHTML = `<div class="okbox">Send this from WhatsApp within 10 minutes: <code>link ${esc(r.code)}</code></div>`;
+  });
+  if ($("#skmk")) $("#skmk").onclick = () => guard(async () => {
+    const r = await api("POST", "/api/slack/code");
+    $("#skcode").innerHTML = `<div class="okbox">Send this to the LinkIQ app in a Slack DM within 10 minutes: <code>link ${esc(r.code)}</code></div>`;
   });
   $("#mk").onclick = () => guard(async () => {
     const r = await api("POST", "/api/tokens", {label: "MCP client"});

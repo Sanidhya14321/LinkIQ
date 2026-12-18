@@ -175,7 +175,7 @@ class Auth:
         return self._who(row)
 
     def who_user(self, uid: str, via: str) -> Who | None:
-        """A person reached by another channel (F33: a linked WhatsApp number): read-only, like a personal token."""
+        """A person reached by another channel (a linked WhatsApp number, F33; a Slack account, F39): read-only, like a token."""
         row = self.store.one("SELECT ? AS kind, id, email, name FROM users WHERE id=?", (via, uid))
         return self._who(row) if row else None
 
