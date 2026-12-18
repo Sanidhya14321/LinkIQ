@@ -21,7 +21,7 @@ import time
 import uuid
 from pathlib import Path
 
-from fastapi import Body, Depends, FastAPI, Request
+from fastapi import Body, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -38,6 +38,7 @@ from .query import FILE_ENGINES
 from .service import Service
 from .sie import FEATURE, SIE, SPENT
 from .store import Store
+from .whatsapp import WhatsApp
 from .workspaces import Workspaces
 
 log = logging.getLogger("linkiq")
@@ -58,6 +59,7 @@ if (_alliance_config := load_config()) is not None:  # F25: LINKIQ_ALLIANCE_CONF
     log.info("alliance config applied: %s", apply_config(store, _alliance_config))
 files = connectors.Files(STATE)
 http = connectors.Http()
+whatsapp = WhatsApp(store, auth, service)  # F33: off unless the LINKIQ_WA_* variables are set
 
 app = FastAPI(title="LinkIQ", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
@@ -1088,6 +1090,31 @@ def add_partner_domain(alliance: str, data: dict = JSON, w: Who = Depends(who)):
 def remove_partner_domain(alliance: str, domain: str, w: Who = Depends(who)):
     alliances.remove_domain(w, alliance, domain)
     return {"ok": True}
+
+
+# --- WhatsApp (F33) ------------------------------------------------------------------------------------------------------
+@app.get("/api/whatsapp/webhook")
+def whatsapp_verify(mode: str = Query("", alias="hub.mode"), token: str = Query("", alias="hub.verify_token"),
+                    challenge: str = Query("", alias="hub.challenge")):
+    return PlainTextResponse(whatsapp.verify(mode, token, challenge))
+
+
+@app.post("/api/whatsapp/webhook")
+async def whatsapp_webhook(request: Request):
+    """Async only to read the raw body (the signature covers its exact bytes); the work runs in the thread pool."""
+    raw = await request.body()
+    return await run_in_threadpool(whatsapp.receive, raw, request.headers.get("x-hub-signature-256", ""))
+
+
+@app.get("/api/whatsapp")
+def whatsapp_links(w: Who = Depends(who)):
+    return {"links": whatsapp.links(w)}
+
+
+@app.post("/api/whatsapp/code")
+def whatsapp_code(w: Who = Depends(who)):
+    """A one-time code (10 minutes): send "link <code>" from WhatsApp to bind that number to you."""
+    return whatsapp.new_code(w)
 
 
 # --- status and the web app ----------------------------------------------------------------------------------------------
