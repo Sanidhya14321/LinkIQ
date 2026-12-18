@@ -63,7 +63,7 @@ def env(tmp_path, monkeypatch):
         return {"rows": copy.deepcopy(state["rows"]), "columns": list(state["columns"]), "origins": compiled.origins}
 
     monkeypatch.setattr(wt, "run", fake_run)
-    monkeypatch.setattr(wt.httpx, "post", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network in tests")))
+    monkeypatch.setattr(watches.http.client, "send", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network in tests")))
     return store, watches, ws, state, owner, ana, bot
 
 
@@ -210,7 +210,7 @@ def test_webhook_urls_to_internal_addresses_are_refused(env, monkeypatch):
     with store.tx() as db:
         db.execute("UPDATE watches SET webhook='https://127.0.0.1/hook' WHERE id=?", (made["id"],))
     state["rows"] = [{"n": 50}]
-    watches.tick(time.time() + DAY + 1)  # httpx.post raises if called
+    watches.tick(time.time() + DAY + 1)  # sending raises if called
     assert "Webhook not called" in _get(watches, owner, made["id"])["runs"][0]["message"]
 
 
