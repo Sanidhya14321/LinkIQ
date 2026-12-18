@@ -19,6 +19,7 @@ Every call has a timeout and a fallback, and is timed (Models page).
 """
 from __future__ import annotations
 
+import base64
 import contextvars
 import json
 import logging
@@ -45,6 +46,7 @@ LOCAL_MODELS = {
     "types": "knowledgator/gliclass-modern-large-v3.0",
     "llm": "Qwen/Qwen3.5-4B",
     "guard": "",  # no guard model on the local generation server by default: rules only (LINKIQ_GUARD_MODEL to add one)
+    "speech": "openai/whisper-large-v3-turbo",  # F42 voice notes; only if the local server offers it, else "please type"
 }
 # SIE Cloud (api.superlinked.com) offers a different catalogue; each was probed with a 1-item call (make check-cloud).
 CLOUD_MODELS = {
@@ -59,11 +61,12 @@ CLOUD_MODELS = {
     "types": "knowledgator/gliclass-instruct-large-v1.0",
     "llm": "Qwen/Qwen3.5-4B",
     "guard": "Qwen/Qwen3Guard-Gen-4B",                   # question guardrail: jailbreaks, violence, illegal acts...
+    "speech": "openai/whisper-large-v3-turbo",           # F42: voice notes (OGG/Opus probed via /v1/extract)
 }
 ENV = {"embed": "LINKIQ_EMBED_MODEL", "sparse": "LINKIQ_SPARSE_MODEL", "multilingual": "LINKIQ_MULTILINGUAL_MODEL",
        "rerank": "LINKIQ_RERANK_MODEL", "entities": "LINKIQ_NER_MODEL", "pii": "LINKIQ_PII_MODEL",
        "slots": "LINKIQ_SLOTS_MODEL", "classify": "LINKIQ_CLASSIFY_MODEL", "types": "LINKIQ_TYPES_MODEL", "llm": "LINKIQ_LLM",
-       "guard": "LINKIQ_GUARD_MODEL"}
+       "guard": "LINKIQ_GUARD_MODEL", "speech": "LINKIQ_SPEECH_MODEL"}
 
 
 def default_models(cloud: bool) -> dict:
@@ -78,7 +81,8 @@ EMBED, RERANK, NER, CLASSIFY, LLM = (MODELS[k] for k in ("embed", "rerank", "ent
 ROLES = {"guard": "Guardrail on questions (jailbreaks, harmful requests)", "embed": "Routing, value/column matching, search (dense)", "sparse": "Search by exact words (sparse)",
          "multilingual": "Questions in other languages", "rerank": "Reranking", "entities": "Entities in questions",
          "pii": "Personal data detection and masking", "slots": "Question slots (structured extraction)",
-         "classify": "Intent guard (fast)", "types": "Column types and text labels (zero-shot)", "llm": "Plans and insights (generation)"}
+         "classify": "Intent guard (fast)", "types": "Column types and text labels (zero-shot)", "llm": "Plans and insights (generation)",
+         "speech": "Voice questions (speech to text)"}
 PERSONAL_LABELS = ["email", "phone number", "person", "street address", "credit card number", "iban", "passport number",
                    "ip address", "date of birth"]
 
@@ -422,6 +426,20 @@ class SIE:
                 self._structured_off = time.time() + 3600
             raise
         return out["items"][0]
+
+    def transcribe(self, audio: bytes, fmt: str = "ogg") -> dict:
+        """F42: speech to text through extract (JSON, so the same retries, billing and key handling as every call).
+        SIE returns no confidence or detected language (probed 2026-12-18): callers judge the text themselves."""
+        started = time.perf_counter()
+        model = self.models["speech"]
+        out = self._post(self.url, f"/v1/extract/{model}", {"items": [{"id": "a", "audio": {
+            "data": base64.b64encode(audio).decode(), "format": fmt}}]}, "transcribe", timeout=120)
+        item = out["items"][0]
+        if item.get("error"):
+            raise ValueError(f"transcription failed: {str(item['error'])[:200]}")
+        data = item.get("data") or {}
+        return {"text": (data.get("text") or "").strip(), "duration_ms": data.get("duration_ms"), "model": model,
+                "ms": round((time.perf_counter() - started) * 1000)}
 
     def _chat(self, messages: list[dict], max_tokens: int, tools: list | None = None) -> dict | None:
         if not self.gen_ready():

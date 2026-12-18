@@ -539,7 +539,7 @@ against a live Meta app.
   the app: the message goes through ask everything (`Service.ask_all`) as that person, so routing, the guard, row
   rules, personal columns and masking all apply. Answers come back as plain text (a few rows, cut under WhatsApp's
   4,096 characters, pointing to the app for the rest). A question asked back becomes numbered options; replying with a
-  number picks one. Pictures, voice notes and other non-text messages get a polite "text only" reply.
+  number picks one. Pictures and other non-text messages get a polite "text only" reply; voice notes are F42.
 - **Linking:** in the app (**Use in Claude / Cursor**), a signed-in person creates a one-time code (10 minutes, only
   its SHA-256 stored); sending `link <code>` from WhatsApp binds that number to them. Until then a number gets only the
   instruction. `unlink` removes the binding. A linked number is read-only, like a personal token.
@@ -700,6 +700,33 @@ unchanged on the shared `Channel` code. Not yet tried against a live Slack app.
   Microsoft Teams on the same `Channel`.
 - **Prove:** `tests/test_slack.py`.
 
+### F42. Voice questions on WhatsApp
+**Status:** done (2026-12-18): `tests/test_whatsapp.py` (19 new tests, no network; Meta's media API and SIE stubbed): a
+voice note from a linked number is echoed ("I heard: …") and then answered through ask everything as that member, the
+token sent only to the Graph API and Meta's media host, the download capped at 1 MB; an unlinked number gets the
+instruction and nothing is downloaded or transcribed; too large (by Meta's metadata or as it arrives), not `audio/ogg`,
+not an Ogg file, a media URL off `*.fbsbx.com` and a malformed media id are refused before transcription; an empty,
+silent ("Thank you.") or noise ("¡Gracias!") transcript and a non-English one without a confident translation get
+"please type"; SIE down or over budget gets "voice needs the speech model" without a download; the token, the
+`Bearer` header and the words never reach the logs; `SIE.transcribe` sends base64 audio through extract. Live on SIE Cloud
+(2026-12-18): a `say`-made OGG/Opus clip "How many listings are there in Porto?" came back exact (whisper, ~0.6-1.6 s,
+12 credits for 2.4 s), 3 s of silence came back "Thank you." and noise "¡Gracias!" (both caught). Not yet tried against
+a live Meta app.
+- **What:** a WhatsApp voice note (`type: audio`, OGG/Opus) from a linked number is fetched from Meta (`GET
+  /<media id>` gives type, size and a URL valid 5 minutes on `lookaside.fbsbx.com`; then `GET` that URL with the token),
+  transcribed by `openai/whisper-large-v3-turbo` (role `speech`, `LINKIQ_SPEECH_MODEL`) through `POST
+  /v1/extract/<model>` with `{"audio": {"data": <base64>, "format": "ogg"}}`, echoed back, and asked exactly like a typed
+  question (guard, routing, row rules, personal columns, masking, approvals). Only the transcript goes into the
+  conversation; the audio is never stored. SIE calls are billed to "WhatsApp voice (F42)" and the person's F37 budget.
+- **Rules:** SIE returns no confidence score and no detected language (`language` is `unknown`/`null`), so the transcript is
+  judged by rule: empty, no letters, or one of Whisper's silence phrases asks the person to type; a transcript that isn't
+  English must get a translation from F13's translator first, else the person is asked to type. Downloads go through
+  `systems.Http` (address checks, pinned IP, no redirects, size cap, 60 s deadline); the media URL must be https on
+  `*.fbsbx.com`, and the bytes must start with `OggS`. `nvidia/parakeet-tdt-0.6b-v3` was probed too: cheaper (4 credits)
+  but heard "Porpo" for "Porto" and took 26 s cold, so it isn't the default. A number heard wrong still gives a wrong
+  question; the echo shows the person what was asked.
+- **Prove:** `tests/test_whatsapp.py`.
+
 ---
 
 ## Order and rough size
@@ -745,5 +772,6 @@ unchanged on the shared `Channel` code. Not yet tried against a live Slack app.
 | F37 | Budgets with a safe fallback | S | none (falls back to the SIE-off path) |
 | F38 | Decision records and OpenTelemetry export | S-M | none (records the models called) |
 | F39 | Ask from Slack | M | all (through ask everything) |
+| F42 | Voice questions on WhatsApp | S | extract (Whisper) + all (through ask everything) |
 
 For a hackathon demo, the highest-impact order is F1 → F4 → F2 → F5 → F9 → F7 → F12.

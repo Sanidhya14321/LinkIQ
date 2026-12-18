@@ -184,3 +184,154 @@ def test_routes_are_off_by_default(tmp_path, monkeypatch):
     r = c.get("/api/whatsapp/webhook", params={"hub.mode": "subscribe", "hub.verify_token": "vt", "hub.challenge": "99"})
     assert (r.status_code, r.text) == (200, "99")
     assert c.post("/api/whatsapp/webhook", content=b"{}", headers={"x-hub-signature-256": "sha256=00"}).status_code == 403
+
+
+# --- F42: voice notes (Meta media and SIE stubbed) ------------------------------------------------------------------
+OGG = b"OggS" + b"\0" * 200
+
+
+class FakeSIE:
+    def __init__(self, text="How many listings are there in Porto?", up=True):
+        self.text, self.up, self.audio = text, up, []
+
+    def ready(self):
+        return self.up
+
+    def gen_ready(self):
+        return False  # no translator: a non-English transcript can't be confirmed
+
+    def safe(self, fn, *a, default=None, **kw):
+        return fn(*a, **kw) if self.up else default
+
+    def transcribe(self, audio, fmt):
+        self.audio.append((audio, fmt))
+        return {"text": self.text, "duration_ms": 2422, "model": "openai/whisper-large-v3-turbo", "ms": 900}
+
+
+class FakeHttp:
+    def __init__(self, mime="audio/ogg; codecs=opus", size=204, url="https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1", body=OGG):
+        self.meta = {"url": url, "mime_type": mime, "file_size": size, "id": "1908647269898587"}
+        self.body, self.calls = body, []
+
+    def request(self, method, url, limit, headers=None, params=None):
+        from linkiq.systems import Reply
+        self.calls.append((url, headers, limit))
+        if url.startswith(wa.GRAPH):
+            return Reply(200, {}, json.dumps(self.meta).encode())
+        if len(self.body) > limit:
+            raise Denied(502, "too_large", "big")
+        return Reply(200, {"content-type": "audio/ogg"}, self.body)
+
+
+def voice(sender=PHONE, media="1908647269898587"):
+    _n[0] += 1
+    return {"from": sender, "id": f"wamid.v{_n[0]}", "type": "audio",
+            "audio": {"id": media, "mime_type": "audio/ogg; codecs=opus", "voice": True}}
+
+
+@pytest.fixture
+def venv(env):
+    store, bot, svc, ana, sent = env
+    svc.sie, bot.http = FakeSIE(), FakeHttp()
+    post(bot, text(f"link {bot.new_code(ana)['code']}"))
+    sent.clear()
+    return store, bot, svc, ana, sent
+
+
+def test_voice_from_a_linked_number_is_echoed_then_answered(venv):
+    _, bot, svc, ana, sent = venv
+    post(bot, voice())
+    assert sent[0] == (PHONE, "I heard: “How many listings are there in Porto?”")
+    assert sent[1][1] == "Stays: host = A*** B***" and len(sent) == 2
+    kind, who, question, _ = svc.calls[-1]
+    assert (kind, question, who.id, who.via) == ("ask_all", "How many listings are there in Porto?", ana.id, "whatsapp")
+    assert svc.sie.audio == [(OGG, "ogg")]
+    (meta_url, h1, _), (media_url, h2, limit) = bot.http.calls
+    assert meta_url == f"{wa.GRAPH}/1908647269898587" and media_url.startswith("https://lookaside.fbsbx.com/")
+    assert h1 == h2 == {"Authorization": "Bearer tok"} and limit == wa.MAX_AUDIO
+
+
+def test_voice_from_an_unlinked_number_downloads_nothing(venv):
+    _, bot, svc, _, sent = venv
+    post(bot, voice(sender="351910000009"))
+    assert sent == [("351910000009", wa.HELP)] and bot.http.calls == [] and svc.sie.audio == []
+
+
+@pytest.mark.parametrize("http,reply", [
+    (FakeHttp(size=wa.MAX_AUDIO + 1), wa.TOO_LONG),                      # too big by Meta's metadata
+    (FakeHttp(size=10, body=OGG * 6000), wa.TOO_LONG),                    # too big as it arrives
+    (FakeHttp(mime="audio/mpeg"), wa.TEXT_ONLY),                          # not a voice note
+    (FakeHttp(body=b"<html>not audio</html>"), wa.TEXT_ONLY),             # not an Ogg file
+    (FakeHttp(url="https://evil.example/fbsbx.com/x"), wa.CANT),          # the token goes to Meta's media host only
+    (FakeHttp(url="https://lookaside.fbsbx.com.evil.example/x"), wa.CANT),
+])
+def test_bad_media_is_refused_and_never_transcribed(venv, http, reply):
+    _, bot, svc, _, sent = venv
+    bot.http = http
+    post(bot, voice())
+    assert sent == [(PHONE, reply)] and svc.sie.audio == [] and svc.calls == []
+    assert all(u.startswith((wa.GRAPH, "https://lookaside.fbsbx.com/")) for u, *_ in http.calls)
+
+
+def test_bad_media_id_is_refused_before_any_request(venv):
+    _, bot, _, _, sent = venv
+    post(bot, voice(media="../me?fields=x"))
+    assert sent == [(PHONE, wa.CANT)] and bot.http.calls == []
+
+
+@pytest.mark.parametrize("heard", ["", "  ", " Thank you.", "¡Gracias!", "...", "12"])
+def test_silence_noise_or_empty_asks_to_type(venv, heard):
+    _, bot, svc, _, sent = venv
+    svc.sie.text = heard
+    post(bot, voice())
+    assert sent == [(PHONE, wa.UNCLEAR)] and svc.calls == []
+
+
+def test_non_english_without_a_confident_translation_asks_to_type(venv):
+    _, bot, svc, _, sent = venv
+    svc.sie.text = "Quantos alojamentos existem no Porto?"
+    post(bot, voice())
+    assert sent == [(PHONE, wa.UNCLEAR)] and svc.calls == []
+
+
+def test_sie_down_or_over_budget_asks_to_type(venv):
+    _, bot, svc, _, sent = venv
+    svc.sie.up = False
+    post(bot, voice())
+    assert sent == [(PHONE, wa.VOICE_OFF)] and bot.http.calls == [] and svc.calls == []
+
+
+def test_the_token_never_reaches_the_logs(venv, caplog):
+    import logging
+    _, bot, svc, _, sent = venv
+    caplog.set_level(logging.DEBUG)
+    post(bot, voice())
+    bot.http = FakeHttp(url="https://evil.example/x")
+    post(bot, voice())
+
+    def boom(*a, **k):
+        raise RuntimeError("down")
+    bot.http.request = boom
+    post(bot, voice())
+    assert "tok" not in caplog.text and "Bearer" not in caplog.text
+    assert "transcribed" in caplog.text and "Porto" not in caplog.text  # the model and timing, never the words
+
+
+def test_transcribe_sends_the_audio_through_extract(monkeypatch):
+    import base64
+
+    from linkiq.sie import SIE
+    s = SIE(url="http://sie.test", api_key="")
+    seen = {}
+
+    def fake_post(base, path, body, kind, timeout=60.0):
+        seen.update(path=path, body=body, kind=kind)
+        return {"items": [{"id": "a", "data": {"text": " Hello. ", "language": None, "duration_ms": 1000}}]}
+    monkeypatch.setattr(s, "_post", fake_post)
+    out = s.transcribe(b"OggS..", "ogg")
+    assert out["text"] == "Hello." and out["model"] == "openai/whisper-large-v3-turbo"
+    assert seen["path"] == "/v1/extract/openai/whisper-large-v3-turbo" and seen["kind"] == "transcribe"
+    assert seen["body"]["items"][0]["audio"] == {"data": base64.b64encode(b"OggS..").decode(), "format": "ogg"}
+    monkeypatch.setattr(s, "_post", lambda *a, **k: {"items": [{"id": "a", "error": {"code": "INVALID_INPUT"}, "data": {}}]})
+    with pytest.raises(ValueError):
+        s.transcribe(b"x")
