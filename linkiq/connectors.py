@@ -9,6 +9,10 @@
     each), is a read-only database workspace: plans compile in query.py with a SQLite or DuckDB dialect. LinkIQ stores
     the file itself and never opens a path a person typed. A new version can be uploaded in place (refresh).
 
+A PDF or page image (PNG, JPEG) is read by Docling on SIE (F41): each table it finds becomes a dataset table through
+the same import (`<file>_<n>`), the original is kept under `files/` for refresh and never served, and a document with no
+table, or no document model to read it, is refused rather than imported in part.
+
 Every URL is fetched through `systems.Http`: `check_url` before each request and again before each redirect hop
 (at most 5), never a credential in the URL, size-capped.
 """
@@ -30,7 +34,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from .auth import Denied, require
-from .guard import strip_controls
+from .guard import screen, strip_controls
 from .systems import Http, display_url
 
 MAX_FILE_BYTES = int(os.environ.get("LINKIQ_FILE_MAX_BYTES", str(20 * 1024 * 1024)))
@@ -47,6 +51,12 @@ DUCKDB_MAGIC = b"DUCK"  # bytes 8-12 of a DuckDB file
 PARQUET_MAGIC = b"PAR1"  # first and last 4 bytes of a Parquet file
 MAX_PARQUET_FILES = 20
 MAX_SHEETS = 20
+DOC_FORMATS = ("pdf", "png", "jpeg")  # F41
+DOC_MAGIC = {"pdf": b"%PDF-", "png": b"\x89PNG\r\n\x1a\n", "jpeg": b"\xff\xd8\xff"}
+MAX_DOC_PAGES = int(os.environ.get("LINKIQ_DOC_MAX_PAGES", "20"))
+MAX_DOC_TABLES = 50
+NO_DOC_MODEL = ("Reading documents needs the document model (Docling on SIE), and it isn't answering or today's budget "
+                "is used up. Nothing was imported; try again later.")
 
 
 # --- reading files ------------------------------------------------------------------------------------------------
@@ -62,8 +72,9 @@ def sheets_url(url: str) -> str | None:
 
 
 def detect(data: bytes, hint: str = "") -> str:
-    """csv | xlsx | json | sqlite | duckdb | parquet, from the bytes first and the file name or content type second."""
-    found = db_kind(data)
+    """csv | xlsx | json | sqlite | duckdb | parquet | pdf | png | jpeg, from the bytes first and the file name or
+    content type second."""
+    found = db_kind(data) or doc_kind(data)
     if found:
         return found
     if data[:4] == b"PK\x03\x04":
@@ -283,6 +294,81 @@ def fetch(http: Http, url: str, limit: int) -> tuple[str, str, bytes]:
     raise Denied(502, "redirect", "The file URL redirects too many times.")
 
 
+# --- documents (F41): PDF, PNG, JPEG -> tables, read by Docling on SIE -------------------------------------------------
+def doc_kind(data: bytes) -> str | None:
+    """pdf | png | jpeg from a file's first bytes, else None."""
+    return next((k for k, magic in DOC_MAGIC.items() if data.startswith(magic)), None)
+
+
+def doc_format(data: bytes, fmt: str | None, hint: str = "") -> str | None:
+    """pdf | png | jpeg when the bytes are one, else None. A file whose format or name says one kind and whose bytes
+    say another is refused, never guessed."""
+    found = doc_kind(data)
+    ext = re.search(r"\.(pdf|png|jpe?g)$", str(hint or "").strip().lower())
+    claimed = fmt or ({"jpg": "jpeg"}.get(ext.group(1), ext.group(1)) if ext else None)
+    if claimed and (found or claimed in DOC_FORMATS) and claimed != found:
+        raise Denied(422, "wrong_file_type", f"That file is marked as {claimed.upper()}, but its contents are "
+                     f"{found.upper() if found else 'not a PDF, PNG or JPEG'}. Nothing was imported.")
+    return found
+
+
+def pdf_pages(data: bytes) -> int:
+    """Pages a PDF declares (`/Type /Page` objects). shortcut: pages inside compressed object streams aren't seen (0),
+    so the page count Docling reports is checked again after reading; parse the page tree if that ever costs too much."""
+    return len(re.findall(rb"/Type\s*/Page(?![A-Za-z])", data))
+
+
+def read_document(sie, data: bytes, fmt: str, trace: list) -> tuple[list[dict], str, list[dict]]:
+    """(tables, model, guard flags) of a PDF or page image. Tables are {"page", "index", "header", "rows"}, cells as
+    text (numbers are typed later by the CSV import's rules). A PDF with no embedded text (a scan) and every image are
+    read with Docling's OCR profile. Refused: too many pages, no document model, no table."""
+    require(fmt in DOC_FORMATS, 422, "invalid_format", "Import a PDF, PNG or JPEG document.")
+    require(len(data) <= MAX_FILE_BYTES, 413, "too_large", f"Files up to {MAX_FILE_BYTES // (1024 * 1024)} MB.")
+    declared = pdf_pages(data) if fmt == "pdf" else 1
+    require(declared <= MAX_DOC_PAGES, 413, "too_many_pages",
+            f"Documents up to {MAX_DOC_PAGES} pages ({declared} found). Import the pages that hold the tables.")
+    model = sie.models.get("document") or ""
+    require(model, 503, "document_model", NO_DOC_MODEL)
+    started = time.perf_counter()
+    ocr = fmt != "pdf"
+    out = sie.safe(sie.document, data, fmt, ocr)
+    if isinstance(out, dict) and not ocr and not str(out.get("markdown") or "").strip():  # no embedded text: a scan
+        ocr = True
+        out = sie.safe(sie.document, data, fmt, True)
+    doc = out.get("document") if isinstance(out, dict) else None
+    require(isinstance(doc, dict), 503, "document_model", NO_DOC_MODEL)
+    used = model + (":ocr" if ocr and ":" not in model else "")
+    pages = len(doc.get("pages") or {})
+    require(pages <= MAX_DOC_PAGES, 413, "too_many_pages", f"Documents up to {MAX_DOC_PAGES} pages ({pages} found). "
+            "Import the pages that hold the tables.")
+    tables = []
+    for t in doc.get("tables") or []:
+        grid = ((t.get("data") or {}).get("grid") or []) if isinstance(t, dict) else []
+        rows = [[strip_controls(str((c or {}).get("text") or "")).strip() for c in r] for r in grid if isinstance(r, list)]
+        rows = [r for r in rows if any(r)]
+        if len(rows) < 2:  # a header and at least one row, like any import
+            continue
+        prov = (t.get("prov") or [{}])[0]
+        tables.append({"page": prov.get("page_no"), "index": len(tables) + 1, "header": rows[0], "rows": rows[1:]})
+    require(len(tables) <= MAX_DOC_TABLES, 413, "too_large", f"Documents with up to {MAX_DOC_TABLES} tables ({len(tables)} found).")
+    on = sorted({t["page"] for t in tables if t["page"]})
+    trace.append({"step": "document", "how": f"{used} (SIE)", "ms": round((time.perf_counter() - started) * 1000),
+                  "result": f"{len(tables)} table{'s' * (len(tables) != 1)} on {pages} page{'s' * (pages != 1)}"
+                            + (f" (page {', '.join(map(str, on))})" if on else "")})
+    require(tables, 422, "no_tables", f"No table was found in that document ({pages} page{'s' * (pages != 1)} read by "
+            f"{used}). Only tables become data, so nothing was imported.")
+    flags = []
+    for t in tables:  # F36: extracted text is untrusted; marked here, and kept from models by every later screen
+        _, found = screen(sie, [dict(zip(t["header"], r)) for r in t["rows"]], trace, use_model=False)
+        flags += [{"table": t["index"], "page": t["page"], **f} for f in found]
+    trace.append({"step": "screen", "how": "rules (F36)", "result": f"{len(flags)} extracted cell{'s' * (len(flags) != 1)} flagged"})
+    return tables, used, flags
+
+
+def table_csv(table: dict) -> str:
+    return _csv(table["header"], table["rows"])
+
+
 # --- database files: SQLite, DuckDB, Parquet --------------------------------------------------------------------------
 def db_kind(data: bytes) -> str | None:
     """sqlite | duckdb | parquet from a file's first bytes, else None."""
@@ -416,6 +502,24 @@ class Files:
                 f.unlink(missing_ok=True)
             work.rmdir()
         return url, facts | {"parquet": names}
+
+    def document(self, name: str) -> Path:
+        """F41: where a stored original document lives. Only names LinkIQ made (`<hex>.<format>`) resolve."""
+        path = self.dir / str(name)
+        require(re.fullmatch(r"[0-9a-f]{32}\.(pdf|png|jpeg)", str(name)) and path.resolve().parent == self.dir, 403,
+                "invalid_file", "That isn't a file LinkIQ stored.")
+        return path
+
+    def store_document(self, data: bytes, fmt: str, name: str | None = None) -> str:
+        """F41: keep the original document (for refresh; never served). `name`: an existing stored one to overwrite."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.dir, 0o700)
+        path = self.document(name or f"{uuid.uuid4().hex}.{fmt}")
+        tmp = self.dir / f".{uuid.uuid4().hex}.tmp"
+        tmp.write_bytes(data)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+        return path.name
 
     def remove(self, url: str) -> None:
         path = Path(re.sub(r"^(sqlite|duckdb)://", "", str(url)))
