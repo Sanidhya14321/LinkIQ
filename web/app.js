@@ -1981,6 +1981,7 @@ async function viewActivity() {
   if (!rows) { if (fresh()) loadError("Activity", "The activity log couldn't be read.", viewActivity); return; }
   if (!fresh()) return;
   const groups = S.wsInfo.role === "owner" ? await api("GET", `/api/workspaces/${S.ws}/insights`).catch(() => null) : null;
+  const chain = S.wsInfo.role === "owner" ? await api("GET", `/api/workspaces/${S.ws}/decisions/verify`).catch(() => null) : null;
   if (!fresh()) return;
   const outcomeClass = o => ({ok: "ok", answer: "ok", right: "ok", error: "bad", wrong: "bad", failed: "bad", blocked: "warn", refusal: "warn"})[o] || "";
   $("#view").innerHTML = `${head("Activity", S.wsInfo.role === "owner" ? "Everything anyone did in this workspace. Questions from Claude or Cursor say “via token”." : "What you did in this workspace.",
@@ -1992,7 +1993,12 @@ async function viewActivity() {
     <p class="small muted" style="margin-top:4px">A low answered share means people need something LinkIQ can't plan yet: share a table or save a tool.</p></div>
     <table><thead><tr><th>Group</th><th class="num">Asked</th><th class="num">Answered</th><th>Examples</th></tr></thead><tbody>
     ${groups.groups.map(g => `<tr><td>${esc(g.label)}</td><td class="num">${g.count}</td><td class="num">${g.answered}/${g.count}</td><td class="small muted">${g.examples.map(esc).join(" · ")}</td></tr>`).join("")}
-    </tbody></table></div>` : ""}<div class="card flush"><div class="cardhead row filterbar">
+    </tbody></table></div>` : ""}${chain ? `<div class="card"><div class="row filterbar">
+      <div class="grow"><h2>Decision records</h2><p class="small muted" style="margin-top:4px">${plural(chain.records, "record")} of answers, refusals, tool calls, approvals and alerts: plans, SQL and hashes, never rows.
+      <span class="pill ${chain.ok ? "ok" : "bad"}">${chain.ok ? "chain verified" : `chain broken at record ${esc(chain.broken_at)}`}</span></p></div>
+      <label class="sr-only" for="dfrom">From</label><input id="dfrom" type="date" style="width:auto">
+      <label class="sr-only" for="dto">To</label><input id="dto" type="date" style="width:auto">
+      <button id="dexp">${icon("download", 14)}Export JSONL</button></div></div>` : ""}<div class="card flush"><div class="cardhead row filterbar">
       <label class="sr-only" for="af">Filter activity</label><input id="af" type="search" class="grow" placeholder="Filter by person, action or question" autocomplete="off">
       <label class="sr-only" for="ao">Outcome</label><select id="ao" style="width:auto"><option value="">Any outcome</option>${[...new Set(rows.map(r => r.outcome))].map(o => `<option>${esc(o)}</option>`).join("")}</select>
       <span class="small muted num" id="ac" aria-live="polite"></span></div><div id="atable"></div></div>`;
@@ -2012,6 +2018,7 @@ async function viewActivity() {
   };
   $("#af").oninput = draw; $("#ao").onchange = draw; draw();
   $("#anlink").onclick = () => go("analytics");
+  $("#dexp")?.addEventListener("click", () => download(`/api/workspaces/${S.ws}/decisions/export?start=${$("#dfrom").value}&end=${$("#dto").value}`));
 }
 
 // ---------------------------------------------------------------- models, AI clients, how it works

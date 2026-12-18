@@ -637,6 +637,39 @@ wrong. Not yet run against SIE Cloud with a real cap (locally SIE charges 0 cred
   answer. Owners see today's spend against each cap. One alert per scope per day at 80% and one at 100% (audit, plus
   WhatsApp to linked owners or org admins). Caps change only from a signed-in web session by an owner (org: an admin).
 
+### F38. Decision record per answer, and OpenTelemetry export
+**Status:** done (2026-12-18): `tests/test_decisions.py` (12 tests, no network, `query.run` stubbed): an answer and a
+refusal each give exactly one record (the nested run is part of the answer) with plan, SQL, trace (step, how, ms) and
+the rows' SHA-256, never the rows; a query refused for personal data is recorded and still refused; a filter on a masked
+column is recorded as `[withheld]` without its SQL, masked rows never appear, e-mails and phone numbers in questions and
+personal argument values are replaced; a system tool call keeps argument names only where values look personal;
+approval requests (also from a token), approvals and rejections and a watch alert are recorded; the chain verifies, then
+breaks at the edited record and at the record after a deleted one; with the table gone the answer still comes back;
+export is JSONL for a date range, owner-only and session-only (a token gets `session_only`); OpenTelemetry is off by
+default, and with a stubbed sender the payload is OTLP/HTTP JSON with GenAI names and no question; a non-local endpoint
+goes through `check_url`. Not yet run against a live collector or in the live check suites.
+- **What:** every answer, refusal or ask-back, system tool call, approval decision (F35) and watch alert (F34) appends one
+  record: time, who (user id, via), workspace, question (e-mail addresses and phone numbers replaced), outcome, the plan,
+  the compiled SQL or the tool name with its argument names, the SIE models called (model, kind, ms), the trace steps,
+  withheld and masked column names, row count and a SHA-256 of the returned (already masked) rows. Recorded at the
+  choke points (`Service.ask_all` / `ask` / `run_plan` / `call_tool`, once for the outermost call; approvals; watches).
+  Records are chained per workspace (`decisions` table, migration 13: each stores the previous hash and SHA-256 over
+  prev + its canonical JSON); `decisions.verify` finds the first broken link. Owners export JSONL for a date range and see
+  "chain verified" on the Activity page (`GET /api/workspaces/{ws}/decisions/export|verify`, web app sessions only).
+- **OpenTelemetry:** off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set (`OTEL_EXPORTER_OTLP_HEADERS` for a key). Each
+  record goes out as OTLP/HTTP JSON spans (`/v1/traces`) from a background thread: a root `invoke_agent LinkIQ` span with
+  the record's hash, one span per SIE call (`gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.provider.name`) and
+  one per tool call (`gen_ai.tool.name`), following the OpenTelemetry semantic conventions v1.37.0, whose GenAI names are
+  still "Development" status and may change. Batched every 2 s, 5 s timeout, dropped on failure; no new dependency.
+  The endpoint goes through `systems.check_url` before each batch unless its host is `localhost`, `127.0.0.1` or `::1`
+  (the operator configured it).
+- **Rules:** a record never holds rows or a personal or masked value: filter values on those columns are replaced and the
+  SQL left out; argument values whose name or content looks personal are left out. Spans carry no question, plan, SQL or
+  values. Recording never breaks or delays an answer noticeably (one SQLite insert; failures are logged). Records naming
+  no single source (a guard block or "which source?" in ask everything) are chained under the empty workspace and are not
+  exported in the app. Deleting the newest records can't be detected from the chain alone: keep the last hash of an
+  export.
+
 ### F39. Ask from Slack
 **Status:** done (2026-12-18): `tests/test_slack.py` (12 tests, no network; sends captured, the service stubbed, the
 approval test on F35's fake MCP helpdesk): off without config (404, also through the route); the `url_verification`
@@ -710,6 +743,7 @@ unchanged on the shared `Channel` code. Not yet tried against a live Slack app.
 | F35 | Approval inbox | M | none |
 | F36 | Guard on what comes back from systems | S | chat (Qwen3Guard) |
 | F37 | Budgets with a safe fallback | S | none (falls back to the SIE-off path) |
+| F38 | Decision records and OpenTelemetry export | S-M | none (records the models called) |
 | F39 | Ask from Slack | M | all (through ask everything) |
 
 For a hackathon demo, the highest-impact order is F1 → F4 → F2 → F5 → F9 → F7 → F12.

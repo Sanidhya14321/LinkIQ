@@ -356,6 +356,7 @@ and uses keyword routing and rules only.
 | `LINKIQ_LLM` | `Qwen/Qwen3.5-4B` | Any Superlinked SIE generation model with tool calling |
 | `LINKIQ_SYSTEMS_HTTP_HOSTS` | (off) | Comma-separated hosts a company allows over plain `http://` (exact names; private addresses still need `LINKIQ_SYSTEMS_PRIVATE=1`) |
 | `LINKIQ_SYSTEMS_PRIVATE` | (off) | `1` lets systems live on private or loopback addresses (inside a company network; `make dev` sets it) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | (off) | F38: send each decision record as OpenTelemetry GenAI spans (OTLP/HTTP JSON, `/v1/traces`). Checked like a system URL unless it is `localhost`/`127.0.0.1`/`::1`; `OTEL_EXPORTER_OTLP_HEADERS` (`k=v,…`) adds headers |
 | `LINKIQ_SIGNUP_LIMIT` | `30` | New accounts per client address per 15 minutes (failed sign-ins: 10 per email and per address) |
 
 ### Claude / Cursor

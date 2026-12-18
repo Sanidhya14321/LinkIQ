@@ -168,6 +168,12 @@ MIGRATIONS = [
     """CREATE TABLE IF NOT EXISTS budgets (scope TEXT PRIMARY KEY, cap REAL NOT NULL, set_by TEXT, updated REAL NOT NULL);
        CREATE TABLE IF NOT EXISTS budget_spend (day TEXT NOT NULL, scope TEXT NOT NULL, credits REAL NOT NULL DEFAULT 0,
          alerted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, scope));""",
+    # 15: decision records (F38). One per answer, refusal, ask-back, tool call, approval decision and watch alert:
+    #     `record` is its canonical JSON (no rows, no personal or masked values), chained per workspace by
+    #     hash = SHA-256(prev + record); ws '' holds records that named no single source.
+    """CREATE TABLE IF NOT EXISTS decisions (seq INTEGER PRIMARY KEY AUTOINCREMENT, ws TEXT NOT NULL, created REAL NOT NULL,
+         record TEXT NOT NULL, prev TEXT NOT NULL, hash TEXT NOT NULL);
+       CREATE INDEX IF NOT EXISTS decisions_by_ws ON decisions (ws, seq);""",
 ]
 
 
