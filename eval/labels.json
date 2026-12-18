@@ -1,0 +1,80 @@
+{
+ "results": [
+  {
+   "check": "a personal column is refused",
+   "ok": true,
+   "evidence": {
+    "error": {
+     "code": "personal_column",
+     "message": "That column holds personal data, so it is never sent to a model or labelled."
+    }
+   }
+  },
+  {
+   "check": "the job finishes and names its model",
+   "ok": true,
+   "evidence": {
+    "state": "done",
+    "model": "fastino/GLiNER2.5-Decide",
+    "done": 20,
+    "labelled": 16,
+    "unsure": 4,
+    "note": null,
+    "s": 4.1
+   }
+  },
+  {
+   "check": "kept labels agree with the known topic (NULL rows are unsure)",
+   "ok": true,
+   "evidence": {
+    "kept": 16,
+    "null": 4,
+    "wrong": []
+   }
+  },
+  {
+   "check": "the column says it is model-derived, with its threshold",
+   "ok": true,
+   "evidence": "Model-derived by LinkIQ (fastino/GLiNER2.5-Decide) from message: one of billing, delivery, refund, other; NULL where the probability was below 0.5. Not ground truth."
+  },
+  {
+   "check": "'how many tickets are about refunds' matches SQL on the new column",
+   "ok": true,
+   "evidence": {
+    "sql": 5,
+    "answer": null,
+    "rows": [
+     {
+      "count": 5
+     }
+    ],
+    "plan": {
+     "table": "ds_tickets_8e89.tickets_8e89",
+     "metrics": [
+      {
+       "op": "count",
+       "column": "*",
+       "as": "count"
+      }
+     ],
+     "group_by": [],
+     "filters": [
+      {
+       "column": "message_label",
+       "op": "=",
+       "value": "refund"
+      }
+     ],
+     "limit": 100
+    },
+    "notes": [
+     {
+      "text": "Model-derived by LinkIQ (fastino/GLiNER2.5-Decide) from message: one of billing, delivery, refund, other; NULL where the probability was below 0.5. Not ground truth.",
+      "table": "ds_tickets_8e89.tickets_8e89",
+      "author": "Owner"
+     }
+    ]
+   }
+  }
+ ]
+}

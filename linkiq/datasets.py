@@ -89,6 +89,7 @@ MISSING = {"", "na", "n/a", "#n/a", "null", "none", "nan", "-", "?", "missing"}
 
 
 TEXT_DIMS = 8
+LABEL_SCHEMA = "_linkiq_labels"  # F40: staged labels, never a dataset schema
 
 
 class Datasets:
@@ -1009,6 +1010,74 @@ class Datasets:
                            {**rec["data"], "prepared": prepared, f"recipe:{out_name}": result["recipe"]},
                            expected_version=rec["version"])
         return result
+
+
+    # Column labels (F40) ---------------------------------------------------------------------------------------
+    # Labels are staged per job in `_linkiq_labels.<stage>` (outside every dataset schema, so no reload shares them)
+    # and written into the table in one transaction at the end: questions never see a half-labelled column.
+    def label_key(self, workspace, table) -> str:
+        """The table's one-column primary key (rows are matched on it). Only tables of a dataset LinkIQ built."""
+        found = self.lineage(workspace)
+        require(found and not found.get("removed"), 409, "not_a_dataset",
+                "Labels are added to datasets you built or imported. Copy a database table into a dataset first.")
+        schema, name = table.split(".", 1)
+        require(schema == found["schema"], 403, "forbidden", "That table isn't part of this dataset.")
+        with self._write() as conn:
+            keys = [r[0] for r in conn.execute(
+                "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) "
+                "WHERE i.indrelid = %s::regclass AND i.indisprimary", (f'"{schema}"."{name}"',)).fetchall()]
+            conn.rollback()
+        require(len(keys) == 1, 422, "no_key", "Labels need a table with a one-column primary key.")
+        return keys[0]
+
+    def _stage(self, conn, stage):
+        conn.execute(S.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(S.Identifier(LABEL_SCHEMA)))
+        conn.execute(S.SQL("CREATE TABLE IF NOT EXISTS {}.{} (k text PRIMARY KEY, label text, score real)").format(
+            S.Identifier(LABEL_SCHEMA), S.Identifier(stage)))
+        return S.SQL("{}.{}").format(S.Identifier(LABEL_SCHEMA), S.Identifier(stage))
+
+    def label_pending(self, table, column, key, stage, n) -> list[tuple[str, str]]:
+        """Up to n (key, text) rows not labelled yet by this job."""
+        schema, name = table.split(".", 1)
+        rel = S.SQL("{}.{}").format(S.Identifier(schema), S.Identifier(name))
+        with self._write() as conn:
+            st = self._stage(conn, stage)
+            rows = conn.execute(S.SQL(
+                "SELECT t.{k}::text, left(COALESCE(t.{c}::text, ''), 2000) FROM {rel} t WHERE NOT EXISTS "
+                "(SELECT 1 FROM {st} s WHERE s.k = t.{k}::text) ORDER BY t.{k} LIMIT {n}").format(
+                k=S.Identifier(key), c=S.Identifier(column), rel=rel, st=st, n=S.Literal(int(n)))).fetchall()
+            conn.commit()
+        return [(r[0], r[1]) for r in rows]
+
+    def label_stage(self, stage, rows: list[tuple[str, str | None, float | None]]) -> None:
+        with self._write() as conn:
+            st = self._stage(conn, stage)
+            conn.cursor().executemany(S.SQL("INSERT INTO {} (k, label, score) VALUES (%s, %s, %s) ON CONFLICT (k) DO NOTHING")
+                                      .format(st), rows)
+            conn.commit()
+
+    def label_drop(self, stage) -> None:
+        with self._write() as conn:
+            conn.execute(S.SQL("DROP TABLE IF EXISTS {}.{}").format(S.Identifier(LABEL_SCHEMA), S.Identifier(stage)))
+            conn.commit()
+
+    def label_finish(self, table, key, stage, out, score, comment) -> int:
+        """Replace `out` / `score` in the table with the staged labels (one transaction); returns rows labelled."""
+        schema, name = table.split(".", 1)
+        rel = S.SQL("{}.{}").format(S.Identifier(schema), S.Identifier(name))
+        a = S.Identifier
+        with self._write() as conn:
+            st = self._stage(conn, stage)
+            conn.execute(S.SQL("ALTER TABLE {} DROP COLUMN IF EXISTS {}, DROP COLUMN IF EXISTS {}").format(rel, a(out), a(score)))
+            conn.execute(S.SQL("ALTER TABLE {} ADD COLUMN {} text, ADD COLUMN {} real").format(rel, a(out), a(score)))
+            conn.execute(S.SQL("UPDATE {} t SET {} = s.label, {} = s.score FROM {} s WHERE t.{}::text = s.k").format(
+                rel, a(out), a(score), st, a(key)))
+            n = conn.execute(S.SQL("SELECT count({}) FROM {}").format(a(out), rel)).fetchone()[0]
+            conn.execute(S.SQL("COMMENT ON COLUMN {}.{} IS {}").format(rel, a(out), S.Literal(comment)))
+            conn.execute(S.SQL("DROP TABLE {}").format(st))
+            self._grant(conn, schema)
+            conn.commit()
+        return n
 
 
 def onehot_names(name: str, categories: list) -> tuple[list[tuple[object, str]], str]:

@@ -36,6 +36,7 @@ from .auth import Auth, Denied, Who, require
 from .budgets import Budgets
 from .datasets import Datasets, python_recipe
 from .glue import Ledger, Sources
+from .labels import Labeller
 from .mcp_tools import McpTools
 from .query import FILE_ENGINES
 from .service import Service
@@ -69,6 +70,7 @@ service.approvals.notify = whatsapp.tell  # F35: a WhatsApp asker hears the owne
 slack = Slack(store, auth, service)  # F39: off unless LINKIQ_SLACK_SIGNING_SECRET and LINKIQ_SLACK_BOT_TOKEN are set
 service.approvals.notify_slack = slack.tell
 watches = Watches(store, auth, service, whatsapp)  # F34
+labeller = Labeller(store, workspaces, datasets, sie, after=service.index.build_async)  # F40
 budgets = Budgets(store)  # F37: daily credit caps; over budget, a request's SIE calls take the SIE-off path
 budgets.notify = whatsapp.tell
 sie.budget = budgets
@@ -159,7 +161,7 @@ FEATURES = [  # route -> the feature its SIE calls are billed to (first match wi
     (r"^/api/systems$", "connect a system"), (r"^/api/(sqlite$|datasets/(file|url|sheets)$|workspaces/[^/]+/refresh$)", "files, URLs and SQLite (F28)"), (r"^/api/workspaces/[^/]+/system/", "company systems"),
     (r"^/api/workspaces/[^/]+/(columns|values)$", "column and value lookups"),
     (r"^/api/workspaces/[^/]+/suggestions$", "suggested questions"), (r"^/api/workspaces/[^/]+/insights?$", "insights"),
-    (r"^/api/workspaces/[^/]+/unlock$", "unlock tables"), (r"^/api/datasets", "datasets and ML"),
+    (r"^/api/workspaces/[^/]+/unlock$", "unlock tables"), (r"^/api/workspaces/[^/]+/labels", "column labels (F40)"), (r"^/api/datasets", "datasets and ML"),
     (r"^/api/mcp/", "MCP generated tools"), (r"^/api/models/warm$", "warm-up"),
     (r"^/api/conversations", "conversation summaries"), (r"^/api/workspaces/[^/]+/(selftest|glossary|learned)", "quality (F27)"), (r"^/api/workspaces/[^/]+/(query|tools)", "saved tools and queries"),
     (r"^/api/(org|orgs|alliances|shares|join|keys)\b", "alliances"), (r"^/api/(watches|workspaces/[^/]+/watches)", "Watches (F34)"), (r"^/api/knowledge", "knowledge base (F30)"),
@@ -972,6 +974,24 @@ def prepare(ws: str, data: dict = JSON, w: Who = Depends(who)):
     result = datasets.apply_recipe(ws, recipe, w.id, uuid.uuid4().hex)
     workspaces.refresh(ws)
     return result
+
+
+@app.get("/api/workspaces/{ws}/labels")
+def label_jobs(ws: str, w: Who = Depends(who)):
+    """F40: the label jobs of a dataset, with progress (poll while one is running)."""
+    return {"jobs": labeller.jobs(w, ws)}
+
+
+@app.post("/api/workspaces/{ws}/labels")
+def start_labels(ws: str, data: dict = JSON, w: Who = Depends(who)):
+    """F40: {table, column, labels: [name or {name, description}], threshold?}. Starts (or resumes) the job."""
+    _datasets_on()
+    return labeller.start(w, ws, data)
+
+
+@app.post("/api/workspaces/{ws}/labels/{job}/cancel")
+def cancel_labels(ws: str, job: str, w: Who = Depends(who)):
+    return labeller.cancel(w, ws, job)
 
 
 @app.get("/api/datasets/{ws}/recipe.py", response_class=PlainTextResponse)
