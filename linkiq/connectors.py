@@ -39,6 +39,7 @@ MAX_RECORDS = 200000
 # sizes a zip declares are enforced by zipfile while reading, so checking them first bounds the work.
 MAX_XLSX_UNPACKED = int(os.environ.get("LINKIQ_XLSX_MAX_UNPACKED", str(5 * MAX_FILE_BYTES)))
 FORMATS = ("csv", "xlsx", "json")
+UNCACHED = re.compile(rb"(?:</f>|<f\b[^>]*/>)\s*(?:<v\s*/>|<v>\s*</v>)?\s*</c>")  # a formula cell with no saved value
 SHEET = re.compile(r"^https://docs\.google\.com/spreadsheets/d/([A-Za-z0-9_-]{20,})")
 SQLITE_MAGIC = b"SQLite format 3\x00"
 DUCKDB_MAGIC = b"DUCK"  # bytes 8-12 of a DuckDB file
@@ -74,6 +75,13 @@ def detect(data: bytes, hint: str = "") -> str:
 
 
 def _text(data: bytes) -> str:
+    head = data[:200]
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff") or head.count(0) > len(head) // 4:  # UTF-16 (Excel's "Unicode text")
+        bom = head[:2] in (b"\xff\xfe", b"\xfe\xff")
+        try:
+            return data.decode("utf-16" if bom else "utf-16-le" if head[1::2].count(0) > head[::2].count(0) else "utf-16-be")
+        except UnicodeDecodeError:
+            raise Denied(422, "invalid_file", "That UTF-16 file is damaged. Save it as UTF-8 CSV and import that.") from None
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -111,11 +119,16 @@ def _book(data: bytes):
 
     import openpyxl
     try:
-        unpacked = sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(data)).infolist())
-    except (zipfile.BadZipFile, ValueError, OSError):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            infos = z.infolist()
+            require(sum(i.file_size for i in infos) <= MAX_XLSX_UNPACKED, 413, "too_large",
+                    f"That workbook unpacks to more than {MAX_XLSX_UNPACKED // (1024 * 1024)} MB. Save the sheet as CSV and import that.")
+            # Formulas a script wrote without values (openpyxl does) would load as empty columns.
+            require(not any(UNCACHED.search(z.read(i)) for i in infos if re.fullmatch(r"xl/worksheets/[^/]+\.xml", i.filename)),
+                    422, "formulas_unsaved", "The workbook has formulas without saved results (it was written by a script). "
+                    "Open it in Excel or Sheets, save it, and import again.")
+    except (zipfile.BadZipFile, ValueError, OSError, RuntimeError):
         raise Denied(422, "invalid_file", "That isn't an Excel workbook LinkIQ can read (BadZipFile).") from None
-    require(unpacked <= MAX_XLSX_UNPACKED, 413, "too_large",
-            f"That workbook unpacks to more than {MAX_XLSX_UNPACKED // (1024 * 1024)} MB. Save the sheet as CSV and import that.")
     try:
         return openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except Exception as exc:  # zip, XML or format errors: all mean "not a workbook we can read"
@@ -125,6 +138,8 @@ def _book(data: bytes):
 def _sheet(book, name: str, budget: int = MAX_RECORDS) -> tuple[list[str], list[list]] | None:
     """(header, rows) of one worksheet (blank rows skipped), or None without a header and a data row."""
     rows = []
+    if not hasattr(book[name], "iter_rows"):  # a chart sheet has no cells
+        return None
     for r in book[name].iter_rows(values_only=True):
         if any(v is not None and str(v).strip() for v in r):
             rows.append(list(r))
@@ -201,7 +216,7 @@ def json_csv(data: bytes) -> tuple[str, dict]:
     `parent.child` columns; lists stay JSON text."""
     try:
         doc = json.loads(_text(data))
-    except ValueError:
+    except (ValueError, RecursionError):
         raise Denied(422, "invalid_file", "That isn't valid JSON.") from None
     path = ""
     if isinstance(doc, dict):
@@ -212,7 +227,8 @@ def json_csv(data: bytes) -> tuple[str, dict]:
             "The JSON needs an array of records, like [{\"name\": ..., \"value\": ...}].")
     require(len(doc) <= MAX_RECORDS, 413, "too_large", f"JSON files up to {MAX_RECORDS:,} records.")
     rows = [_flat(x) for x in doc]
-    header = list(dict.fromkeys(k for r in rows for k in r))[:500]
+    header = list(dict.fromkeys(k for r in rows for k in r))
+    require(len(header) <= 500, 413, "too_large", f"JSON records up to 500 fields ({len(header):,} found).")
     return _csv(header, ([r.get(c) for c in header] for r in rows)), {"records": len(rows), "path": path or None}
 
 
@@ -222,7 +238,11 @@ def to_csv(data: bytes, fmt: str, sheet: str | None = None) -> tuple[str, dict]:
         return xlsx_csv(data, sheet)
     if fmt == "json":
         return json_csv(data)
-    return _text(data), {}
+    text = _text(data)
+    require(not re.match(r"\s*<(?:!doctype\s+html|html)\b", text[:200], re.I), 422, "not_a_file",
+            "That address answered with a web page, not a CSV file. Use the direct download link (or share a Google "
+            "Sheet as \"Anyone with the link\").")
+    return text, {}
 
 
 def decode(content_b64: str, limit: int) -> bytes:
@@ -239,7 +259,20 @@ def fetch(http: Http, url: str, limit: int) -> tuple[str, str, bytes]:
     is checked like the first (`check_url`: no private, link-local or metadata addresses; https unless allowed)."""
     seen = []
     for _ in range(6):
-        reply = http.request("GET", url, limit=limit, redirect=True, headers={"Accept": "*/*"})
+        try:
+            reply = http.request("GET", url, limit=limit, redirect=True, raw=True, headers={"Accept": "*/*"})
+        except Denied as exc:
+            if exc.code != "system_unreachable":
+                raise
+            raise Denied(502, "unreachable", "Couldn't download the file: the server didn't answer in time or refused "
+                                             "the connection.") from None
+        if reply.status in (401, 403):
+            raise Denied(422, "file_auth", f"The file URL needs a sign-in (HTTP {reply.status}). Use a public link "
+                                           "(or share it as \"Anyone with the link\").")
+        if reply.status in (404, 410):
+            raise Denied(422, "not_found", f"Nothing at that file URL (HTTP {reply.status}). Check the link.")
+        if reply.status >= 400 or (reply.status >= 300 and not reply.headers.get("location")):
+            raise Denied(502, "file_error", f"The file URL answered HTTP {reply.status}. Try again later or check the link.")
         if 300 <= reply.status < 400:
             seen.append(url)
             url = urljoin(url, reply.headers["location"])
