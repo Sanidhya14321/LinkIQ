@@ -90,6 +90,8 @@ CREDIT_USD = float(os.environ.get("LINKIQ_SIE_CREDIT_USD", "0.00001"))
 # running total so each response can say what it cost.
 FEATURE: contextvars.ContextVar[str] = contextvars.ContextVar("sie_feature", default="other")
 SPENT: contextvars.ContextVar[list | None] = contextvars.ContextVar("sie_spent", default=None)
+# F38: while a decision is being recorded, each SIE call appends (model, kind, start epoch, ms) here.
+CALLS: contextvars.ContextVar[list | None] = contextvars.ContextVar("sie_calls", default=None)
 
 
 def charged(r: httpx.Response, body: dict | None) -> float:
@@ -255,6 +257,8 @@ class SIE:
         credits = charged(r, data)
         model = body.get("model") if isinstance(body.get("model"), str) else path.split("/v1/", 1)[-1].split("/", 1)[-1]
         spent = SPENT.get()
+        if (calls := CALLS.get()) is not None:
+            calls.append((model, kind, time.time() - ms / 1000, round(ms)))
         with self._lock:  # one lock: concurrent self-test questions share one SPENT list
             m = self.meter[(FEATURE.get(), model)]
             m[0], m[1], m[2] = m[0] + 1, m[1] + credits, m[2] + ms

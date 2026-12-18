@@ -9,6 +9,7 @@ import time
 import uuid
 
 from .auth import Denied, Who, require
+from .decisions import recorded
 from .planner import Planner
 from .query import Policy, compile_plan, run
 from .sie import SIE
@@ -73,6 +74,7 @@ class Service:
                 result.setdefault("masked", []).append(label)
         return result
 
+    @recorded("ask_all")  # F38: one decision record per outermost call
     def ask_all(self, who: Who, question: str, conversation: str | None = None, workspace: str | None = None) -> dict:
         """F19: one question across every source the person can read. Follow-ups stay with their conversation's
         source; otherwise SIE routes, and an unclear route asks back with the candidate sources."""
@@ -136,6 +138,7 @@ class Service:
                 + " or ".join(c["label"] for c in choices) + ".", "sources": choices, "trace": [guard_step, r["trace"]],
                 "planner": "router", "interpreted": None}
 
+    @recorded("ask")  # F38: one decision record per outermost call
     def ask(self, who: Who, ws: str, question: str, conversation: str | None = None,
             choice: dict | None = None, guarded: dict | None = None) -> dict:
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
@@ -342,6 +345,7 @@ class Service:
                          tool=(out.get("tool") or {}).get("name"), rows=len(out.get("rows", [])), ms=out["ms"], via=who.via)
         return out
 
+    @recorded("tool")  # F38: one decision record per outermost call
     def call_tool(self, who: Who, ws: str, name: str, args: dict | None, question: str = "", conversation: str | None = None,
                   confirmed: bool = False) -> dict:
         """Run a system tool the person filled in or confirmed. With a question, the answer joins the conversation."""
@@ -430,6 +434,7 @@ class Service:
                                               for t in conv["turns"]]
         return "\n".join(parts), "text/markdown", f"{name}.md"
 
+    @recorded("query")  # F38: one decision record per outermost call
     def run_plan(self, who: Who, ws: str, plan: dict) -> dict:
         """Run a plan directly (saved tools, MCP `query`): the same checks as any question."""
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")

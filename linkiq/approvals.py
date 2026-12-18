@@ -9,7 +9,9 @@ import logging
 import secrets
 import time
 
+from . import decisions
 from .auth import Denied, Who, require
+from .sie import CALLS
 
 log = logging.getLogger("linkiq.approvals")
 TTL = 24 * 3600
@@ -35,6 +37,9 @@ class Approvals:
                        (aid, ws, name, tool["title"], json.dumps(args), json.dumps(said), (question or "")[:500], who.id,
                         who.via, now, now + ttl))
         self.store.audit(ws, who.id, "approval.request", tool=name, id=aid, via=who.via, inputs=sorted(args))
+        if CALLS.get() is None:  # F38: outside Service.call_tool (WhatsApp), which records it otherwise
+            decisions.record(self.store, ws, who.id, who.via, "tool", "pending", question=decisions.clean_question(question),
+                             tool=name, arguments=decisions.tool_arguments(args), approval=aid)
         return {"kind": "pending", "approval": self.get(who, aid), "workspace": ws, "workspace_label": w["label"],
                 "message": f"“{tool['title']}” may change data in {w['label']}, so the request went to its owner for "
                            "approval. You'll see the outcome on the Approvals page."}
@@ -109,6 +114,7 @@ class Approvals:
             with self.store.tx() as db:
                 db.execute("UPDATE pending_actions SET status='failed', error=? WHERE id=?", (msg[:500], aid))
             self.store.audit(r["ws"], who.id, "approval.approve", "failed", id=aid, tool=r["tool"])
+            self._decided(who, r, "failed", code=getattr(exc, "code", None))
             self._tell(r, f"Your request “{r['title']}” was approved but failed: {msg}")
             return self.get(who, aid)
         kept = {k: result[k] for k in ("columns", "capped", "withheld_columns", "masked", "call")}
@@ -116,6 +122,7 @@ class Approvals:
         with self.store.tx() as db:
             db.execute("UPDATE pending_actions SET result=? WHERE id=?", (json.dumps(kept, default=str), aid))
         self.store.audit(r["ws"], who.id, "approval.approve", id=aid, tool=r["tool"], rows=len(result["rows"]))
+        self._decided(who, r, "approved", **decisions.fields({}, result))
         self._tell(r, f"Your request “{r['title']}” was approved and ran.")
         return self.get(who, aid)
 
@@ -123,8 +130,15 @@ class Approvals:
         reason = (reason or "").strip()[:500]
         r = self._claim(who, aid, "rejected", reason or None)
         self.store.audit(r["ws"], who.id, "approval.reject", id=aid, tool=r["tool"])
+        self._decided(who, r, "rejected")
         self._tell(r, f"Your request “{r['title']}” was rejected" + (f": {reason}" if reason else "."))
         return self.get(who, aid)
+
+    def _decided(self, who: Who, r: dict, kind: str, **data) -> None:
+        """F38: the decision on the frozen call (argument names; values only where they don't look personal)."""
+        data = {"tool": r["tool"], "arguments": decisions.tool_arguments(json.loads(r["arguments"]))} | data
+        decisions.record(self.store, r["ws"], who.id, who.via, "approval", kind, approval=r["id"], asked_by=r["asked_by"],
+                         question=decisions.clean_question(r["question"]), **data)
 
     def _tell(self, r: dict, text: str) -> None:
         notify = {"whatsapp": self.notify, "slack": self.notify_slack}.get(r["via"])

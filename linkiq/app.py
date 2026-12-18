@@ -12,6 +12,7 @@ only its own request, never the server.
 from __future__ import annotations
 
 import csv
+import datetime
 import io
 import json
 import logging
@@ -29,7 +30,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
-from . import connectors
+from . import connectors, decisions
 from .alliance import BILL, Alliances, apply_config, load_config
 from .auth import Auth, Denied, Who, require
 from .budgets import Budgets
@@ -1219,6 +1220,35 @@ def budgets_set(data: dict = JSON, w: Who = Depends(who)):
     From the web app only."""
     body_of(data, "workspace", "email")
     return budgets.set(w, data)
+
+
+# --- Decision records (F38) ----------------------------------------------------------------------------------------------
+def _decision_owner(w: Who, ws: str) -> None:
+    require(w.via == "session", 403, "session_only", "Decision records are read from the LinkIQ web app.")
+    require(w.owns(ws), 403, "owner_only", "Only an owner of this source can read its decision records.")
+
+
+@app.get("/api/workspaces/{ws}/decisions/verify")
+def decisions_verify(ws: str, w: Who = Depends(who)):
+    """Owners, from the web app: whether the hash chain of this source's decision records is intact."""
+    _decision_owner(w, ws)
+    return decisions.verify(store, ws)
+
+
+@app.get("/api/workspaces/{ws}/decisions/export")
+def decisions_export(ws: str, start: str = "", end: str = "", w: Who = Depends(who)):
+    """Owners, from the web app: decision records created from `start` up to and including `end` (YYYY-MM-DD, UTC) as JSONL."""
+    _decision_owner(w, ws)
+    try:
+        lo = datetime.date.fromisoformat(start) if start else datetime.date(1970, 1, 1)
+        hi = (datetime.date.fromisoformat(end) if end else datetime.datetime.now(datetime.UTC).date()) + datetime.timedelta(days=1)
+    except ValueError:
+        raise Denied(422, "bad_date", "Give dates as YYYY-MM-DD.") from None
+    epoch = lambda d: datetime.datetime(d.year, d.month, d.day, tzinfo=datetime.UTC).timestamp()  # noqa: E731
+    body = decisions.export(store, ws, epoch(lo), epoch(hi))
+    store.audit(ws, w.id, "export.decisions", start=str(lo), end=str(hi - datetime.timedelta(days=1)), via=w.via)
+    return PlainTextResponse(body, media_type="application/x-ndjson",
+                             headers={"Content-Disposition": f'attachment; filename="decisions-{ws}-{lo}-{hi - datetime.timedelta(days=1)}.jsonl"'})
 
 
 # --- status and the web app ----------------------------------------------------------------------------------------------

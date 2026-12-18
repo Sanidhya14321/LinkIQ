@@ -16,6 +16,7 @@ import threading
 import time
 import uuid
 
+from . import decisions
 from .auth import Denied, Who, require
 from .query import compile_plan, run
 from .systems import Http, check_url
@@ -240,6 +241,9 @@ class Watches:
                      next_run=now + PERIODS[w["schedule"]], ref=new_ref, firing=firing)
         if alert:
             self.store.audit(w["ws"], w["user_id"], "watch.alert", watch=w["id"], value=value)
+            meta = (self.service.ws.get(w["ws"]) or {}).get("meta") or {}
+            decisions.record(self.store, w["ws"], w["user_id"], "watch", "alert", "alert", watch=w["id"], name=w["name"],
+                             value=value, saved_tool=w["tool"], **decisions.fields(meta, result | {"plan": json.loads(w["plan"] or "null")}))
         return "alert" if alert else "ok"
 
     def _pause(self, w: dict, label: str, now: float, reason: str) -> str:
