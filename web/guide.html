@@ -10,11 +10,27 @@
 <script src="/static/theme-init.js"></script>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/refine.css">
+<style>
+  /* Public page only: the homepage header's actions, and contents that fold away on phones instead of filling the screen. */
+  .guidetop .btn { height: 34px; }
+  .guidetop .brand { padding-inline: 0; }
+  .guidetop { padding-inline: max(var(--s-5), calc((100% - 1120px) / 2 + 24px)); }
+  @media (max-width: 860px) { .guidetop { padding-inline: 16px; } }
+  .guide { scroll-margin-top: var(--s-5); }
+  .tocfold { position: sticky; top: var(--s-4); align-self: start; }
+  .tocfold > nav { position: static; }
+  .tocfold > summary { display: none; }
+  @media (max-width: 860px) {
+    .tocfold { position: static; border-bottom: 1px solid var(--line); padding-bottom: var(--s-3); }
+    .tocfold > summary { display: inline-flex; min-height: 34px; font-size: var(--t-ui); color: var(--text); }
+    .tocfold[open] > summary { margin-bottom: var(--s-2); }
+  }
+</style>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="guidetop"><a class="brand" href="/"><span class="mark" aria-hidden="true"></span>LinkIQ</a>
-  <span class="grow"></span><a class="btn small" href="/#login">Sign in</a><a class="btn small primary" href="/#signup">Create account</a></header>
+  <span class="grow"></span><a class="btn" href="/#login">Sign in</a><a class="btn primary" href="/#signup">Sign up</a></header>
 <main id="main" class="guidepage" tabindex="-1">
   <div class="pagehead"><div class="grow"><h1>LinkIQ guide</h1>
     <p>Every feature and how to use it. LinkIQ's language models run on <a href="https://superlinked.com/" rel="noopener">Superlinked SIE</a>, the Superlinked Inference Engine.</p></div></div>
@@ -25,6 +41,13 @@
   const root = document.getElementById("guide");
   root.innerHTML = guideHtml();
   mountGuide(root);
+  const toc = root.querySelector(".guidetoc"), fold = document.createElement("details"), wide = matchMedia("(min-width: 861px)");
+  fold.className = "tocfold";
+  fold.innerHTML = "<summary>Contents</summary>";
+  toc.before(fold); fold.append(toc);
+  const sync = () => { fold.open = wide.matches; };
+  sync(); wide.addEventListener("change", sync);
+  toc.addEventListener("click", e => { if (e.target.closest("a") && !wide.matches) fold.open = false; });
   if (location.hash) document.querySelector(location.hash)?.scrollIntoView();
 </script>
 </body>
