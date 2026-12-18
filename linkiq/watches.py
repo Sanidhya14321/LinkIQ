@@ -16,10 +16,9 @@ import threading
 import time
 import uuid
 
-import httpx
-
 from .auth import Denied, Who, require
 from .query import compile_plan, run
+from .systems import Http, check_url
 
 log = logging.getLogger("linkiq.watches")
 PERIODS = {"hourly": 3600, "daily": 86400, "weekly": 7 * 86400}
@@ -88,6 +87,7 @@ class Watches:
     def __init__(self, store, auth, service, whatsapp=None, interval: float = 60):
         self.store, self.auth, self.service, self.whatsapp = store, auth, service, whatsapp
         self.interval = interval
+        self.http = Http()  # checked and pinned to the vetted address, like every outbound call
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -113,7 +113,6 @@ class Watches:
         require(plan is None or isinstance(plan, dict), 422, "invalid_plan", "The plan must be an object.")
         webhook = str(data.get("webhook") or "").strip() or None
         if webhook:
-            from .systems import check_url
             webhook = check_url(webhook)
         whatsapp = bool(data.get("whatsapp"))
         require(not whatsapp or self._phone(who.id), 422, "no_whatsapp", "Link a WhatsApp number first (Use in Claude / Cursor).")
@@ -271,15 +270,13 @@ class Watches:
         problems = []
         if w["webhook"]:
             try:
-                from .systems import check_url
-                r = httpx.post(check_url(w["webhook"]), timeout=10, follow_redirects=False,
-                               json={"watch": w["id"], "name": w["name"], "status": status, "value": value, "text": text})
-                if r.status_code >= 300:
-                    problems.append(f"Webhook answered {r.status_code}.")
+                r = self.http.request("POST", w["webhook"], raw=True, timeout=10,
+                                   json={"watch": w["id"], "name": w["name"], "status": status, "value": value, "text": text})
+                if r.status >= 300:
+                    problems.append(f"Webhook answered {r.status}.")
             except Denied as exc:
-                problems.append(f"Webhook not called: {exc.message}")
-            except httpx.HTTPError as exc:
-                problems.append(f"Webhook failed ({type(exc).__name__}).")
+                problems.append(f"Webhook failed ({exc.message})" if exc.code == "system_unreachable"
+                                else f"Webhook not called: {exc.message}")
         if w["whatsapp"] and self.whatsapp is not None and self.whatsapp.enabled and (phone := self._phone(w["user_id"])):
             from .whatsapp import clip
             self.whatsapp.send(phone, clip(text))

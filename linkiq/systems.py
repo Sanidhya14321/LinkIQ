@@ -27,6 +27,7 @@ import json
 import os
 import re
 import socket
+import threading
 import time
 from dataclasses import dataclass
 from urllib.parse import quote, urljoin, urlsplit
@@ -68,29 +69,36 @@ NAT64 = ipaddress.ip_network("64:ff9b::/96")
 METADATA = {ipaddress.ip_address("100.100.100.200"), ipaddress.ip_address("fd00:ec2::254")}
 
 
-def _addresses(host: str, port: int) -> set:
-    infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
-    out = set()
-    for info in infos:
+def _addresses(host: str, port: int) -> list:
+    """Every address the host resolves to, in the resolver's order (the first is the one connected to)."""
+    out = []
+    for info in socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP):
         a = ipaddress.ip_address(info[4][0].split("%")[0])
-        if a.version == 6:  # an IPv4 address inside IPv6 (mapped, 6to4, NAT64) is judged as that IPv4 address
-            a = a.ipv4_mapped or a.sixtofour or (ipaddress.IPv4Address(int(a) & 0xFFFFFFFF) if a in NAT64 else a)
-        out.add(a)
+        if a not in out:
+            out.append(a)
     return out
 
 
-def check_url(url: str) -> str:
-    """The URL, if LinkIQ may call it; Denied otherwise. Runs before every request, not only at connect."""
+def _judged(a):
+    """An IPv4 address inside IPv6 (mapped, 6to4, NAT64) is judged as that IPv4 address."""
+    if a.version == 6:
+        return a.ipv4_mapped or a.sixtofour or (ipaddress.IPv4Address(int(a) & 0xFFFFFFFF) if a in NAT64 else a)
+    return a
+
+
+def _vet(url: str) -> tuple[str, list]:
+    """(the URL, the addresses it resolved to) if LinkIQ may call it; Denied otherwise."""
     url = (url or "").strip()
     parts = urlsplit(url)
     require(parts.scheme in ("https", "http") and parts.hostname, 422, "invalid_url", "Paste an https:// URL.")
     require(not parts.username and not parts.password, 422, "invalid_url",
             "Put credentials in the authentication fields, not in the URL.")
     try:
-        addrs = _addresses(parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))
+        found = list(_addresses(parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)))
     except (socket.gaierror, UnicodeError, ValueError):
         raise Denied(422, "unreachable", f"Couldn't find {parts.hostname}.") from None
-    require(addrs, 422, "unreachable", f"Couldn't find {parts.hostname}.")
+    require(found, 422, "unreachable", f"Couldn't find {parts.hostname}.")
+    addrs = {_judged(a) for a in found}
     require(not any(a.is_link_local or a.is_multicast or a.is_unspecified or a.is_reserved or a in METADATA for a in addrs), 422,
             "blocked_address", f"{parts.hostname} points at a link-local or reserved address, which LinkIQ never calls.")
     internal = any(not a.is_global for a in addrs)  # private, loopback, shared (100.64/10) and other non-public ranges
@@ -101,7 +109,41 @@ def check_url(url: str) -> str:
     require(parts.scheme == "https" or plain_ok, 422, "https_only",
             "Use https://. Plain http is allowed only for localhost during development, or for hosts an admin lists in "
             "LINKIQ_SYSTEMS_HTTP_HOSTS.")
-    return url
+    return url, found
+
+
+def check_url(url: str) -> str:
+    """The URL, if LinkIQ may call it; Denied otherwise. Runs before every request, not only at connect."""
+    return _vet(url)[0]
+
+
+class Pinned(httpx.BaseTransport):
+    """Connects to the address that passed the checks, not to a second DNS answer (DNS rebinding): each request resolves
+    once (`_vet`), then connects to that IP. The Host header and TLS SNI/certificate checks keep the hostname."""
+
+    def __init__(self):
+        self._pools: dict = {}  # one pool per origin, so a connection made for one hostname never carries another's
+        self._lock = threading.Lock()
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        url = request.url
+        ip = _vet(str(url))[1][0]
+        key = (url.scheme, url.host, url.port)
+        with self._lock:
+            if key not in self._pools and len(self._pools) >= 64:  # shortcut: drop all pools past 64 origins, fine at this scale
+                for pool in self._pools.values():
+                    pool.close()
+                self._pools.clear()
+            pool = self._pools.setdefault(key, httpx.HTTPTransport())
+        request.url = url.copy_with(host=str(ip))  # Host header was set from the original URL and stays
+        request.extensions = {**request.extensions, "sni_hostname": url.host}
+        return pool.handle_request(request)
+
+    def close(self) -> None:
+        with self._lock:
+            for pool in self._pools.values():
+                pool.close()
+            self._pools.clear()
 
 
 def clean_auth(auth: dict | None) -> dict:
@@ -169,7 +211,7 @@ class Http:
     """Checked, size-capped requests that never follow redirects."""
 
     def __init__(self, transport: httpx.BaseTransport | None = None):
-        self.client = httpx.Client(timeout=TIMEOUT, follow_redirects=False, transport=transport,
+        self.client = httpx.Client(timeout=TIMEOUT, follow_redirects=False, transport=transport or Pinned(),
                                    headers={"User-Agent": "LinkIQ (+https://github.com/Sanidhya14321/LinkIQ)"})
 
     def request(self, method: str, url: str, limit: int = MAX_BYTES, redirect: bool = False, raw: bool = False, **kw) -> Reply:
