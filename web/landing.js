@@ -7,7 +7,6 @@ import { SOURCES, contours, trend } from "./assembly.js";
 const REPO = "https://github.com/Sanidhya14321/LinkIQ";
 const logo = '<a class="wordmark" href="#top"><img src="/static/icons/favicon.svg" width="36" height="36" alt="">LinkIQ</a>';
 const github = '<img class="git-logo" src="/static/icons/sources/github.svg" alt="" width="18" height="18">';
-const up = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 12.5l9-9m-8 0h8v8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const start = `<a href="#signup" data-start class="action solid">Get started free ${icon("arrow-right", 17)}</a>`;
 const questions = [
   ["Which region brought in the most revenue?", "region", "Revenue by region", "globe"],
@@ -52,8 +51,7 @@ function answer(index, tab) {
 function example() {
   return `<section class="walkthrough" id="demo" aria-label="Interactive sales demo">
     <div class="questions">
-      <h2><img src="/static/icons/favicon.svg" width="25" height="25" alt=""> LinkIQ <span>Demo</span></h2>
-      <div class="choose">Sample questions</div>
+      <h2>Sample questions</h2>
       <div class="question-list" role="group" aria-label="Sample questions">${[initial,0,1,2].map(i =>
         `<button type="button" data-question="${i}" aria-pressed="${i === initial}">${icon(questions[i][3],17)}<span>${questions[i][2]}</span></button>`).join("")}</div>
       <button class="sheet-title" data-tab="rows">${icon("database",16)} sales.sqlite ${icon("chevron-right",14)}</button>
@@ -95,6 +93,14 @@ function mountAccount(onAuthed) {
     if (/^#(signup|login|invite=)/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);
   };
   dialog.oncancel = event => { event.preventDefault(); close(); };
+  // Keep Tab inside the dialog instead of letting it reach the browser's own controls.
+  dialog.onkeydown = event => {
+    if (event.key !== "Tab") return;
+    const items = $$("button, input, a[href]", dialog), first = items[0], last = items.at(-1);
+    if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+      event.preventDefault(); (event.shiftKey ? last : first).focus();
+    }
+  };
   dialog.onclick = event => {
     if (event.target !== dialog) return;
     const r = dialog.getBoundingClientRect();
@@ -163,25 +169,25 @@ export function renderLanding(onAuthed) {
         <a href="#how">How it works</a>
         <a href="#integrations">Integrations</a>
         <a href="#faq">FAQ</a>
-        <a href="/guide">Docs ${up}</a>
+        <a href="/guide">Guide</a>
       </nav>
-      <div class="accounts">${motionControl}<a href="#login" id="swtop">Sign in</a><a href="#signup" class="action solid">Sign up ${up}</a>
+      <div class="accounts">${motionControl}<a href="#login" id="swtop">Sign in</a><a href="#signup" class="action solid">Sign up</a>
         <button type="button" aria-controls="public-nav" aria-expanded="false" class="toggle-menu" aria-label="Menu">${icon("menu",21)}</button>
       </div>
     </div></header>
     <main id="main" tabindex="-1">
       <div class="opening">
-        ${contours()}
+        ${contours("east")}
         <div class="frame pitch">
           <h1>Your data, <em>in plain English.</em></h1>
-          <p>Ask questions across your databases, files, and APIs. LinkIQ shows you the answer and the exact query behind it.</p>
+          <p>Ask PostgreSQL, spreadsheets and your company’s APIs the way you would ask a colleague. Every answer shows the read-only SQL or API call behind it, and personal columns stay withheld.</p>
           <div class="pitch-links">${start}<a href="${REPO}" class="action secondary">${github} View on GitHub</a></div>
         </div>
         ${example()}
       </div>
       <section id="integrations" aria-labelledby="works-heading">
         <div class="frame">
-          <h2 id="works-heading">Explore supported sources</h2>
+          <h2 id="works-heading">Connects to</h2>
           <div class="source-list">${SOURCES.map(([key,name],i) => `<button type="button" data-source="${i}" aria-expanded="false" aria-controls="connector-detail"><img alt="" src="/static/icons/sources/${key}.svg" width="32" height="32">${name}</button>`).join("")}</div>
           <div id="connector-detail" hidden></div>
         </div>
@@ -212,7 +218,7 @@ export function renderLanding(onAuthed) {
     if (!close) {
       const [,name,description] = SOURCES[i];
       const note = name === "Google Sheets" && $("meta[name=linkiq-demo]") ? " This is unavailable on the public demo." : "";
-      detail.innerHTML = `<div><strong>${esc(name)}</strong> ${esc(description + note)}</div><a href="/guide">Setup guide ${up}</a><button aria-label="Close details">${icon("x")}</button>`;
+      detail.innerHTML = `<div><strong>${esc(name)}</strong> ${esc(description + note)}</div><a href="/guide#connect">Setup guide</a><button aria-label="Close details">${icon("x")}</button>`;
       $("button",detail).onclick = () => { choice.click(); choice.focus(); };
       if (choice !== node) {
         choice.focus({preventScroll:true});
