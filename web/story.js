@@ -197,7 +197,11 @@ export function mountStory(root) {
   const number = $("#mix-number",root), mask = $(".mask-demo",root);
   const lines = new Map($$(".contours",root).map(svg=>[svg,ribbon(svg)]));
   const visible = new Set(), account = $("#account",root);
-  const moving = () => !media.matches && !root.classList.contains("still");
+  // Read media.matches only here and in its change event: Chrome evaluates the query lazily, so a read between an OS
+  // change and the next style recalc takes the new value and the change event never fires.
+  let reduced = media.matches;
+  const paused = () => reduced || localStorage.getItem("linkiq:motion")==="off";
+  const moving = () => !paused();
   let frame=0, last=0, elapsed=0, ribbonTime=0, targetX=0, targetY=0, x=0, y=0;
   let stage=-1, proofPlaying=false, proofStarted=false, proofTime=0, countTime=0;
   let values = productMix(0), tween=null, mixStarted=false;
@@ -332,7 +336,7 @@ export function mountStory(root) {
   },eventOptions);
   root.addEventListener("pointerleave",()=>{targetX=targetY=0;},eventOptions);
   function motionState() {
-    const disabled=localStorage.getItem("linkiq:motion")==="off" || media.matches;
+    const disabled=paused();
     root.classList.toggle("still",disabled);
     motionButton.innerHTML=disabled ? icon("play",15) : pauseIcon;
     motionButton.title=disabled ? "Enable animations" : "Pause animations";
@@ -347,7 +351,7 @@ export function mountStory(root) {
     localStorage.setItem("linkiq:motion",moving()?"off":"on");
     motionState();
   };
-  media.addEventListener("change",motionState,eventOptions);
+  media.addEventListener("change",e=>{ reduced=e.matches; motionState(); },eventOptions);
   document.addEventListener("visibilitychange",start,eventOptions);
   account.addEventListener("close",start,eventOptions);
   const titlebar=$("header",root);
