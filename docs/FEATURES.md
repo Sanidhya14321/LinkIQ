@@ -700,6 +700,52 @@ unchanged on the shared `Channel` code. Not yet tried against a live Slack app.
   Microsoft Teams on the same `Channel`.
 - **Prove:** `tests/test_slack.py`.
 
+### F40. Labels over text columns that become queryable
+**Status:** done (2026-12-18): `tests/test_labels.py` (21 tests, no network; SIE from an httpx mock, the datasets
+database a fake): labels kept only at or above the threshold, NULL below (and for empty text, with no call); personal,
+masked, non-text and unknown columns refused; analysts, tokens, partners and row-scoped owners refused; source databases
+and tables over the row limit refused; label sets checked; descriptions reach the decision model; the daily budget pauses
+the job with nothing written as NULL and it resumes with only the rest sent; SIE down pauses too; a decision model that
+isn't offered falls back to GLiClass with its stricter floor; cancel, resume with the same labels, a new label set
+replaces the column and the note; a second start while running is refused and a restart pauses it; a column of that
+name LinkIQ didn't write is never overwritten; calls billed to the feature, the workspace and the owner; trace and
+audit. Live: `scripts/check_labels.py` (own app on :8310, Postgres, SIE Cloud, eval/labels.json) 5/5 with
+GLiNER2.5-Decide (20 tickets in 4.1 s: 16 labelled, all agreeing with the known topic, 4 NULL; "how many tickets are
+about refunds" became a `message_label = 'refund'` count matching SQL, with the note attached) and 5/5 on the GLiClass
+fallback (`LINKIQ_DECIDE_MODEL` set to a model SIE doesn't offer). No UI yet.
+- **What:** an owner picks a text column of a dataset table (an F28 import, a snapshot or a copy LinkIQ built in
+  `linkiq_datasets`; never a source database they only read) and 2 to 20 labels with optional descriptions ("billing,
+  delivery, refund, other"). A background job labels each row and writes `<col>_label` (text) and `<col>_label_score`
+  (real) into that table, then the workspace is profiled again (`workspaces.reload`), so "how many tickets are about
+  refunds" is an ordinary plan on the new column (models never write SQL). The search index is rebuilt.
+- **SIE (probed 2026-12-18 on SIE Cloud):** `POST /v1/decisions` with `{"model": "fastino/GLiNER2.5-Decide", "input":
+  "<one text>", "questions": [{"type": "choice", "name", "instructions", "choices": [{"value", "description"?}]}]}`
+  answers `{"answers": [{"choice", "probabilities": [{"value", "probability"}], "confidence"}], "usage"}`; 1 credit per
+  short text (2 with descriptions), 300 to 650 ms warm; `input` as a list is a 400 ("must be a message object"), so one
+  text per call (LinkIQ runs 4 at a time, `LINKIQ_LABEL_WORKERS`). GLiClass answers `/v1/decisions` with a 400 ("does not
+  answer typed questions"); it is the fallback through `/v1/extract` labels (batched), used locally (no decision model
+  by default, `LINKIQ_DECIDE_MODEL` to add one) and whenever the decision model is refused. Docs:
+  https://superlinked.com/docs/migrate/openai-decisions/.
+- **No wrong answers:** a label is kept only when the chosen value's probability reaches the threshold (default 0.5,
+  0.3 to 0.99 per job); GLiClass scores aren't calibrated (a wrong label scored 0.76 live), so the fallback uses at
+  least 0.9 (`LINKIQ_LABEL_FALLBACK_THRESHOLD`). Other rows are NULL. The column carries a comment naming the model,
+  labels and threshold, and a note on the table (F30) says it is model-derived and not ground truth; it is shown with
+  every answer that reads the table.
+- **Rules:** owner in a session only; refused for personal or masked columns (`workspaces.hidden`, never sent to a
+  model), row-scoped or partner access, non-text columns and tables over `LINKIQ_LABEL_MAX_ROWS` (5,000). Rows are
+  staged per job in `_linkiq_labels.job_<id>` (outside every dataset schema, so nothing half-done is shared) and written
+  in one transaction at the end; SQL only in `datasets.py`, identifiers quoted. Billed as "column labels (F40)" to the
+  workspace and the owner (F22/F37): over the daily budget, or with SIE down, the job pauses without writing NULLs and
+  resumes when started again with the same labels; a new label set replaces the column. Jobs are in `label_jobs`
+  (migration 16) with progress, the model used and a trace of each batch (model, rows, ms); audit `labels.start`,
+  `labels.cancel`, `labels.done`, `labels.paused`, `labels.failed`. Refreshing an imported file rebuilds its table, so
+  labels are added again after a refresh.
+- **API:** `POST /api/workspaces/{ws}/labels` `{table, column, labels, threshold?}` starts or resumes;
+  `GET /api/workspaces/{ws}/labels` lists jobs with progress; `POST /api/workspaces/{ws}/labels/{job}/cancel`.
+- **Prove:** `tests/test_labels.py`, `make check-labels`.
+
+---
+
 ### F42. Voice questions on WhatsApp
 **Status:** done (2026-12-18): `tests/test_whatsapp.py` (19 new tests, no network; Meta's media API and SIE stubbed): a
 voice note from a linked number is echoed ("I heard: …") and then answered through ask everything as that member, the
@@ -772,6 +818,7 @@ a live Meta app.
 | F37 | Budgets with a safe fallback | S | none (falls back to the SIE-off path) |
 | F38 | Decision records and OpenTelemetry export | S-M | none (records the models called) |
 | F39 | Ask from Slack | M | all (through ask everything) |
+| F40 | Labels over text columns | M | decisions (GLiNER2.5-Decide), extract (GLiClass fallback) |
 | F42 | Voice questions on WhatsApp | S | extract (Whisper) + all (through ask everything) |
 
 For a hackathon demo, the highest-impact order is F1 → F4 → F2 → F5 → F9 → F7 → F12.

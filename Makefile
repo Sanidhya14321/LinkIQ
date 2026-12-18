@@ -9,7 +9,7 @@ export LINKIQ_SIE_API_KEY
 export DO_NOT_TRACK := 1
 export SIE_TELEMETRY_DISABLED := 1
 
-.PHONY: demo travel-data check-alliance check-orchestrator check-integration setup sie sie-gen dev test lint check-real check-heldout check-search check-mcp check-privacy check-systems check-cloud check-mcp-tools check-real-world demo-system shots ux-scan mcp clean
+.PHONY: demo travel-data check-alliance check-orchestrator check-integration setup sie sie-gen dev test lint check-real check-heldout check-search check-mcp check-privacy check-labels check-systems check-cloud check-mcp-tools check-real-world demo-system shots ux-scan mcp clean
 
 setup:            ## Python 3.12 venvs for the app (locked versions, uv.lock) and for the SIE server
 	uv sync -q --extra dev
@@ -68,6 +68,9 @@ check-mcp:        ## the MCP server over stdio with a fresh token
 
 check-privacy:    ## masking (Wayfare Support's ticket export), invites, concurrency, train-only ML fitting, search keys (needs make dev)
 	$(PY) -m scripts.check_privacy
+
+check-labels:     ## F40: label a ticket CSV's text column, then ask about the labels (needs make dev + SIE)
+	$(PY) -m scripts.check_labels
 
 demo-system:      ## Wayfare Support on :8400, as an MCP server (/mcp) and a REST API (/openapi.json); key: demo-key
 	$(PY) -m scripts.demo_system

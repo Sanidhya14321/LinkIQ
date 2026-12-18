@@ -47,6 +47,7 @@ LOCAL_MODELS = {
     "llm": "Qwen/Qwen3.5-4B",
     "guard": "",  # no guard model on the local generation server by default: rules only (LINKIQ_GUARD_MODEL to add one)
     "speech": "openai/whisper-large-v3-turbo",  # F42 voice notes; only if the local server offers it, else "please type"
+    "decide": "",  # no decision model locally by default: column labels (F40) use "classify" (LINKIQ_DECIDE_MODEL to add one)
 }
 # SIE Cloud (api.superlinked.com) offers a different catalogue; each was probed with a 1-item call (make check-cloud).
 CLOUD_MODELS = {
@@ -62,11 +63,12 @@ CLOUD_MODELS = {
     "llm": "Qwen/Qwen3.5-4B",
     "guard": "Qwen/Qwen3Guard-Gen-4B",                   # question guardrail: jailbreaks, violence, illegal acts...
     "speech": "openai/whisper-large-v3-turbo",           # F42: voice notes (OGG/Opus probed via /v1/extract)
+    "decide": "fastino/GLiNER2.5-Decide",                # F40 column labels: POST /v1/decisions, one text per call
 }
 ENV = {"embed": "LINKIQ_EMBED_MODEL", "sparse": "LINKIQ_SPARSE_MODEL", "multilingual": "LINKIQ_MULTILINGUAL_MODEL",
        "rerank": "LINKIQ_RERANK_MODEL", "entities": "LINKIQ_NER_MODEL", "pii": "LINKIQ_PII_MODEL",
        "slots": "LINKIQ_SLOTS_MODEL", "classify": "LINKIQ_CLASSIFY_MODEL", "types": "LINKIQ_TYPES_MODEL", "llm": "LINKIQ_LLM",
-       "guard": "LINKIQ_GUARD_MODEL", "speech": "LINKIQ_SPEECH_MODEL"}
+       "guard": "LINKIQ_GUARD_MODEL", "speech": "LINKIQ_SPEECH_MODEL", "decide": "LINKIQ_DECIDE_MODEL"}
 
 
 def default_models(cloud: bool) -> dict:
@@ -82,7 +84,7 @@ ROLES = {"guard": "Guardrail on questions (jailbreaks, harmful requests)", "embe
          "multilingual": "Questions in other languages", "rerank": "Reranking", "entities": "Entities in questions",
          "pii": "Personal data detection and masking", "slots": "Question slots (structured extraction)",
          "classify": "Intent guard (fast)", "types": "Column types and text labels (zero-shot)", "llm": "Plans and insights (generation)",
-         "speech": "Voice questions (speech to text)"}
+         "speech": "Voice questions (speech to text)", "decide": "Labels over text columns (F40)"}
 PERSONAL_LABELS = ["email", "phone number", "person", "street address", "credit card number", "iban", "passport number",
                    "ip address", "date of birth"]
 
@@ -411,6 +413,18 @@ class SIE:
                          "extract")
         return [sorted(((c["label"], float(c["score"])) for c in it.get("classifications", [])), key=lambda x: -x[1])
                 for it in out["items"]]
+
+    def decide(self, text: str, instructions: str, choices: list[dict]) -> tuple[str, float]:
+        """F40: one choice question over one text (POST /v1/decisions, probed on SIE Cloud: `input` is a single string,
+        a list is a 400). Returns the chosen value and its probability. `choices`: [{"value", "description"?}]."""
+        model = self.models.get("decide")
+        if not model:
+            raise ValueError("no decision model configured")
+        out = self._post(self.url, "/v1/decisions", {"model": model, "input": text[:2000], "questions": [
+            {"type": "choice", "name": "label", "instructions": instructions, "choices": choices}]}, "decide")
+        answer = out["answers"][0]
+        probs = {p["value"]: float(p["probability"]) for p in answer.get("probabilities") or []}
+        return answer["choice"], probs.get(answer["choice"], 0.0)
 
     def structured(self, text: str, schema: dict) -> dict:
         """Structured extraction (GLiNER2): fields of a schema filled from the text. A server error (SIE Cloud answers

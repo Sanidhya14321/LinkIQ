@@ -174,6 +174,12 @@ MIGRATIONS = [
     """CREATE TABLE IF NOT EXISTS decisions (seq INTEGER PRIMARY KEY AUTOINCREMENT, ws TEXT NOT NULL, created REAL NOT NULL,
          record TEXT NOT NULL, prev TEXT NOT NULL, hash TEXT NOT NULL);
        CREATE INDEX IF NOT EXISTS decisions_by_ws ON decisions (ws, seq);""",
+    # 16: column labels (F40). One job per (ws, table, column): the label set, threshold, progress and the model used;
+    #     rows labelled so far are staged in the datasets database (`_linkiq_labels.job_<id>`), so a job resumes.
+    """CREATE TABLE IF NOT EXISTS label_jobs (id TEXT PRIMARY KEY, ws TEXT NOT NULL, tbl TEXT NOT NULL, col TEXT NOT NULL,
+         labels TEXT NOT NULL, threshold REAL NOT NULL, state TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0,
+         labelled INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, model TEXT, note TEXT, trace TEXT,
+         created_by TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, UNIQUE (ws, tbl, col));""",
 ]
 
 
