@@ -69,6 +69,11 @@ def render(out: dict) -> tuple[str, list[dict]]:
         if options:
             text += "\n" + "\n".join(f"{i}. {o['label']}" for i, o in enumerate(options, 1)) + "\nReply with a number."
         return text, options
+    if kind == "pending":
+        a = out.get("approval") or {}
+        args = ", ".join(f"{k}={v}" for k, v in (a.get("arguments") or {}).items())
+        return (f"“{a.get('title', 'That tool')}”{f' ({args})' if args else ''} may change data, so I sent it to the "
+                "owner for approval. I'll message you here when they decide."), []
     if kind == "confirm":
         return "That would call a tool that needs checking first. Open LinkIQ to review and confirm it.", []
     return out.get("message") or "I couldn't answer that. Try asking in LinkIQ.", []
@@ -195,11 +200,25 @@ class WhatsApp:
                 out = self.service.ask_all(who, pending["question"], workspace=o["workspace"])
         else:
             out = self.service.ask_all(who, text)
+        tool = out.get("tool") or {}
+        if out.get("kind") == "confirm" and tool.get("read_only") is False:  # F35: a change goes to the owner's inbox
+            try:
+                out = self.service.approvals.request(who, out["workspace"], tool["name"], out.get("arguments"),
+                                                     out.get("question") or text)
+            except Denied:  # inputs missing or not shared: the person checks them in the app
+                pass
         reply, options = render(out)
         if options:
             self.pending[phone] = {"question": out.get("question") or text, "options": options,
                                    "conversation": out.get("conversation")}
         return reply
+
+    def tell(self, user_id: str, text: str) -> None:
+        """F35: tell a person on every number linked to them (an approval decided); sent in the background."""
+        if not self.enabled:
+            return
+        for r in self.store.all("SELECT phone FROM wa_links WHERE user_id=?", (user_id,)):
+            threading.Thread(target=self.send, args=(r["phone"], clip(text)), daemon=True).start()
 
     def send(self, phone: str, text: str) -> None:
         try:

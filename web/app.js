@@ -6,6 +6,7 @@ import { greeting, quickAsk, showActivity, startHere, setMenu, syncMotion, mount
 import { renderLanding } from "./landing.js";
 import { guideHtml, mountGuide } from "./guide.js";
 import { viewKnowledge as knowledgePage, viewResults as resultsPage } from "./knowledge.js";
+import { viewApprovals } from "./approvals.js";
 import { parseCommand } from "./commands.js";
 import { themeSwitch, mountThemeSwitch, setTheme, THEME_MODES } from "./theme.js";
 import { barChart, donutChart, emptyChart, lineChart, resultChart } from "./charts.js";
@@ -119,7 +120,7 @@ const NAV = [
   [null, [["home", "Overview", "layout-dashboard"], ["ask", "Ask", "message-square"], ["convs", "Conversations", "history"]]],
   ["Sources", [["data", "Sources", "database"], ["search", "Search", "search"], ["analytics", "Analytics", "chart-column"], ["quality", "Quality", "circle-check"]]],
   ["Build", [["tools", "Tools", "wrench"], ["datasets", "Datasets", "layers"], ["knowledge", "Knowledge base", "link"]]],
-  ["Team", [["team", "Members", "users"], ["activity", "Activity", "activity"], ["org", "Organization", "boxes"]]],
+  ["Team", [["team", "Members", "users"], ["activity", "Activity", "activity"], ["org", "Organization", "boxes"], ["approvals", "Approvals", "shield-check"]]],
   ["Platform", [["models", "Models", "cpu"], ["ai", "Claude & Cursor", "plug"], ["results", "Results", "flag"], ["guide", "Guide", "book-open"]]],
 ];
 // Nav groups fold like dropdowns. The group holding the open page is always open; the rest remember their state.
@@ -163,7 +164,7 @@ function render() {
   document.title = `${TITLES[S.view]}${ws && NEEDS_WS.has(S.view) ? ` · ${ws.label}` : ""} · LinkIQ`;
   const k = ws ? KIND[ws.kind] || KIND.database : null;
   const all = spaces(), sp = currentSpace(), inSpace = sp.sources;
-  const count = key => key === "data" ? inSpace.length : 0;
+  const count = key => key === "data" ? inSpace.length : key === "approvals" ? me.approvals || 0 : 0;
   $("#root").innerHTML = `<a class="skip" href="#view">Skip to content</a><div class="shell" data-view-name="${S.view}">
     <aside class="side" aria-label="LinkIQ">
       <div class="sidehead"><a class="brand" href="#/home" id="brandlink"><span class="mark" aria-hidden="true"></span>LinkIQ</a>
@@ -240,7 +241,8 @@ function render() {
   const fresh = ticket(), title = TITLES[S.view];
   const fail = e => { if (fresh() && e?.code !== "signed_out") { console.error(e); loadError(title, e?.message || "Something went wrong.", render); } };
   try { Promise.resolve(({home: viewHome, ask: viewAsk, convs: viewConversations, search: viewSearch, data: viewSources, analytics: viewAnalytics, quality: viewQuality, datasets: viewDatasets, tools: viewTools, team: viewTeam,
-    activity: viewActivity, org: viewOrg, knowledge: () => knowledgePage({head, guard, ticket}), results: () => resultsPage({head, guard, ticket}), models: viewModels, ai: viewAI, guide: viewGuide})[S.view]()).catch(fail); } catch (e) { fail(e); }
+    activity: viewActivity, org: viewOrg, knowledge: () => knowledgePage({head, guard, ticket}), results: () => resultsPage({head, guard, ticket}),
+    approvals: () => viewApprovals({head, guard, ticket, sources: S.me.workspaces, onCount: n => { if (S.me.approvals !== n) { S.me.approvals = n; render(); } }}), models: viewModels, ai: viewAI, guide: viewGuide})[S.view]()).catch(fail); } catch (e) { fail(e); }
 }
 
 /** The sidebar's recent conversations for the current source: pinned first, then the latest few, then a link to all. */
@@ -621,7 +623,7 @@ async function openConv(id) {
 const PLANNED = {llm: "planned by the small LLM", rules: "planned by rules", memory: "reused a plan that worked", slots: "planned from GLiNER2 slots",
   choice: "your choice", tool: "ran a system tool", glossary: "planned with your glossary", orchestrator: "planned across sources"};
 const KINDLINE = {refusal: ["shield-check", "Refused"], clarify: ["info", "LinkIQ needs one detail"], confirm: ["circle-alert", "Check before it runs"],
-  error: ["triangle-alert", "The source couldn't answer"], unlock: ["lock", "Not shared yet"]};
+  error: ["triangle-alert", "The source couldn't answer"], unlock: ["lock", "Not shared yet"], pending: ["shield-check", "Sent to an owner for approval"]};
 
 function traceHtml(trace) {
   return `<div class="trace">${trace.map(t => `<div><b>${esc(t.step)}</b><span>${esc(t.how || "")}${t.result ? ` → ${esc(t.result)}` : ""}${
@@ -1350,6 +1352,7 @@ function viewSystem() {
       if (!t.read_only && !confirm(`Run “${t.title}”? It may change data in ${w.label}.`)) return;
       $("[data-out]", box).innerHTML = skeleton();
       const r = await runTool(t.name, readFields(box), {confirmed: !t.read_only});
+      if (r.kind === "pending") { $("[data-out]", box).innerHTML = `<p class="small" style="margin-top:12px">${icon("shield-check", 13)} ${esc(r.message)}</p>`; return; }
       const text = r.rows.length === 1 && r.columns.length === 1 && typeof r.rows[0][r.columns[0]] === "string";
       $("[data-out]", box).innerHTML = `<div style="margin-top:12px">${text ? `<div class="tooltext">${redacted(r.rows[0][r.columns[0]])}</div>` : `<p>${esc(narrate({result: {rows: r.rows}}))}</p>${tableHtml(r.columns, r.rows)}`}${resultNotes(r)}
         <p class="xs faint mono" style="margin-top:8px">${esc(r.call)} · ${r.call_ms} ms</p></div>`;

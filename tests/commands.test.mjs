@@ -5,7 +5,7 @@ import { parseCommand, pageFor } from "../web/commands.js";
 
 const pages = [["home", "Overview"], ["ask", "Ask"], ["convs", "Conversations"], ["data", "Sources"], ["search", "Search"],
   ["analytics", "Analytics"], ["quality", "Quality"], ["tools", "Tools"], ["datasets", "Datasets"], ["knowledge", "Knowledge base"],
-  ["team", "Members"], ["activity", "Activity"], ["org", "Organization"], ["models", "Models"], ["ai", "Claude & Cursor"],
+  ["team", "Members"], ["activity", "Activity"], ["org", "Organization"], ["approvals", "Approvals"], ["models", "Models"], ["ai", "Claude & Cursor"],
   ["results", "Results"], ["guide", "Guide"]];
 const sources = [{id: "flights", label: "Flights"}, {id: "stays", label: "Stays"}, {id: "weather", label: "Weather"},
   {id: "support", label: "Support desk"}];

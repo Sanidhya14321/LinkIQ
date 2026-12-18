@@ -194,16 +194,21 @@ def run_saved_tool(workspace: str, slug: str) -> dict:
 @mcp.tool()
 def system_tools(workspace: str) -> list[dict]:
     """Enabled tools of a connected company system (kind `system`), with their input schemas. `read_only: false`
-    tools change data and can only run from the LinkIQ web app, after a person confirms."""
+    tools change data: calling one sends the request to an owner's approval inbox in the LinkIQ web app."""
     info = _call("GET", f"/api/workspaces/{workspace}")
     return [t for t in info.get("tools", []) if t["enabled"]]
 
 
 @mcp.tool()
 def call_system_tool(workspace: str, tool: str, arguments: dict | None = None) -> dict:
-    """Run one read-only tool of a connected company system. Arguments are checked against the tool's schema;
-    personal columns are withheld and emails/phones inside text are masked."""
+    """Run one tool of a connected company system. Arguments are checked against the tool's schema; personal columns
+    are withheld and emails/phones inside text are masked. A tool that changes data doesn't run: the request (frozen
+    tool and arguments) goes to an owner, who approves or rejects it in the LinkIQ web app (`kind: "pending"`)."""
     out = _call("POST", f"/api/workspaces/{workspace}/system/call", json={"tool": tool, "arguments": arguments or {}})
+    if out.get("kind") == "pending":
+        a = out["approval"]
+        return {"kind": "pending", "message": out["message"],
+                "approval": {k: a[k] for k in ("id", "title", "arguments", "status", "expires")}}
     return {k: out[k] for k in ("columns", "rows", "capped", "call", "tool", "withheld_columns", "masked") if k in out}
 
 

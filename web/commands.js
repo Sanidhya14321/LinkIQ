@@ -20,6 +20,7 @@ export const PAGE_WORDS = {
   org: ["organization", "organisation", "org", "alliance", "alliances", "partners", "sharing agreements"],
   models: ["models", "sie", "superlinked", "costs", "credits"],
   ai: ["claude", "cursor", "claude & cursor", "claude and cursor", "mcp", "tokens", "personal token"],
+  approvals: ["approvals", "approval inbox", "inbox", "pending approvals", "requests to approve"],
   results: ["results", "findings", "demo results", "test results", "evidence"],
   guide: ["guide", "help page", "user guide", "docs", "documentation"],
 };
