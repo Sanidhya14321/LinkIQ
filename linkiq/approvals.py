@@ -20,6 +20,7 @@ class Approvals:
     def __init__(self, store, systems):
         self.store, self.systems = store, systems
         self.notify = None  # set by app.py: notify(user_id, text) tells a WhatsApp asker the outcome
+        self.notify_slack = None  # F39: the same for a Slack asker
 
     def request(self, who: Who, ws: str, name: str, args: dict | None, question: str = "", ttl: float = TTL) -> dict:
         """Freeze the call and put it in the owners' inbox. Returns {"kind": "pending", "approval", "message"}."""
@@ -126,8 +127,9 @@ class Approvals:
         return self.get(who, aid)
 
     def _tell(self, r: dict, text: str) -> None:
-        if r["via"] == "whatsapp" and self.notify:
+        notify = {"whatsapp": self.notify, "slack": self.notify_slack}.get(r["via"])
+        if notify:
             try:
-                self.notify(r["asked_by"], text)
+                notify(r["asked_by"], text)
             except Exception:  # noqa: BLE001 - the outcome is on the Approvals page either way
                 log.warning("approval notice not sent")

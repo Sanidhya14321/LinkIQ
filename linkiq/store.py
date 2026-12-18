@@ -158,6 +158,11 @@ MIGRATIONS = [
        CREATE TABLE IF NOT EXISTS watch_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, watch TEXT NOT NULL, created REAL NOT NULL,
          status TEXT NOT NULL, value TEXT, message TEXT);
        CREATE INDEX IF NOT EXISTS watch_runs_by_watch ON watch_runs (watch, seq);""",
+    # 13: Slack (F39), as F33's tables: `user` is "<team id>:<user id>", bound only by a one-time code sent in a DM;
+    #     slack_seen: event ids already handled (Slack retries).
+    """CREATE TABLE IF NOT EXISTS slack_links (user TEXT PRIMARY KEY, user_id TEXT NOT NULL, created REAL NOT NULL);
+       CREATE TABLE IF NOT EXISTS slack_codes (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE, expires REAL NOT NULL);
+       CREATE TABLE IF NOT EXISTS slack_seen (id TEXT PRIMARY KEY, created REAL NOT NULL);""",
 ]
 
 

@@ -616,6 +616,36 @@ against the live guard model on SIE Cloud or in the live check suites.
   longer than 120 characters are withheld from the model too. Each screen is a trace step (which model, ms, flagged).
   Zero-width and text-direction control characters are stripped from system results and imported files.
 
+### F39. Ask from Slack
+**Status:** done (2026-12-18): `tests/test_slack.py` (12 tests, no network; sends captured, the service stubbed, the
+approval test on F35's fake MCP helpdesk): off without config (404, also through the route); the `url_verification`
+challenge answered; a wrong secret, a timestamp more than five minutes old and a non-numeric one are refused before
+anything runs; a retried `event_id` is answered once and bot messages, edits and non-DM channel messages never; an
+unlinked user gets only the instruction, in a thread; `link <code>` in a DM binds once (reuse by another user refused,
+codes only from a session, only the hash stored), a code posted in a channel is voided; `unlink`; a linked question
+(mention stripped, Slack entities decoded) runs through ask everything as that member (`via` slack, read-only, their row
+rules) and the masked value comes back in the thread it was asked in; `<!channel>`, `<@U…>` and `<url|text>` in data
+come out escaped; choices become numbered options; a long answer is cut under 4,000 characters without half an entity;
+a data-changing tool call goes to the approval inbox and the asker is told the decision in a DM. F33's 11 tests pass
+unchanged on the shared `Channel` code. Not yet tried against a live Slack app.
+- **What:** people ask their LinkIQ sources from Slack, in a DM to the LinkIQ app (`message.im`) or by @mentioning it
+  in a channel (`app_mention`), and get the same answers as in the app and on WhatsApp: the text goes through ask
+  everything as that person. Replies are posted with `chat.postMessage` in a thread (the message's thread, or a new one
+  under it), as plain text with `&`, `<` and `>` escaped so no data can ping `@channel`/`@here`, mention people or post
+  links, unfurls off, cut under Slack's 4,000 characters with a pointer to the app. Asked-back options are numbered.
+- **Linking:** as F33 (shared `whatsapp.Channel`): a signed-in person creates a one-time Slack code (10 minutes, only its
+  SHA-256 stored) and sends `link <code>` to the app in a DM; a code typed in a channel is voided, since everyone there
+  saw it. `unlink` removes the binding. A Slack identity is `<team id>:<user id>`.
+- **Rules:** off unless `LINKIQ_SLACK_SIGNING_SECRET` and `LINKIQ_SLACK_BOT_TOKEN` are set (the endpoints 404). Every
+  event is checked first: `v0=` HMAC-SHA256 of `v0:<timestamp>:<raw body>` with the signing secret against
+  `X-Slack-Signature` (`hmac.compare_digest`), and `X-Slack-Request-Timestamp` within five minutes. The endpoint acks at
+  once (Slack wants a 2xx within 3 s, then retries with `X-Slack-Retry-Num`); event ids are stored so retries are answered
+  once; the work runs in a background thread. Messages with `bot_id` or a `subtype` are ignored (no loops). A tool call
+  that changes data goes to the F35 inbox; the decision is sent to the asker in a DM. The bot token is never logged.
+  Slack's agent surfaces (`assistant.threads.*`, now `agents.sessions.*`) are not used: some need a paid plan. Next:
+  Microsoft Teams on the same `Channel`.
+- **Prove:** `tests/test_slack.py`.
+
 ---
 
 ## Order and rough size
@@ -658,5 +688,6 @@ against the live guard model on SIE Cloud or in the live check suites.
 | F34 | Watches: scheduled saved questions and alerts | M | none per run |
 | F35 | Approval inbox | M | none |
 | F36 | Guard on what comes back from systems | S | chat (Qwen3Guard) |
+| F39 | Ask from Slack | M | all (through ask everything) |
 
 For a hackathon demo, the highest-impact order is F1 → F4 → F2 → F5 → F9 → F7 → F12.
