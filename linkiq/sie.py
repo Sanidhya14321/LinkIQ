@@ -139,6 +139,14 @@ class SIE:
         self._enc_cache: OrderedDict[tuple, np.ndarray] = OrderedDict()
         self._score_cache: OrderedDict[tuple, list[float]] = OrderedDict()
         self.cache_hits = 0
+        self.budget = None  # F37: budgets.Budgets; when over() for this request's scope, SIE counts as unreachable
+
+    def _closed(self) -> bool:
+        return self.budget is not None and self.budget.over()
+
+    def _gate(self) -> None:
+        if self._closed():  # the same error as an unreachable server, so every caller takes its SIE-off path
+            raise httpx.ConnectError("daily budget reached")
 
     def _auth(self, base: str) -> dict:
         """The key goes only to the configured SIE origin, never to another server."""
@@ -146,6 +154,8 @@ class SIE:
 
     # --- health ---------------------------------------------------------------------------------------------------
     def _up(self, base: str) -> bool:
+        if self._closed():
+            return False
         with self._lock:
             hit = self._ready.get(base)
             if hit and time.monotonic() - hit[0] < 15:
@@ -202,6 +212,7 @@ class SIE:
         self.broken.pop(model, None)
 
     def _post(self, base: str, path: str, body: dict, kind: str, timeout: float = 60.0) -> dict:
+        self._gate()
         started = time.perf_counter()
         budget = CLOUD_WAIT if self.cloud else 10.0
         attempt = 0
@@ -250,6 +261,8 @@ class SIE:
             if spent is not None:
                 spent[0] += credits
                 spent[1] += 1
+        if credits and self.budget is not None:
+            self.budget.charge(credits)
         return data
 
     def costs(self) -> dict:
@@ -311,6 +324,7 @@ class SIE:
         name = model or self.models["embed"]
         if not texts:
             return np.zeros((0, 0), dtype=np.float32)
+        self._gate()  # not even from the cache: over budget means the SIE-off path, the same as SIE down
         keys =[(name, is_query, t[:2000]) for t in texts]
         with self._lock:
             got = {k: self._enc_cache[k] for k in keys if k in self._enc_cache}
@@ -352,6 +366,7 @@ class SIE:
         return result
 
     def rerank(self, query: str, docs: list[str]) -> list[float]:
+        self._gate()
         key = (self.models["rerank"], query, tuple(d[:2000] for d in docs))
         with self._lock:
             if key in self._score_cache:

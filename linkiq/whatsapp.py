@@ -146,6 +146,8 @@ class Channel:
         who = self.auth.who_user(link["user_id"], self.NAME) if link else None
         if who is None:
             return self.HELP
+        from .alliance import BILL
+        BILL.set({"org": who.org, "user": who.email})  # F37: the person's caps; service.ask adds the source's
         if text.lower() == "unlink":
             with self.store.tx() as db:
                 db.execute(f"DELETE FROM {self.TABLE}_links WHERE {self.COL}=?", (key,))

@@ -172,6 +172,8 @@ class SearchIndex:
     def _safe_build(self, ws):
         from .sie import FEATURE
         FEATURE.set("search index (background)")
+        from .alliance import BILL
+        BILL.set({"ws": ws})  # F37: counts against the workspace's daily budget, and stops spending at its cap
         try:
             self.build(ws)
         except Exception as exc:  # shown on the Search page

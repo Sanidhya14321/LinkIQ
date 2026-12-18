@@ -163,6 +163,11 @@ MIGRATIONS = [
     """CREATE TABLE IF NOT EXISTS slack_links (user TEXT PRIMARY KEY, user_id TEXT NOT NULL, created REAL NOT NULL);
        CREATE TABLE IF NOT EXISTS slack_codes (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE, expires REAL NOT NULL);
        CREATE TABLE IF NOT EXISTS slack_seen (id TEXT PRIMARY KEY, created REAL NOT NULL);""",
+    # 14: budgets (F37). A daily SIE credit cap per scope (`ws:<id>`, `member:<ws>:<email>`, `org:<id>`); budget_spend:
+    #     credits per UTC day and scope, `alerted` the highest alert sent that day (0, 80 or 100).
+    """CREATE TABLE IF NOT EXISTS budgets (scope TEXT PRIMARY KEY, cap REAL NOT NULL, set_by TEXT, updated REAL NOT NULL);
+       CREATE TABLE IF NOT EXISTS budget_spend (day TEXT NOT NULL, scope TEXT NOT NULL, credits REAL NOT NULL DEFAULT 0,
+         alerted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, scope));""",
 ]
 
 

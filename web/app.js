@@ -713,7 +713,8 @@ function turnHtml(t, i) {
         ? `<button data-ask="${esc(c)}">${esc(c)}</button>` : `<button data-choice="${i}:${k}">${esc(c.label)}</button>`).join("")}</div>` : ""}
       ${t.trace?.length ? `<details><summary>How LinkIQ decided</summary>${traceHtml(t.trace)}</details>` : ""}`;
   }
-  return `<div class="q">${esc(t.question)}</div><div class="a ${kind}">${body}</div>`;
+  const budget = t.budget ? `<div class="understood" role="status">${icon("timer", 13)}${esc(t.budget[0].toUpperCase() + t.budget.slice(1))}: rules, plan memory and asking back only, until midnight UTC</div>` : "";
+  return `<div class="q">${esc(t.question)}</div><div class="a ${kind}">${budget}${body}</div>`;
 }
 
 function fillSuggestions() {
@@ -2017,7 +2018,7 @@ async function viewActivity() {
 async function viewModels() {
   $("#view").innerHTML = `${head("Models on Superlinked SIE", "")}<div class="card">${skeleton()}</div>`;
   const fresh = ticket();
-  const [m, c] = await guard(() => Promise.all([api("GET", "/api/models"), api("GET", "/api/costs")])) || [];
+  const [m, c, b] = await guard(() => Promise.all([api("GET", "/api/models"), api("GET", "/api/costs"), api("GET", "/api/budgets").catch(() => null)])) || [];
   if (!m) { if (fresh()) loadError("Models on Superlinked SIE", "Model and cost data couldn't be read.", viewModels); return; }
   if (!fresh()) return;
   const lat = m.latency || {};
@@ -2038,11 +2039,32 @@ async function viewModels() {
     ${Object.entries(lat).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v.calls}</td><td class="num">${v.p50} ms</td><td class="num">${v.p95} ms</td></tr>`).join("") || `<tr><td colspan="4" class="muted">No calls yet.</td></tr>`}</tbody></table></div>
     ${c ? `<div class="card flush"><div class="cardhead"><h2>Cost since start</h2><span class="small muted">${c.mode === "cloud" ? `SIE Cloud${c.balance ? ` · balance $${c.balance.available_usd}` : ""}` : "Local models: no per-call cost"}</span></div><table><thead><tr><th>Feature</th><th class="num">Calls</th><th class="num">Credits</th><th class="num">Cost</th><th class="num">Per call</th></tr></thead><tbody>
     ${Object.entries(c.by_feature).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${v.calls}</td><td class="num">${fmtNum(v.credits)}</td><td class="num">$${v.usd.toFixed(4)}</td><td class="num">$${v.usd_per_call.toFixed(6)}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No calls yet.</td></tr>`}
-    <tr><td><b>Total</b></td><td class="num">${c.calls}</td><td class="num">${fmtNum(c.credits)}</td><td class="num">$${c.usd.toFixed(4)}</td><td></td></tr></tbody></table></div>` : ""}`;
+    <tr><td><b>Total</b></td><td class="num">${c.calls}</td><td class="num">${fmtNum(c.credits)}</td><td class="num">$${c.usd.toFixed(4)}</td><td></td></tr></tbody></table></div>` : ""}
+    ${budgetCard(b)}`;
+  $$("[data-budget]").forEach(f => f.onsubmit = e => { e.preventDefault();
+    const v = f.elements.cap.value.trim(), body = JSON.parse(f.dataset.budget);
+    guard(async () => { await api("PUT", "/api/budgets", {...body, cap: v === "" ? null : Number(v)}); toast(v === "" ? "Cap removed." : "Daily cap saved."); viewModels(); }); });
   $("#warm").onclick = () => guard(async () => { $("#warm").disabled = true; $("#wres").innerHTML = spinner("Loading models…");
     const r = await api("POST", "/api/models/warm");
     $("#wres").textContent = Object.entries(r).map(([k, v]) => `${k} ${typeof v === "number" ? v + " ms" : v}`).join(" · "); },
     () => { $("#wres").textContent = "Warm-up failed."; }).finally(() => { const b = $("#warm"); if (b) b.disabled = false; });
+}
+
+// F37: today's (UTC) model credits against the daily cap, for the workspaces you own, their members and your org.
+function budgetCard(b) {
+  if (!b || (!Object.keys(b.workspaces).length && !b.org)) return "";
+  const label = id => (S.me.workspaces.find(w => w.id === id) || {}).label || id;
+  const row = (name, line, scope, sub = false) => `<tr><td${sub ? ' class="small" style="padding-left:var(--s-6)"' : ""}>${esc(name)}</td>
+    <td class="num">${fmtNum(line.spent)}</td><td class="num">${line.cap == null ? "no cap" : fmtNum(line.cap)}</td>
+    <td>${line.reached ? `<span class="pill warn">${icon("timer", 12)}reached: answering without models</span>` : line.cap != null && line.spent >= line.cap * 0.8 ? `<span class="pill warn">over 80%</span>` : `<span class="pill ok">models on</span>`}</td>
+    <td><form class="row" style="gap:6px;justify-content:flex-end" data-budget='${esc(JSON.stringify(scope))}'><label class="sr-only" for="bc-${esc(JSON.stringify(scope))}">Daily cap for ${esc(name)} (credits)</label>
+      <input id="bc-${esc(JSON.stringify(scope))}" name="cap" type="number" min="0" step="any" inputmode="decimal" placeholder="no cap" value="${line.cap ?? ""}" style="width:8em">
+      <button class="small" type="submit">Save</button></form></td></tr>`;
+  const rows = Object.entries(b.workspaces).map(([ws, line]) => row(label(ws), line, {workspace: ws})
+    + Object.entries(line.members).map(([email, m]) => row(email, m, {workspace: ws, email}, true)).join("")).join("");
+  return `<div class="card flush"><div class="cardhead"><h2>Daily model budget</h2><span class="small muted">Credits today (${esc(b.day)}, UTC). At the cap, that scope answers without models (rules, plan memory, asking back) until midnight UTC; owners are alerted at 80% and 100%.</span></div>
+    <table><thead><tr><th>Scope</th><th class="num">Spent</th><th class="num">Cap</th><th>Status</th><th><span class="sr-only">Set cap</span></th></tr></thead><tbody>
+    ${b.org ? row(`${b.org.name} (organization)`, b.org, {org: true}) : ""}${rows}</tbody></table></div>`;
 }
 
 async function viewAI() {

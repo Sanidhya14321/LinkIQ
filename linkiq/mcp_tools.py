@@ -147,19 +147,21 @@ class McpTools:
         cached = self.store.get(DESC_KIND, key)
         if cached and cached.get("text"):
             return cached["text"] + tail
-        self._queue(key, info["label"], short, cols)
+        self._queue(key, info["label"], short, cols, w)
         return f"Rows of `{short}` in {info['label']}." + tail
 
-    def _queue(self, key: str, label: str, table: str, cols: list[dict]) -> None:
+    def _queue(self, key: str, label: str, table: str, cols: list[dict], ws: str = "") -> None:
         with self._lock:
             if key in self._pending:
                 return
             self._pending.add(key)
-        threading.Thread(target=self._write_desc, args=(key, label, table, cols), daemon=True).start()
+        threading.Thread(target=self._write_desc, args=(key, label, table, cols, ws), daemon=True).start()
 
-    def _write_desc(self, key: str, label: str, table: str, cols: list[dict]) -> None:
+    def _write_desc(self, key: str, label: str, table: str, cols: list[dict], ws: str = "") -> None:
+        from .alliance import BILL
         from .sie import FEATURE
         FEATURE.set("MCP tool descriptions (background)")
+        BILL.set({"ws": ws})  # F37: the workspace's daily budget
         try:
             if not self.sie.gen_ready():
                 return
