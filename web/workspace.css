@@ -397,3 +397,28 @@ details.desk-steps { margin:0; }
   .shell #view .grid2 { gap:0; }
   .shell td.cellact { white-space:normal; }
 }
+
+/* F45: Connections graph on the Knowledge base page */
+#graph .glegends { display:flex; flex-wrap:wrap; gap:14px; align-items:center; margin:0 0 10px; font-size:.8125rem; }
+#graph .glegend { display:inline-flex; align-items:center; gap:6px; }
+#graph .glegend i { width:10px; height:10px; border-radius:50%; background:var(--c); display:inline-block; }
+#graph .gwrap { display:grid; grid-template-columns:minmax(0,1fr) 260px; gap:14px; align-items:start; }
+#graph svg { width:100%; height:auto; display:block; }
+#graph .k-database { --c:var(--plot); }
+#graph .k-dataset { --c:var(--warn); }
+#graph .k-system { --c:var(--emphasis); }
+#graph .gedge path { fill:none; stroke:var(--line); opacity:.9; transition:stroke .15s, opacity .15s; }
+#graph .gedge text { font-size:12px; fill:var(--muted); text-anchor:middle; paint-order:stroke; stroke:var(--surface); stroke-width:3px; }
+#graph .gedge.on path { stroke:var(--accent); opacity:1; }
+#graph .gedge.on text { fill:var(--text); font-weight:600; }
+#graph .gnode { cursor:pointer; outline:none; }
+#graph .gnode circle { fill:var(--c); fill-opacity:.25; stroke:var(--c); stroke-width:2; transition:fill-opacity .15s; }
+#graph .gnode text { font-size:14px; fill:var(--text); paint-order:stroke; stroke:var(--surface); stroke-width:4px; }
+#graph .gnode:hover circle, #graph .gnode:focus-visible circle, #graph .gnode.on circle { fill-opacity:.9; }
+#graph .gnode:focus-visible text, #graph .gnode.on text { font-weight:600; }
+#graph aside { border-left:1px solid var(--line); padding-left:16px; font-size:.84375rem; max-height:460px; overflow:auto; }
+#graph aside h3 { font-size:.8125rem; margin:14px 0 6px; color:var(--muted); font-weight:600; }
+#graph aside .gtitle { font-size:1rem; color:var(--text); margin:0 0 2px; }
+#graph aside ul { margin:0; padding-left:16px; display:grid; gap:4px; }
+@media (max-width: 900px) { #graph .gwrap { grid-template-columns:1fr; } #graph aside { border-left:0; padding-left:0; border-top:1px solid var(--line); padding-top:10px; max-height:none; } }
+@media (prefers-reduced-motion: reduce) { #graph * { transition:none !important; } }

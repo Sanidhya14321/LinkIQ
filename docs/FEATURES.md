@@ -835,6 +835,17 @@ planner, each equal to SQL.
   `glossary_put` (owner only, plans remembered for changed words dropped). A term the glossary already has is kept as
   the owner left it. No SIE call. Starter questions use only terms that bound.
 
+### F45. Connections graph: every source, what it offers and how they link
+**Status:** done (2026-12-20): `GET /api/knowledge/graph`; checked in the browser on the demo account: 14 sources
+(4 databases, 5 datasets, 5 APIs / MCP servers), 6 linked pairs from F30's 25 value links; selecting Flights lists its 5
+tables (rows, columns, protected columns) and 18 links.
+- **What:** the Knowledge base page opens with a graph. Nodes are the sources a person reads, coloured by kind (database,
+  dataset, API / MCP); edges join sources whose columns hold the same values, labelled with the shared-value count and,
+  on hover, the column pairs. Selecting a node lists what it offers (tables with rows and columns, or enabled tools, marked
+  when they change data) and its links. A small deterministic force layout in plain JS (no library, no build step).
+- **Rules:** names and counts only, never values; a partner's source shows only what its agreement does (`Policy.view`
+  / `system_view`); links are F30's (database and dataset sources read in full, never partner or row-scoped ones).
+
 ---
 
 ## Order and rough size

@@ -177,6 +177,32 @@ class Knowledge:
         return [{"text": n["text"], "table": n["tbl"], "author": n["author"]} for n in self.notes(who, ws)
                 if not n["tbl"] or n["tbl"] in short]
 
+    def graph(self, who: Who) -> dict:
+        """F45: every source this person reads as a node (kind, what it offers: tables or tools) and the value links
+        between them as edges. Names and counts only, never values; a partner's node shows only what its agreement does."""
+        from .query import Policy
+        nodes = []
+        for ws, role in who.roles.items():
+            try:
+                w = self.ws.get(ws)
+            except Exception:  # removed meanwhile
+                continue
+            meta, scope = w.get("meta") or {}, who.scopes.get(ws)
+            if isinstance(scope, Policy):
+                meta = scope.system_view(meta) if w["kind"] == "system" else scope.view(meta)
+            node = {"id": ws, "label": w["label"], "kind": w["kind"], "role": role,
+                    "engine": (meta.get("system") or {}).get("kind") or meta.get("engine") or ("postgres" if w["kind"] == "database" else w["kind"])}
+            if w["kind"] == "system":
+                node["tools"] = [{"title": t.get("title") or t.get("name"), "read_only": bool(t.get("read_only"))}
+                                 for t in meta.get("tools", []) if t.get("enabled")]
+            else:
+                hidden = {t: set(meta.get("pii", {}).get(t, [])) | set(meta.get("mask", {}).get(t, [])) for t in meta.get("shared", [])}
+                node["tables"] = [{"name": t.split(".", 1)[-1], "columns": len(meta.get("tables", {}).get(t, [])),
+                                   "protected": len(hidden.get(t, ())), "rows": (meta.get("rows") or {}).get(t)}
+                                  for t in meta.get("shared", [])]
+            nodes.append(node)
+        return {"nodes": sorted(nodes, key=lambda n: (n["kind"], n["label"])), "links": self.links(who)}
+
     def overview(self, who: Who) -> dict:
         return {"links": self.links(who), "notes": self.notes(who),
                 "sources": [{"id": s["id"], "label": s["label"]} for s in self.sources(who)]}

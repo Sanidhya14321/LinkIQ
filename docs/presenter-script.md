@@ -55,6 +55,20 @@ Choose **Stays**:
 4. `how many cheap listings per city` → **asked back**: "cheap" isn't defined.
 5. `how many budget listings per city` → answered: "budget listing" is in Wayfare's glossary (price under 80).
 
+## 3b. A new source is useful in minutes (40 s)
+
+Open **Quality** on Stays.
+
+1. **Self-test:** the moment a source connects, LinkIQ writes questions from its schema, answers them and checks each
+   against SQL it built itself (Stays: 47 of 50 right, 0 kept if wrong).
+2. **Starter packs:** six industries (Retail, Travel, SaaS and startups, Lending and NBFC, Logistics, Clinics). Travel fits
+   Stays 7/7, the others 0, so the fit also tells which business this is. **Add pack** puts "nightly rate", "top host",
+   "property kind" in the glossary.
+3. Back on **Ask**: the chips with a ✓ were proven by the self-test. Ask `nightly rate for top host` → 190.77, equal to SQL.
+
+> "No consultant, no semantic-layer project: connect, and in five minutes the team asks in its own words, and every
+> starter question has already been checked."
+
 ## 4. Privacy and the guard (40 s)
 
 1. `show host names` → refused: personal column.
@@ -101,3 +115,13 @@ Open **Results**: **39 / 39 questions right, 0 wrong, 41 / 41 checks, 17 answers
 checked against.
 
 > "Every number you saw today is on this page, checked against the source it came from."
+
+## 10. Why this wins in the market (30 s)
+
+> "Small models on Superlinked make this cheap enough for everyone: about $0.0002 a question, so a $500 test budget is
+> about 2.5 million questions. Rules and plan memory answer many questions with no model call at all."
+
+- **Startups and SaaS teams:** MRR, churn and usage questions with no data team (the SaaS pack), watches when a number moves.
+- **Tech companies:** MCP tools give engineers' AI assistants read-only, audited access to production data.
+- **India:** SMEs on Excel, Sheets and Tally exports, NBFCs (the Lending pack); personal data withheld fits the DPDP Act.
+- **Regulated companies everywhere:** zero wrong answers, a tamper-evident record per answer, approvals for any change.

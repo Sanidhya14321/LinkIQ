@@ -629,6 +629,12 @@ def knowledge(w: Who = Depends(who)):
     return service.knowledge.overview(w)
 
 
+@app.get("/api/knowledge/graph")
+def knowledge_graph(w: Who = Depends(who)):
+    """F45: sources as nodes (what each offers) and the value links between them, for the Connections page."""
+    return service.knowledge.graph(w)
+
+
 @app.post("/api/knowledge/notes")
 def knowledge_note(data: dict = JSON, w: Who = Depends(who)):
     return service.knowledge.add_note(w, str(data.get("workspace") or ""), data.get("text"), data.get("table") or None,
