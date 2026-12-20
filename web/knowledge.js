@@ -5,12 +5,12 @@ const KB_INTRO = "What LinkIQ knows across your sources: columns in different so
 
 export async function viewKnowledge(ctx) {
   const {head, guard, ticket, loading} = ctx;
-  loading("Knowledge base", KB_INTRO);
+  loading("Connections", KB_INTRO);
   const fresh = ticket();
   const [k, g] = await guard(() => Promise.all([api("GET", "/api/knowledge"), api("GET", "/api/knowledge/graph")])) || []; if (!k || !fresh()) return;
   const side = x => `<b>${esc(x.label)}</b> <span class="muted">· ${esc(x.table)}.</span><span class="mono">${esc(x.column)}</span>`;
   const label = id => (k.sources.find(s => s.id === id) || {}).label || "";
-  $("#view").innerHTML = `${head("Knowledge base", KB_INTRO)}
+  $("#view").innerHTML = `${head("Connections", KB_INTRO)}
     <div class="facts"><div><b>${fmtNum(k.sources.length)}</b><span>sources read</span></div><div><b>${fmtNum(k.links.length)}</b><span>links between sources</span></div><div><b>${fmtNum(k.notes.length)}</b><span>notes</span></div></div>
     ${graphCard(g)}
     <div class="card flush"><div class="cardhead"><h2>Links between sources</h2></div>
@@ -112,7 +112,7 @@ function graphCard(g) {
       <circle cx="${x}" cy="${y}" r="${r}"/><text x="${x + (right ? r + 6 : -r - 6)}" y="${y + 4}" text-anchor="${right ? "start" : "end"}">${esc(d.label)}</text></g>`;
   }).join("");
   const counts = Object.entries(KIND).map(([k, v]) => `<span class="glegend k-${k}"><i></i>${v} · ${g.nodes.filter(d => d.kind === k).length}</span>`).join("");
-  return `<section class="card" id="graph"><div class="cardhead"><h2>Connections</h2>
+  return `<section class="card" id="graph"><div class="cardhead"><h2>Source map</h2>
       <p>Every source you can read, and which ones hold the same values (codes, names, ids), found by LinkIQ from the values with no model call. Select a source to see what it offers.</p></div>
     <div class="glegends">${counts}<span class="small muted">${fmtNum(Object.keys(pairs).length)} linked pairs · numbers are shared values</span></div>
     <div class="gwrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Graph of ${n} sources and ${Object.keys(pairs).length} links">${edges}${nodes}</svg>

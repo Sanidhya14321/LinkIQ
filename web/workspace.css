@@ -27,6 +27,8 @@ body:not(.land) .modal-bg { background:var(--scrim); }
 .shell .side { width:auto; padding:0 15px; gap:0; height:100dvh; overflow:hidden; }
 .shell .sidehead { height:69px; padding-inline:5px; }
 .shell .side .themerow button { min-width:30px; height:27px; }
+.shell .side .themerow .link { min-width:auto; display:inline-flex; align-items:center; gap:6px; font-size:.8125rem; color:var(--muted); }
+.shell .side .themerow .link:hover { color:var(--text); }
 .shell .brand { font:680 1.44rem var(--font); letter-spacing:-.04em; padding:0; gap:8px; }
 .shell .brand .mark { width:32px; height:32px; }
 .shell .sidebody { display:flex; flex-direction:column; flex:1; gap:14px; min-height:0; }
