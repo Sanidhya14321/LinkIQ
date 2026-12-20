@@ -37,7 +37,6 @@ import psycopg
 BASE = os.environ.get("LINKIQ_URL", "http://127.0.0.1:8300")
 PG = os.environ.get("LINKIQ_PG", "postgresql://{}@127.0.0.1:55432/{}")
 FL, ST = PG.format("flights_reader", "flights"), PG.format("stays_reader", "stays")
-SAAS = PG.format("saas_reader", "saas")  # make saas-data: synthetic Wayfare for Business accounts
 SUPPORT = os.environ.get("DEMO_SYSTEM_URL", "http://127.0.0.1:8400")
 SUPPORT_KEY = os.environ.get("DEMO_SYSTEM_KEY", "demo-key")
 PASSWORD = "linkiq-demo"  # a local demo account only
@@ -146,8 +145,6 @@ def ensure_sources(demo: Person, meseta: Person) -> dict[str, str]:
            "connect", "Flights: Postgres, 5 tables (airports, countries, regions, airlines, 65,282 routes)")
     ensure(demo, "Stays", lambda n: demo.api("POST", "/api/workspaces", json={"label": n, "url": ST}),
            "connect", "Stays: Postgres, 4 tables (55,807 listings, neighbourhoods, cities, 60,000 reviews)")
-    ensure(demo, "Business subscriptions", lambda n: demo.api("POST", "/api/workspaces", json={"label": n, "url": SAAS}),
-           "connect", "Business subscriptions: Postgres, synthetic Wayfare for Business accounts (400)")
     for label, kind, url, auth in SYSTEMS:
         ensure(demo, label, lambda n, kind=kind, url=url, auth=auth: demo.api(
             "POST", "/api/systems", json={"label": n, "kind": kind, "url": url} | ({"auth": auth} if auth else {})),
@@ -312,20 +309,6 @@ def prove_flights(demo: Person, ids: dict[str, str]) -> None:
                     workspace=fl)
         check("plan memory", "the choice is remembered: the same question is answered from plan memory",
               again.get("planner") == "memory", again.get("planner"))
-
-
-def prove_saas(demo: Person, ids: dict[str, str]) -> None:
-    ws = ids.get("Business subscriptions")
-    if not ws:
-        return
-    print("\nBusiness subscriptions (synthetic): the SaaS and startups starter pack (F44)")
-    out = demo.api("POST", f"/api/workspaces/{ws}/packs/saas")
-    check("starter packs", "SaaS and startups pack added to Business subscriptions", bool(out), out)
-    by_plan = {k: float(v) for k, v in sql(SAAS, "select plan, sum(mrr_usd) from accounts group by 1")}
-    ask(demo, "starter packs", "mrr by plan", lambda o: (same(pairs(o), by_plan), by_plan), workspace=ws)
-    churned = float(sql(SAAS, "select sum(mrr_usd) from accounts where churned")[0][0])
-    ask(demo, "starter packs", "mrr for churned", lambda o: (any(close(v, churned) for v in nums(o["rows"])),
-                                                             {"truth": churned}), workspace=ws)
 
 
 def prove_stays(demo: Person, pedro: Person, ids: dict[str, str]) -> None:
@@ -596,7 +579,6 @@ def main() -> int:
     before = demo.api("GET", "/api/costs").get("credits", 0)
     prove_flights(demo, ids)
     prove_stays(demo, pedro, ids)
-    prove_saas(demo, ids)
     prove_files(demo, ids)
     prove_systems(demo, ids)
     prove_cross(demo, orion, ids)

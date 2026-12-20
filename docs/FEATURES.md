@@ -825,9 +825,7 @@ lead with four proven questions, and "how many superhost listings" answered 18,2
 missing columns never guessed, a personal column never bound, unrelated packs empty). Live in the Apple containers: on
 Stays, Travel and hospitality fits 7/7 and the other four packs 0; after adding it, "nightly rate by property kind"
 (Entire villa 528.87), "nightly rate for top host" (190.77) and "capacity in Porto" (57,342) were answered by the glossary
-planner, each equal to SQL. Demo source (`make saas-data`, synthetic): Postgres `saas`, 400 accounts, connected as
-"Business subscriptions" in `scripts/demo.py` with the SaaS pack; SQL truth: mrr by plan Growth 67,417.65, Scale
-330,969.83, Starter 13,688.25; mrr for churned 81,160.37.
+planner, each equal to SQL.
 - **What:** five packs in `linkiq/packs.py` (Retail and e-commerce, Travel and hospitality, Lending and NBFC, Logistics
   and delivery, Clinics and healthcare): the measures, yes/no filters and groupings each industry talks in, with candidate
   column names. `GET /api/workspaces/{ws}/packs` shows what each would bind on the person's view, best fit first (so the
