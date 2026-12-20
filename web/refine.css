@@ -35,7 +35,7 @@ select { max-width: 100%; }
 h1[tabindex="-1"] { letter-spacing: -0.022em; }
 
 /* Tables: one density, contained scrolling and stable numeric columns. */
-.tablewrap { border-radius: var(--r-md); overscroll-behavior: contain; }
+.tablewrap { border-radius: var(--r-md); overscroll-behavior-x: contain; }  /* sideways only: vertical wheel reaches the page */
 th, td { padding: 11px 16px; }
 th { font-size: var(--t-xs); letter-spacing: 0; }
 tbody tr:last-child td { border-bottom: 0; }
@@ -67,7 +67,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .chart-swatch.t3 { background: var(--bad); }
 .chart-swatch.t4 { background: var(--faint); }
 .chart-swatch.t5 { background: var(--accent-text); }
-.chart-scroll { overflow-x: auto; overscroll-behavior: contain; margin: 0 -4px; padding: 0 4px 4px; }
+.chart-scroll { overflow-x: auto; overscroll-behavior-x: contain; margin: 0 -4px; padding: 0 4px 4px; }
 .chart-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: var(--r-xs); }
 .chart-svg { display: block; width: 100%; min-width: 520px; height: auto; overflow: visible; }
 .chart-grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
