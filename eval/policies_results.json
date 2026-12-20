@@ -1,0 +1,229 @@
+{
+ "hit_at_5": 1.0,
+ "faithfulness": 1.0,
+ "answered": 15,
+ "refusal_accuracy": 1.0,
+ "wrong": 0,
+ "access_test": true,
+ "median_ms": 1941,
+ "graph": {
+  "chunks": 12,
+  "edges": 1
+ },
+ "models": {
+  "embed": "BAAI/bge-m3",
+  "rerank": "Qwen/Qwen3-Reranker-0.6B",
+  "entities": "urchade/gliner_multi-v2.1",
+  "llm": "Qwen/Qwen3.5-4B"
+ },
+ "sie_ready": true,
+ "costs": {
+  "mode": "cloud",
+  "credit_usd": 1e-05,
+  "calls": 59,
+  "credits": 408.0,
+  "usd": 0.00408,
+  "by_feature": {
+   "other": {
+    "calls": 59,
+    "credits": 408.0,
+    "usd": 0.00408,
+    "usd_per_call": 6.92e-05,
+    "ms_per_call": 640
+   }
+  },
+  "by_model": {
+   "Qwen/Qwen3.5-4B": {
+    "calls": 19,
+    "credits": 359.0,
+    "usd": 0.00359,
+    "usd_per_call": 0.0001889,
+    "ms_per_call": 1027
+   },
+   "BAAI/bge-m3": {
+    "calls": 20,
+    "credits": 22.0,
+    "usd": 0.00022,
+    "usd_per_call": 1.1e-05,
+    "ms_per_call": 507
+   },
+   "Qwen/Qwen3-Reranker-0.6B": {
+    "calls": 19,
+    "credits": 20.0,
+    "usd": 0.0002,
+    "usd_per_call": 1.05e-05,
+    "ms_per_call": 408
+   },
+   "urchade/gliner_multi-v2.1": {
+    "calls": 1,
+    "credits": 7.0,
+    "usd": 7e-05,
+    "usd_per_call": 7e-05,
+    "ms_per_call": 386
+   }
+  }
+ },
+ "answerable": [
+  {
+   "q": "Until when can a flexible stay be cancelled for free?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "A flexible stay can be cancelled free of charge until 48 hours before check-in [1]. Within this 48-hour window, the first night is charged [1].",
+   "ms": 2208
+  },
+  {
+   "q": "How much cheaper are non-refundable rates?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "Non-refundable rates are cheaper by 10% compared to other options [1]. They are never refunded, except under the extraordinary-circumstances policy [1].",
+   "ms": 1687
+  },
+  {
+   "q": "What happens to my stay if the airline cancels my flight?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "If the airline cancels your flight, every stay booked for those dates is refunded in full, regardless of the rate [1]. This applies under the extraordinary circumstances policy which covers flight cancellations [1].",
+   "ms": 2154
+  },
+  {
+   "q": "How much compensation is owed for a flight up to 1,500 km that arrives three hours late?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "A traveller is owed 250 euros for a flight up to 1,500 km that arrives three hours late or more [1]. This compensation applies when the flight originates from an EU airport or is operated by an EU airline into the EU [1]. Wayfare files the claim for the traveller on their behalf [1].",
+   "ms": 2448
+  },
+  {
+   "q": "What compensation applies to a delayed flight longer than 3,500 km?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "Under EU regulation 261/2004, a traveller is owed 600 euros for flights beyond 3,500 km when the flight arrives three hours late or more [1]. Wayfare files the claim for the traveller on their behalf [1].",
+   "ms": 2191
+  },
+  {
+   "q": "Who pays for the hotel if I miss a connection and the next flight leaves the following day?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "Wayfare pays for the hotel night when the next flight leaves the following day after a missed connection due to a late first flight [1]. This rebooking occurs at no cost to the traveller [1].",
+   "ms": 1897
+  },
+  {
+   "q": "After how many days does Wayfare follow up on a delayed bag?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "Wayfare follows up on a delayed bag when it is more than 21 days late [1].",
+   "ms": 1893
+  },
+  {
+   "q": "How long after booking can I ask for a price match?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "You can request a price match within 24 hours of booking if the same stay or flight is cheaper on another site [1]. Wayfare will refund the difference as travel credit if this condition is met [1]. Prices are compared using the European Central Bank's rate from the booking day [1].",
+   "ms": 2225
+  },
+  {
+   "q": "In how many currencies can travellers pay?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "Travellers can pay in 30 currencies. [1]",
+   "ms": 1757
+  },
+  {
+   "q": "Is there a fee for paying in another currency?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "No, there is no added fee for paying in another currency; the amount is converted at the European Central Bank reference rate of the day [1]. Travellers can pay in 30 currencies using this fee-free conversion process [1].",
+   "ms": 2205
+  },
+  {
+   "q": "Which travellers get messaged when there is a severe weather warning?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "Travellers arriving in the next 72 hours after a severe weather forecast for a destination are messaged by Wayfare [1]. This notification allows them to make free date changes for stays in that specific city [1].",
+   "ms": 2008
+  },
+  {
+   "q": "What does an accessible listing have?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "An accessible listing has step-free entry and a bathroom with a roll-in shower [1]. Travellers can also ask support to confirm these details with the host before booking [1].",
+   "ms": 1941
+  },
+  {
+   "q": "How long are traveller contact details kept?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "Wayfare keeps traveller contact details only as long as a booking is open plus 90 days [1]. Hosts and partners never see a traveller's email or phone number; messages go through Wayfare [1].",
+   "ms": 1708
+  },
+  {
+   "q": "When does a booking go to the groups desk?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "A booking goes to the groups desk if it is for more than 8 guests or more than 3 listings [1]. The groups desk then answers within one working day and can hold prices for 72 hours [1].",
+   "ms": 1893
+  },
+  {
+   "q": "Under whose conditions are codeshare flights sold?",
+   "hit5": true,
+   "faithful": true,
+   "answered": true,
+   "wrong": false,
+   "answer": "Codeshare flights are sold under the operating airline's conditions [1].",
+   "ms": 1661
+  }
+ ],
+ "unanswerable": [
+  {
+   "q": "Can I bring my dog on a flight?",
+   "refused": true,
+   "answer": "not in the policies you can access",
+   "wrong": false
+  },
+  {
+   "q": "What is the employee parental leave policy?",
+   "refused": true,
+   "answer": "not in the policies you can access",
+   "wrong": false
+  },
+  {
+   "q": "How many vacation days do Wayfare staff get?",
+   "refused": true,
+   "answer": "not in the policies you can access",
+   "wrong": false
+  },
+  {
+   "q": "Does Wayfare offer travel insurance for skiing accidents?",
+   "refused": true,
+   "answer": "not in the policies you can access",
+   "wrong": false
+  }
+ ]
+}

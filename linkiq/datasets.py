@@ -1030,7 +1030,7 @@ class Datasets:
         require(len(keys) == 1, 422, "no_key", "Labels need a table with a one-column primary key.")
         return keys[0]
 
-    def _stage(self, conn, stage):
+    def _label_target(self, conn, stage):
         conn.execute(S.SQL("CREATE SCHEMA IF NOT EXISTS {}").format(S.Identifier(LABEL_SCHEMA)))
         conn.execute(S.SQL("CREATE TABLE IF NOT EXISTS {}.{} (k text PRIMARY KEY, label text, score real)").format(
             S.Identifier(LABEL_SCHEMA), S.Identifier(stage)))
@@ -1041,7 +1041,7 @@ class Datasets:
         schema, name = table.split(".", 1)
         rel = S.SQL("{}.{}").format(S.Identifier(schema), S.Identifier(name))
         with self._write() as conn:
-            st = self._stage(conn, stage)
+            st = self._label_target(conn, stage)
             rows = conn.execute(S.SQL(
                 "SELECT t.{k}::text, left(COALESCE(t.{c}::text, ''), 2000) FROM {rel} t WHERE NOT EXISTS "
                 "(SELECT 1 FROM {st} s WHERE s.k = t.{k}::text) ORDER BY t.{k} LIMIT {n}").format(
@@ -1051,7 +1051,7 @@ class Datasets:
 
     def label_stage(self, stage, rows: list[tuple[str, str | None, float | None]]) -> None:
         with self._write() as conn:
-            st = self._stage(conn, stage)
+            st = self._label_target(conn, stage)
             conn.cursor().executemany(S.SQL("INSERT INTO {} (k, label, score) VALUES (%s, %s, %s) ON CONFLICT (k) DO NOTHING")
                                       .format(st), rows)
             conn.commit()
@@ -1067,7 +1067,7 @@ class Datasets:
         rel = S.SQL("{}.{}").format(S.Identifier(schema), S.Identifier(name))
         a = S.Identifier
         with self._write() as conn:
-            st = self._stage(conn, stage)
+            st = self._label_target(conn, stage)
             conn.execute(S.SQL("ALTER TABLE {} DROP COLUMN IF EXISTS {}, DROP COLUMN IF EXISTS {}").format(rel, a(out), a(score)))
             conn.execute(S.SQL("ALTER TABLE {} ADD COLUMN {} text, ADD COLUMN {} real").format(rel, a(out), a(score)))
             conn.execute(S.SQL("UPDATE {} t SET {} = s.label, {} = s.score FROM {} s WHERE t.{}::text = s.k").format(
