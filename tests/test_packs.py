@@ -29,3 +29,14 @@ def test_personal_columns_never_bind_and_unrelated_packs_stay_empty():
     assert bind(STAYS, "clinics") == [] and questions([]) == []
     assert {e["term"] for e in bind(META, "retail")} >= {"revenue", "units sold"}  # total on invoice, quantity on lines
     assert all(len(p["terms"]) >= 5 for p in PACKS.values())
+
+
+def test_saas_pack_binds_startup_metrics():
+    meta = {"tables": {"public.accounts": COLS(("account_id", "bigint"), ("plan", "text"), ("mrr_usd", "numeric"),
+                                               ("seats", "integer"), ("churned", "boolean"), ("utm_source", "text"))},
+            "pii": {}, "fks": []}
+    meta["shared"] = sorted(meta["tables"])
+    got = {e["term"]: e["definition"] for e in bind(meta, "saas")}
+    assert got["mrr"] == {"table": "public.accounts", "column": "mrr_usd", "op": "sum"}
+    assert got["churned"]["value"] is True and got["plan"]["column"] == "plan" and "trial" not in got
+    assert questions([e for e in bind(meta, "saas")])[0] == "mrr by plan"

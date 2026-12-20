@@ -19,6 +19,16 @@ PACKS: dict[str, dict] = {
         ("product category", "dimension", None, ["category", "product_category", "category_name"], []),
         ("channel", "dimension", None, ["channel", "sales_channel", "source"], []),
     ]},
+    "saas": {"label": "SaaS and startups", "terms": [
+        ("mrr", "measure", "sum", ["mrr", "monthly_revenue", "mrr_usd", "mrr_inr", "subscription_amount", "amount"], ["monthly recurring revenue"]),
+        ("arpa", "measure", "avg", ["mrr", "monthly_revenue", "mrr_usd", "subscription_amount"], ["average revenue per account"]),
+        ("seats", "measure", "sum", ["seats", "licenses", "users_count", "user_count"], ["licences"]),
+        ("usage", "measure", "sum", ["events", "api_calls", "usage", "sessions", "requests"], []),
+        ("churned", "filter", None, ["churned", "is_churned", "cancelled", "canceled"], ["churn"]),
+        ("trial", "filter", None, ["is_trial", "trial", "on_trial"], ["trialing"]),
+        ("plan", "dimension", None, ["plan", "plan_name", "tier", "pricing_plan"], ["tier"]),
+        ("acquisition channel", "dimension", None, ["utm_source", "channel", "acquisition_channel", "source"], ["channel"]),
+    ]},
     "travel": {"label": "Travel and hospitality", "terms": [
         ("nightly rate", "measure", "avg", ["price_eur", "price", "nightly_rate", "rate", "adr"], ["adr", "average rate"]),
         ("capacity", "measure", "sum", ["accommodates", "capacity", "seats", "guests"], ["guest capacity"]),

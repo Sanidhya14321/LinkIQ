@@ -560,8 +560,9 @@ def warm(w: Who = Depends(who)):
 
 
 @app.get("/api/workspaces/{ws}/suggestions")
-def suggestions(ws: str, context: str = "", w: Who = Depends(who)):
-    return service.suggestions(w, ws, context)
+def suggestions(ws: str, context: str = "", detail: bool = False, w: Who = Depends(who)):
+    """detail=true: {questions, checked} so the UI can mark questions the self-test proved (F43)."""
+    return service.suggestions(w, ws, context, detail)
 
 
 @app.get("/api/conversations")

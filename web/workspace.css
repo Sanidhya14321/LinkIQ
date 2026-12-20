@@ -173,6 +173,7 @@ details.desk-steps { margin:0; }
 #ask-suggestions button { padding:10px 14px; font-size:.84375rem; white-space:normal; height:auto; text-align:left; background:transparent; box-shadow:none; color:var(--text); }
 #ask-suggestions button:hover { background:var(--selected); border-color:var(--accent-line); }
 #ask-suggestions svg { color:var(--emphasis); }
+#ask-suggestions button.checked { border-color:var(--accent-line); gap:6px; }
 .shell .threadbar { justify-content:flex-end; gap:6px; padding:0 0 16px; margin-bottom:15px; border-bottom:1px solid var(--line); }
 .shell .q { border-radius:14px 14px 4px 14px; line-height:1.5; }
 .shell .a { box-shadow:none; border-radius:16px; padding:22px 24px; }

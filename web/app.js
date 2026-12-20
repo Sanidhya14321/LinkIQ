@@ -82,9 +82,9 @@ async function loadWorkspace() {
     localStorage.setItem("linkiq:ws", S.ws);
     const ws = S.ws;
     [S.wsInfo, S.convs] = await Promise.all([api("GET", `/api/workspaces/${ws}`), api("GET", `/api/conversations?ws=${ws}`)]);
-    api("GET", `/api/workspaces/${ws}/suggestions`).then(s => {
+    api("GET", `/api/workspaces/${ws}/suggestions?detail=true`).then(s => {
       if (S.ws !== ws) return;
-      S.suggestions = s;
+      S.suggestions = s.questions; S.checked = new Set(s.checked);
       if (S.view === "ask" && !S.thread.length) fillSuggestions();
     }).catch(() => {});
   } else S.convs = [];
@@ -698,7 +698,10 @@ function fillSuggestions() {
   const panel = $("#ask-suggestions");
   if (!panel) return;
   const examples = S.suggestions.length ? S.suggestions : ["What can I ask?", "Show my sources"];
-  panel.innerHTML = examples.map(s => `<button type="button" data-ask="${esc(s)}">${esc(s)}</button>`).join("");
+  const checked = S.checked || new Set();
+  panel.innerHTML = examples.map(s => checked.has(s)
+    ? `<button type="button" class="checked" data-ask="${esc(s)}" title="Checked against your data by the self-test">${icon("check", 13)}${esc(s)}</button>`
+    : `<button type="button" data-ask="${esc(s)}">${esc(s)}</button>`).join("");
   $$("[data-ask]",panel).forEach(b=>b.onclick=()=>ask(b.dataset.ask));
 }
 
@@ -1223,7 +1226,8 @@ async function viewQuality() {
       ${tableHtml([
         {key: "label", label: "Pack", render: p => `<td><b>${esc(p.label)}</b><div class="xs faint">${esc(p.fit)} terms fit</div></td>`},
         {key: "terms", label: "Terms", sort: false, render: p => `<td class="cellwrap small">${p.terms.map(t => `<b>${esc(t.term)}</b>: <span class="mono">${esc(t.meaning)}</span>`).join("<br>")}</td>`},
-        {key: "actions", label: "", sort: false, render: p => actionsCell(`<button class="small" data-pack="${esc(p.pack)}">Add pack</button>`)},
+        {key: "actions", label: "", sort: false, render: p => actionsCell(p.terms.every(t => terms.some(e => e.term === t.term))
+          ? `<span class="pill ok">Added</span>` : `<button class="small" data-pack="${esc(p.pack)}">Add pack</button>`)},
       ], fits, {flush: true, unit: "packs"})}</section>` : ""}
     <section class="card flush" id="qterms"><div class="cardhead"><h2>Glossary</h2><p>Your team's own words as checked plan parts. LinkIQ applies them before its general rules and never answers a question that uses one without it. Terms found in your columns start off.</p></div>
       ${tableHtml([
