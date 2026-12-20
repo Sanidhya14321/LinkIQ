@@ -509,7 +509,12 @@ MCP `export_answer`; checked in `make check-integration` and `tests/test_export.
   cities' airport codes"); `make check-real`, `make check-heldout`; `tests/test_adapt.py`, `tests/test_orchestrator.py`.
 
 ### F32. Everything from the chat, and a folding menu
-**Status:** done (2026-12-12): `tests/commands.test.mjs` (run by `tests/test_commands.py`): every one of the 17 pages
+**Status:** done (2026-12-12; in-chat cards 2026-12-20: the source map, policy answers with citations ("policy: …",
+"what does the policy say about …") and SIE costs show inside the chat with a link to the full page; tested in
+`tests/commands.test.mjs` and in the browser). Cards are kept as conversation turns (`POST /api/conversations/cards`,
+`tests/test_cards.py`), a conversation can move between sources (a follow-up goes to the latest answer's source and
+reads only that source's turns; reopening checks access to every source it read), "summarize this conversation" is a
+command, and `make tour` builds one pinned conversation through every feature live (11 steps, 0 unexpected): `tests/commands.test.mjs` (run by `tests/test_commands.py`): every one of the 17 pages
 opens from the chat by its name or a common word, sources switch, saved tools run, lists and help work, and 17 data
 questions ("show host names", "show people" on a people table, "open tickets in Lisbon", "list all runways") are never
 taken as commands. In the browser on the demo account: "what can I do?", "list my saved tools", "run Routes by

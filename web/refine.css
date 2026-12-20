@@ -37,7 +37,8 @@ h1[tabindex="-1"] { letter-spacing: -0.022em; }
 /* Tables: one density, contained scrolling and stable numeric columns. */
 .tablewrap { border-radius: var(--r-md); overscroll-behavior-x: contain; }  /* sideways only: vertical wheel reaches the page */
 th, td { padding: 11px 16px; }
-th { font-size: var(--t-xs); letter-spacing: 0; }
+th { font-size: var(--t-xs); letter-spacing: .01em; font-weight: 600; color: var(--faint); }
+td.num, th.num { width: 1%; white-space: nowrap; }  /* number columns fit their values; text columns get the room */
 tbody tr:last-child td { border-bottom: 0; }
 .sortbtn { min-height: 38px; }
 .pager { row-gap: 10px; }

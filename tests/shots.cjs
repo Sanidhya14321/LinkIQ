@@ -16,7 +16,7 @@ fs.mkdirSync(out, { recursive: true });
     await p.waitForSelector("#ws", { timeout: 30000 });
   };
   const source = async (p, label) => {
-    const id = await p.$eval("#ws", (s, l) => [...s.options].find(o => o.textContent.startsWith(l + " "))?.value, label);
+    const id = await p.$eval("#ws", (s, l) => [...s.options].find(o => o.textContent.trim() === l || o.textContent.startsWith(l + " "))?.value, label);
     await p.selectOption("#ws", id); await p.waitForTimeout(1200);
   };
   const ask = async (p, q) => { await p.fill("#qi", q); await p.press("#qi", "Enter"); await p.waitForTimeout(400); await done(p); await p.waitForTimeout(500); };
@@ -38,10 +38,9 @@ fs.mkdirSync(out, { recursive: true });
   if (await p.$("#sq")) { await p.fill("#sq", "quiet flat with a view of the river"); await p.press("#sq", "Enter"); await p.waitForTimeout(6000); }
   await shoot(p, "06-search");
 
-  await source(p, "Support desk"); await p.goto(base + "/#/ask"); await p.waitForTimeout(800); await fresh(p);
-  await ask(p, "how many open tickets per team"); await ask(p, "close ticket 104"); await shoot(p, "07-support-desk");
-  await source(p, "Weather"); await p.goto(base + "/#/ask"); await p.waitForTimeout(800); await fresh(p);
-  await ask(p, "weather forecast for Lisbon"); await shoot(p, "08-weather-place-facts");
+  await p.goto(base + "/#/policies"); await p.waitForTimeout(1500);
+  if (await p.$("#pq")) { await p.fill("#pq", "How much compensation do I get for a delayed flight?"); await p.press("#pq", "Enter"); await p.waitForTimeout(12000); }
+  await shoot(p, "07-policies");
 
   await p.goto(base + "/#/ask"); await p.waitForTimeout(800);
   await p.evaluate(() => localStorage.setItem("linkiq:everywhere", "1")); await p.goto(base + "/#/ask"); await p.waitForTimeout(800); await fresh(p);
@@ -50,7 +49,7 @@ fs.mkdirSync(out, { recursive: true });
 
   for (const [v, name] of [["knowledge", "10-knowledge"], ["results", "11-results"], ["datasets", "12-datasets"], ["org", "13-alliance"],
                            ["models", "14-models"], ["activity", "15-activity"]]) {
-    await p.goto(`${base}/#/${v}`); await p.waitForTimeout(2000); await shoot(p, name);
+    await p.goto(`${base}/#/${v}`); await p.waitForTimeout(v === "knowledge" ? 3500 : 2000); await shoot(p, name);
   }
   await p.emulateMedia({ colorScheme: "dark" }); await p.goto(base + "/#/results"); await p.waitForTimeout(1500); await shoot(p, "16-results-dark");
   await ctx.close();

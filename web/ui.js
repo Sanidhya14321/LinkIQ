@@ -7,6 +7,9 @@ export const $ = (s, el = document) => el.querySelector(s);
 export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 export const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 export const human = k => String(k).replace(/_/g, " ");
+// A column heading: "avg_price_eur" reads "Avg price EUR"; short codes (EUR, USD, ID, ISO, IATA) in capitals.
+const CODES = /\b(eur|usd|gbp|inr|id|iso|iata|icao|url|ml|sql|api|mcp)\b/gi;
+export const heading = k => { const h = human(k).replace(CODES, w => w.toUpperCase()); return h.charAt(0).toUpperCase() + h.slice(1); };
 export const plural = (n, word, many = word + "s") => `${fmtNum(n)} ${n === 1 ? word : many}`;
 
 // What a failed request says when the server gives no message of its own.
@@ -183,7 +186,7 @@ let tableSeq = 0;
 export function tableHtml(cols, rows, opts = {}) {
   const now = Date.now();
   for (const [k, t] of TABLES) if (now - t.made > 4000 && !document.getElementById(k)) TABLES.delete(k);
-  const spec = cols.map(c => typeof c === "string" ? {key: c, label: human(c)} : {label: human(c.key), ...c});
+  const spec = cols.map(c => typeof c === "string" ? {key: c, label: heading(c)} : {label: heading(c.key), ...c});
   for (const c of spec) if (c.num == null) c.num = rows.some(r => typeof r[c.key] === "number") && rows.every(r => r[c.key] == null || typeof r[c.key] === "number");
   // A year reads as 2020, not 2,020: a year-named column of whole numbers in 1000-9999 is shown without grouping.
   for (const c of spec) c.year = c.num && /(^|[_\s])(year|yr)$/i.test(c.key) && rows.every(r => r[c.key] == null || (Number.isInteger(r[c.key]) && r[c.key] >= 1000 && r[c.key] <= 9999));
