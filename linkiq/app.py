@@ -163,7 +163,7 @@ FEATURES = [  # route -> the feature its SIE calls are billed to (first match wi
     (r"^/api/workspaces/[^/]+/suggestions$", "suggested questions"), (r"^/api/workspaces/[^/]+/insights?$", "insights"),
     (r"^/api/workspaces/[^/]+/unlock$", "unlock tables"), (r"^/api/workspaces/[^/]+/labels", "column labels (F40)"), (r"^/api/datasets", "datasets and ML"),
     (r"^/api/mcp/", "MCP generated tools"), (r"^/api/models/warm$", "warm-up"),
-    (r"^/api/conversations", "conversation summaries"), (r"^/api/workspaces/[^/]+/(selftest|glossary|learned)", "quality (F27)"), (r"^/api/workspaces/[^/]+/(query|tools)", "saved tools and queries"),
+    (r"^/api/conversations", "conversation summaries"), (r"^/api/workspaces/[^/]+/(selftest|glossary|learned|packs)", "quality (F27)"), (r"^/api/workspaces/[^/]+/(query|tools)", "saved tools and queries"),
     (r"^/api/(org|orgs|alliances|shares|join|keys)\b", "alliances"), (r"^/api/(watches|workspaces/[^/]+/watches)", "Watches (F34)"), (r"^/api/knowledge", "knowledge base (F30)"),
 ]
 
@@ -683,6 +683,17 @@ def glossary_put(ws: str, data: dict = JSON, w: Who = Depends(who)):
 def glossary_suggest(ws: str, data: dict = JSON, w: Who = Depends(who)):
     """{"entry": {...}}: keep a definition given in a clarification (owners: saved; others: a suggestion for owners)."""
     return service.glossary_suggest(w, ws, data)
+
+
+@app.get("/api/workspaces/{ws}/packs")
+def packs(ws: str, w: Who = Depends(who)):
+    """F44: industry starter packs, with the terms each would bind on this source."""
+    return service.packs_list(w, ws)
+
+
+@app.post("/api/workspaces/{ws}/packs/{pack}")
+def pack_apply(ws: str, pack: str, w: Who = Depends(who)):
+    return service.pack_apply(w, ws, pack)
 
 
 @app.get("/api/workspaces/{ws}/learned")

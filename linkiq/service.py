@@ -519,7 +519,11 @@ class Service:
         meta = w["meta"]
         if w["kind"] == "system":  # a system's suggestions are its enabled tools
             return [t["title"] for t in meta.get("tools", []) if t.get("enabled")][:6]
+        checked = self.checked_starters(ws, meta)  # F43: proven by the self-test, so they lead
         pool = list(dict.fromkeys(self._candidates(ws, meta) + [t["question"] for t in self.saved_tools(who, ws)]))
+        if checked:
+            seen: set[str] = set()
+            return [q for q in checked + pool if not (q.lower() in seen or seen.add(q.lower()))][:6]
         if not context:
             last = self.store.one("SELECT t.question FROM turns t JOIN conversations c ON c.id=t.conversation "
                                   "WHERE c.user_id=? AND c.workspace=? ORDER BY t.created DESC LIMIT 1", (who.id, ws))
@@ -529,6 +533,22 @@ class Service:
             if scores:
                 pool = [p for _, p in sorted(zip(scores, pool), key=lambda x: -x[0]) if p.lower() != context.lower()]
         return pool[:6]
+
+    def checked_starters(self, ws: str, meta: dict, limit: int = 4) -> list[str]:
+        """F43: self-test questions whose planner rows matched the constructed plan's, one per kind for variety,
+        kept only if their plan still compiles under this person's view (no withheld or partner-hidden columns)."""
+        results = self.selftest.report(ws).get("results") or []
+        out, kinds = [], set()
+        for r in results:
+            if len(out) >= limit or r.get("outcome") != "right" or r.get("kind") in kinds:
+                continue
+            try:
+                compile_plan(r["plan"], meta)
+            except Exception:  # noqa: BLE001 - not answerable in this view: not offered
+                continue
+            out.append(r["question"])
+            kinds.add(r.get("kind"))
+        return out
 
     def _candidates(self, ws: str, meta: dict) -> list[str]:
         """Questions built from this schema, kept only if the rules plan them (so every chip answers)."""
@@ -969,6 +989,38 @@ class Service:
         from .glossary import parse_definition
         entry = parse_definition(w["meta"], question, ask)
         return {"entry": entry, "question": ask.get("question") or last.get("interpreted") or turns[0]["question"]} if entry else None
+
+    # --- F44: industry starter packs (packs.py) ----------------------------------------------------------------------------
+    def packs_list(self, who: Who, ws: str) -> list[dict]:
+        """Every pack with the terms it would bind on this person's view, best fit first."""
+        from .glossary import describe
+        from .packs import PACKS, bind, questions
+        require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+        w = self.view(who, ws, self.ws.get(ws))
+        require(w["kind"] != "system", 422, "not_applicable", "Starter packs fit databases and datasets.")
+        out = []
+        for key, p in PACKS.items():
+            entries = bind(w["meta"], key)
+            out.append({"pack": key, "label": p["label"], "fit": f"{len(entries)}/{len(p['terms'])}", "matched": len(entries),
+                        "terms": [{"term": e["term"], "meaning": describe(e)} for e in entries], "questions": questions(entries)})
+        return sorted(out, key=lambda p: -p["matched"])
+
+    def pack_apply(self, who: Who, ws: str, pack: str) -> dict:
+        """Owner only: add the pack's bound terms to the glossary. A term the glossary already has is kept as it is."""
+        from .packs import PACKS, bind, questions
+        require(who.owns(ws), 403, "owner_only", "Only owners add starter packs.")
+        require(pack in PACKS, 404, "no_pack", "There's no starter pack by that name.")
+        w = self.ws.get(ws)
+        require(w["kind"] != "system", 422, "not_applicable", "Starter packs fit databases and datasets.")
+        self._terms(ws)
+        have = {e["term"] for e in self.glossary.entries(ws)}
+        entries = bind(w["meta"], pack)
+        added = [e for e in entries if e["term"] not in have]
+        for e in added:
+            self.glossary_put(who, ws, {"entry": e})
+        self.store.audit(ws, who.id, "pack.apply", "ok", pack=pack, added=len(added))
+        return {"pack": pack, "added": [e["term"] for e in added], "kept": sorted({e["term"] for e in entries} & have),
+                "questions": questions(entries)}
 
     def glossary_suggest(self, who: Who, ws: str, data: dict) -> dict:
         """F27: keep a definition given in a clarification. An owner's is saved as a term at once; anyone else's is

@@ -1,0 +1,11 @@
+.venv*
+.linkiq*
+.data
+.git
+.claude
+docs
+eval
+tests
+scripts
+*.log
+.env
