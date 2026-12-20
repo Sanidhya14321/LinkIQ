@@ -9,7 +9,7 @@ export LINKIQ_SIE_API_KEY
 export DO_NOT_TRACK := 1
 export SIE_TELEMETRY_DISABLED := 1
 
-.PHONY: demo travel-data check-alliance check-orchestrator check-integration setup sie sie-gen dev test lint check-real check-heldout check-search check-mcp check-privacy check-labels check-systems check-cloud check-mcp-tools check-real-world demo-system shots ux-scan mcp clean
+.PHONY: up down demotravel-data check-alliance check-orchestrator check-integration setup sie sie-gen dev test lint check-real check-heldout check-search check-mcp check-privacy check-labels check-systems check-cloud check-mcp-tools check-real-world demo-system shots ux-scan mcp clean
 
 setup:            ## Python 3.12 venvs for the app (locked versions, uv.lock) and for the SIE server
 	uv sync -q --extra dev
@@ -20,6 +20,19 @@ sie:              ## SIE: embeddings, rerank, GLiNER, GLiClass on 127.0.0.1:8080
 
 sie-gen:          ## SIE generation (Apple Silicon, MLX) on 127.0.0.1:8081
 	uvx --with "mlx-lm>=0.30.7" --from sie-server sie-server serve -b sglang --host 127.0.0.1 -p 8081
+
+up:               ## Apple containers: Postgres 17 (linkiq-pg) + the app (linkiq-app) on 127.0.0.1:$(PORT), SIE Cloud from .env
+	container system start >/dev/null
+	container start linkiq-pg 2>/dev/null || container run -d --name linkiq-pg -p 127.0.0.1:55432:5432 -e POSTGRES_USER=linkiq \
+	  -e POSTGRES_HOST_AUTH_METHOD=trust -e PGDATA=/var/lib/postgresql/data/pg -v linkiq-pgdata:/var/lib/postgresql/data postgres:17
+	container build -t linkiq:local -f Containerfile .
+	-container stop linkiq-app 2>/dev/null; container delete linkiq-app 2>/dev/null
+	container run -d --name linkiq-app -p 127.0.0.1:$(PORT):8300 --env-file .env -v "$(CURDIR)/$(STATE):/state" \
+	  -e PG_HOST=$$(container inspect linkiq-pg | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["status"]["networks"][0]["ipv4Address"].split("/")[0])') \
+	  -e LINKIQ_DATASETS_URL=$(PG)/linkiq_datasets -e LINKIQ_SYSTEMS_PRIVATE=1 linkiq:local
+
+down:             ## stop the Apple containers (Postgres data stays in the linkiq-pgdata volume)
+	-container stop linkiq-app linkiq-pg
 
 dev:              ## the app on :$(PORT) (datasets in $(PG)/linkiq_datasets; systems on localhost allowed for local dev)
 	LINKIQ_STATE=$(STATE) LINKIQ_DATASETS_URL=$(PG)/linkiq_datasets LINKIQ_SYSTEMS_PRIVATE=1 $(PY) -m uvicorn linkiq.app:app --host 127.0.0.1 --port $(PORT)

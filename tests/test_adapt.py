@@ -644,3 +644,21 @@ def test_motion_verbs_are_not_qualifiers():
     plan = {"table": "public.routes", "metrics": [{"op": "count", "column": "*"}],
             "filters": [{"column": "public.airlines.name", "op": "=", "value": "Ryanair"}]}
     assert Planner.loose_words(ROUTES_META, "how many routes does Ryanair fly", plan) == []
+
+
+# --- F43: checked starter questions --------------------------------------------------------------------------------------
+
+def test_checked_starters_lead_with_proven_questions_one_per_kind_and_respect_the_view():
+    from linkiq.service import Service
+    cases = generate(META)
+    kinds = list(dict.fromkeys(c["kind"] for c in cases))
+    results = [{"question": c["question"], "kind": c["kind"], "plan": c["plan"], "outcome": "right"} for c in cases]
+    results.insert(0, {"question": "wrong one", "kind": "x", "plan": cases[0]["plan"], "outcome": "wrong"})
+    results.insert(0, {"question": "emails", "kind": "pii", "outcome": "right",
+                       "plan": {"table": "customer", "group_by": ["email"], "agg": "count"}})
+    fake = type("S", (), {"selftest": type("T", (), {"report": lambda self, ws: {"results": results}})()})()
+    got = Service.checked_starters(fake, "ws", META, limit=10)
+    assert "wrong one" not in got and "emails" not in got  # unmatched rows and withheld columns never offered
+    assert len(got) == min(10, len(kinds)) and got[0] == next(c["question"] for c in cases)
+    fake.selftest.report = lambda ws: {"state": "not run"}
+    assert Service.checked_starters(fake, "ws", META) == []

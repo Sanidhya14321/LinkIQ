@@ -808,6 +808,33 @@ a live Meta app.
   question; the echo shows the person what was asked.
 - **Prove:** `tests/test_whatsapp.py`.
 
+### F43. Checked starter questions on a new source (five-minute onboarding)
+**Status:** done (2026-12-20): `tests/test_adapt.py::test_checked_starters_lead_with_proven_questions_one_per_kind_and_respect_the_view`
+(unmatched rows and a plan on a personal column are never offered; one question per kind; nothing before the self-test
+has run). Live in the Apple containers (`make up`, SIE Cloud): Stays' self-test 47/50 right, 2 wrong, 1 asked back; its chips
+lead with four proven questions, and "how many superhost listings" answered 18,219, equal to SQL.
+- **What:** right after a database or dataset connects, F27's self-test runs in the background. The question chips on
+  that source's empty chat now lead with up to four of its questions whose planner rows matched the constructed plan's,
+  one per kind (count, group, filter, top-N, ...). The rest of the chips are the existing schema-built ones.
+- **Rules:** only `outcome == "right"` results; each plan is compiled again under the person's view, so withheld,
+  partner-hidden or row-scoped views never get a chip they can't use. No new SIE call (the self-test already paid for them).
+- **Next:** industry starter packs (F44).
+
+### F44. Industry starter packs
+**Status:** done (2026-12-20): `tests/test_packs.py` (2 tests: real columns bound, a text "rating" refused as a measure,
+missing columns never guessed, a personal column never bound, unrelated packs empty). Live in the Apple containers: on
+Stays, Travel and hospitality fits 7/7 and the other four packs 0; after adding it, "nightly rate by property kind"
+(Entire villa 528.87), "nightly rate for top host" (190.77) and "capacity in Porto" (57,342) were answered by the glossary
+planner, each equal to SQL.
+- **What:** five packs in `linkiq/packs.py` (Retail and e-commerce, Travel and hospitality, Lending and NBFC, Logistics
+  and delivery, Clinics and healthcare): the measures, yes/no filters and groupings each industry talks in, with candidate
+  column names. `GET /api/workspaces/{ws}/packs` shows what each would bind on the person's view, best fit first (so the
+  fit also tells which industry a source looks like); an owner adds one with `POST .../packs/{pack}` or the Quality page.
+- **Rules:** a term binds to the first candidate column that exists; filters only to yes/no columns (value true); each
+  entry goes through F27's `glossary.validate` (personal, masked, unknown or non-numeric columns refused) and
+  `glossary_put` (owner only, plans remembered for changed words dropped). A term the glossary already has is kept as
+  the owner left it. No SIE call. Starter questions use only terms that bound.
+
 ---
 
 ## Order and rough size

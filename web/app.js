@@ -1192,10 +1192,11 @@ async function viewQuality() {
   const intro = `LinkIQ writes questions from the tables of ${esc(w.label)}, asks them, and checks each answer against a plan it built itself. Right answers become examples; wrong ones are listed here and never kept.`;
   loading("Quality", intro);
   const got = await guard(() => Promise.all([api("GET", `/api/workspaces/${S.ws}/selftest`), api("GET", `/api/workspaces/${S.ws}/glossary`),
-    owner ? api("GET", `/api/workspaces/${S.ws}/learned`) : []]));
+    owner ? api("GET", `/api/workspaces/${S.ws}/learned`) : [], owner ? api("GET", `/api/workspaces/${S.ws}/packs`) : []]));
   if (!got) { if (fresh()) loadError("Quality", "The self-test and glossary couldn't be read.", viewQuality); return; }
   if (!fresh()) return;
-  const [st, terms, learned] = got, sc = st.score || {};
+  const [st, terms, learned, packs] = got, sc = st.score || {};
+  const fits = packs.filter(p => p.matched);
   const pct = sc.total ? Math.round(100 * sc.right / sc.total) : 0;
   const results = (st.results || []).filter(r => r.outcome !== "right").sort((a, b) => (a.outcome === "wrong" ? 0 : 1) - (b.outcome === "wrong" ? 0 : 1));
   const cols = w.tables.flatMap(t => t.columns.filter(c => !c.withheld && !c.masked).map(c => ({table: t.table, name: c.name, type: c.type})));
@@ -1218,6 +1219,12 @@ async function viewQuality() {
         {key: "note", label: "Detail", sort: false, render: r => `<td class="small muted">${esc(r.note || "")}${r.planner ? ` · ${esc(r.planner)}` : ""}</td>`},
         {key: "actions", label: "", sort: false, render: r => actionsCell(`<button class="small" data-askq="${esc(r.question)}">Ask</button>`)},
       ], results, {flush: true, unit: "questions"})}</section>` : ""}
+    ${owner && fits.length ? `<section class="card flush" id="qpacks"><div class="cardhead"><h2>Starter packs</h2><p>Words your industry uses, matched to columns of ${esc(w.label)}. Adding a pack puts its terms in the glossary; terms you already have stay as they are.</p></div>
+      ${tableHtml([
+        {key: "label", label: "Pack", render: p => `<td><b>${esc(p.label)}</b><div class="xs faint">${esc(p.fit)} terms fit</div></td>`},
+        {key: "terms", label: "Terms", sort: false, render: p => `<td class="cellwrap small">${p.terms.map(t => `<b>${esc(t.term)}</b>: <span class="mono">${esc(t.meaning)}</span>`).join("<br>")}</td>`},
+        {key: "actions", label: "", sort: false, render: p => actionsCell(`<button class="small" data-pack="${esc(p.pack)}">Add pack</button>`)},
+      ], fits, {flush: true, unit: "packs"})}</section>` : ""}
     <section class="card flush" id="qterms"><div class="cardhead"><h2>Glossary</h2><p>Your team's own words as checked plan parts. LinkIQ applies them before its general rules and never answers a question that uses one without it. Terms found in your columns start off.</p></div>
       ${tableHtml([
         {key: "term", label: "Term", render: e => `<td><b>${esc(e.term)}</b>${e.aliases.length ? `<div class="xs faint">also ${esc(e.aliases.join(", "))}</div>` : ""}</td>`},
@@ -1250,6 +1257,11 @@ async function viewQuality() {
   const putTerm = body => guard(async () => { await api("PUT", `/api/workspaces/${S.ws}/glossary`, body); viewQuality(); });
   on($("#qterms"), "change", "[data-gon]", b => { const e = terms[+b.dataset.gon]; putTerm({entry: {...e, active: b.checked}}); });
   on($("#qterms"), "click", "[data-grm]", async b => { if (await confirmDialog({title: `Remove “${b.dataset.grm}”?`, body: "Questions that use it are planned by the general rules again. Plans remembered for it are forgotten.", action: "Remove term", danger: true})) putTerm({remove: b.dataset.grm}); });
+  on($("#qpacks"), "click", "[data-pack]", b => guard(async () => {
+    const r = await api("POST", `/api/workspaces/${S.ws}/packs/${b.dataset.pack}`);
+    toast(r.added.length ? `Added ${plural(r.added.length, "term")}. Try: ${r.questions[0] || "ask with them"}` : "Every term was already in the glossary.");
+    viewQuality();
+  }));
   on($("#qlearned"), "click", "[data-lrm]", b => guard(async () => { await api("DELETE", `/api/workspaces/${S.ws}/learned/${b.dataset.lrm}`); toast("Forgotten."); viewQuality(); }));
   const form = $("#gf");
   if (form) {
