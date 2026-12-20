@@ -9,7 +9,7 @@ export LINKIQ_SIE_API_KEY
 export DO_NOT_TRACK := 1
 export SIE_TELEMETRY_DISABLED := 1
 
-.PHONY: up down tour demo travel-data check-alliance check-orchestrator check-integration setup sie sie-gen dev test lint check-real check-heldout check-search check-mcp check-privacy check-labels check-systems check-cloud check-mcp-tools check-real-world demo-system shots ux-scan mcp clean
+.PHONY: up down waha waha-bridge tour demo travel-data check-alliance check-orchestrator check-integration setup sie sie-gen dev test lint check-real check-heldout check-search check-mcp check-privacy check-labels check-systems check-cloud check-mcp-tools check-real-world demo-system shots ux-scan mcp clean
 
 setup:            ## Python 3.12 venvs for the app (locked versions, uv.lock) and for the SIE server
 	uv sync -q --extra dev
@@ -87,6 +87,16 @@ check-privacy:    ## masking (Wayfare Support's ticket export), invites, concurr
 
 check-labels:     ## F40: label a ticket CSV's text column, then ask about the labels (needs make dev + SIE)
 	$(PY) -m scripts.check_labels
+
+waha:             ## F47: WAHA (WhatsApp Web gateway) in a container on 127.0.0.1:3100; scan its QR at /dashboard
+	@test -n "$(LINKIQ_WAHA_KEY)" -a -n "$(LINKIQ_WAHA_HMAC)" || { echo "set LINKIQ_WAHA_KEY and LINKIQ_WAHA_HMAC in .env"; exit 1; }
+	$(or $(shell command -v docker),container) run -d --name linkiq-waha -p 127.0.0.1:3100:3000 -v "$(CURDIR)/.waha:/app/.sessions" \
+	  -e WAHA_API_KEY="$(LINKIQ_WAHA_KEY)" -e WAHA_BASE_URL=http://127.0.0.1:3100 -e WAHA_DASHBOARD_USERNAME=linkiq -e WAHA_DASHBOARD_PASSWORD="$(LINKIQ_WAHA_KEY)" \
+	  -e WHATSAPP_HOOK_URL=http://$(or $(LINKIQ_WAHA_BRIDGE),192.168.64.1:8301)/api/waha/webhook -e WHATSAPP_HOOK_EVENTS=message \
+	  -e WHATSAPP_HOOK_HMAC_KEY="$(LINKIQ_WAHA_HMAC)" devlikeapro/waha:arm
+
+waha-bridge:      ## F47: forwards only WAHA's signed webhook from the container network to the app (app stays on 127.0.0.1)
+	$(PY) -m scripts.waha_bridge
 
 demo-system:      ## Wayfare Support on :8400, as an MCP server (/mcp) and a REST API (/openapi.json); key: demo-key
 	$(PY) -m scripts.demo_system

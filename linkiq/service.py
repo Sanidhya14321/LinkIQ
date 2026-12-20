@@ -124,8 +124,21 @@ class Service:
                 conversation = None  # a question of its own: answered afresh below, in a new conversation
             else:  # a follow-up goes to the source of the latest answer (a conversation may move between sources)
                 home = (last or {}).get("workspace") or conv["workspace"]
+                how = "follow-up: same source as the latest answer"
+                from .followup import expand
+                if last and len(sources) > 1 and expand(question, [{"question": last.get("interpreted") or last["question"],
+                                                                     "status": "success"}]) is None:
+                    # a question of its own (not "only Porto" / "by year"): SIE routes it as if fresh, in this conversation
+                    r = self.router.route(question, sources)
+                    if not r.get("workspace"):
+                        from .router import describe_choices
+                        choices = describe_choices(r["choices"], sources)
+                        return {"kind": "clarify", "question": question, "conversation": conversation, "sources": choices,
+                                "message": "Which source should answer this? It could be " + " or ".join(c["label"] for c in choices) + ".",
+                                "trace": [guard_step, r["trace"]], "planner": "router", "interpreted": None}
+                    home, how = r["workspace"], "a question of its own: routed by SIE, kept in this conversation"
                 out = self.ask(who, home if home in sources else conv["workspace"], question, conversation, guarded=guard_step)
-                out["trace"].insert(0, {"step": "route", "how": "follow-up: same source as the latest answer"})
+                out["trace"].insert(0, {"step": "route", "how": how})
                 return out
         if workspace:
             out = self.ask(who, workspace, question, guarded=guard_step)

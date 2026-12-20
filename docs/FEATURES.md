@@ -872,6 +872,28 @@ covered by the unit tests.
   "Not in the policies you can access" returns no passages. SIE off: keyword-ranked passages, no generated answer. The
   graph is cached in memory per content hash (no migration).
 
+### F47. WhatsApp through WAHA: every feature from a chat, free and self-hosted
+**Status:** done (2026-12-20): `tests/test_waha.py` (6 tests, no network: WAHA's calls captured, the service stubbed):
+off without both keys, a wrong HMAC-SHA512 refused before anything runs, groups and the phone's own messages ignored, a
+retried message answered once, a follow-up keeps the chat's conversation, an answer with a label and a number column gets
+a bar chart (JPEG via `sendImage`), every command (menu, sources, map with a picture, policy with deduplicated citations,
+costs, summary, new) answered without reaching the planner, a voice note fetched only from WAHA's own address, and the
+pictures drawn. F33's 11 tests pass unchanged. End to end on SIE Cloud (a copy of the demo state, the relay, and a
+stand-in recording WAHA's send calls; no phone): link, a question asked back and picked by number (Stays prices,
+chart sent), "only Porto" (152.55), host names refused, the policy answer citing only Flight delays, summary of the
+chat, a cross-source answer with the live ECB rate, and Hinglish questions; 0 errors. Not yet tried with a real phone.
+- **What:** `linkiq.whatsapp.Waha`: the F33 channel with WAHA (a WhatsApp Web gateway in a container on this machine, linked
+  to a phone by QR code) as transport instead of Meta's Cloud API: no Meta app, no cost. In `Channel` (so Meta and Slack
+  get it too): one open conversation per chat (follow-ups, summaries) and exact-word commands for the app's features:
+  `sources`, `map`, `policy: <question>`, `costs`, `summary`, `new`, `help`. `linkiq/pictures.py` draws answer charts and
+  the source map with Pillow; WAHA sends them after the text. Approvals, watches and budget notices reach WAHA chats as
+  they reach Meta numbers.
+- **Rules:** on only when `LINKIQ_WAHA_KEY` and `LINKIQ_WAHA_HMAC` are set (then it replaces F33's Meta transport). Every
+  webhook POST (`/api/waha/webhook`) is checked first: HMAC-SHA512 of the raw body against `X-Webhook-Hmac`. Linking,
+  read-only asking as the linked person, row rules and masking are F33's. The API key is sent only to `LINKIQ_WAHA_URL`.
+  The app stays on 127.0.0.1: `scripts/waha_bridge.py` forwards only the webhook path from the container network.
+  Unofficial: WhatsApp may ban a number using WhatsApp Web automation, so a spare number for demos; production uses F33.
+
 ---
 
 ## Order and rough size

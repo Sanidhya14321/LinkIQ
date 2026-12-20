@@ -39,6 +39,9 @@ SHOWN_ROWS = 10
 HELP = ("To ask LinkIQ from WhatsApp, link this number first: in LinkIQ open Use in Claude / Cursor, create a "
         "WhatsApp code and send it here as: link <code>")
 TEXT_ONLY = "Sorry, I can only read text and voice messages. Type your question."
+MENU = ("LinkIQ on WhatsApp. Ask about your data in plain words (Hindi and Hinglish work too), or a voice note. "
+        "Commands:\nsources · map · policy: <question> · costs · summary · new · unlink")
+KINDS = {"database": "database", "dataset": "dataset", "system": "API / MCP"}
 MORE = "\n… (cut short: open LinkIQ to see the full answer)"
 # F42: voice notes
 MAX_AUDIO = 1024 * 1024  # about 5 minutes of a WhatsApp voice note (Opus); Meta allows 16 MB, a question needs far less
@@ -85,7 +88,8 @@ def render(out: dict) -> tuple[str, list[dict]]:
     if kind == "clarify":
         ws = out.get("workspace")
         options = [{"label": s["label"], "workspace": s["workspace"]} for s in out.get("sources") or []]
-        options += [{"label": c["label"], "workspace": ws, "plan": c["plan"]} for c in out.get("choices") or []]
+        options += [{"label": c["label"], "workspace": ws, "plan": c["plan"]} if isinstance(c, dict)
+                    else {"label": c, "workspace": ws, "question": c} for c in out.get("choices") or []]  # str: a suggested question
         text = out.get("message") or "Could you say more?"
         if options:
             text += "\n" + "\n".join(f"{i}. {o['label']}" for i, o in enumerate(options, 1)) + "\nReply with a number."
@@ -110,8 +114,11 @@ class Channel:
     def __init__(self, store, auth, service):
         self.store, self.auth, self.service = store, auth, service
         self.limiter = Limiter(limit=5)  # wrong link codes per identity in 15 minutes
-        # shortcut: pending numbered options live in memory (lost on restart: the person asks again); fine for one process
+        # shortcut: pending numbered options, the open conversation and the picture to send live in memory (lost on
+        # restart: the person asks again or starts a new conversation); fine for one process
         self.pending: dict[str, dict] = {}
+        self.convs: dict[str, str] = {}  # F47: one open conversation per chat, so follow-ups and summaries work
+        self.pictures: dict[str, tuple] = {}  # F47: ("chart", answer) or ("map", graph); only channels that send images draw it
 
     def _on(self) -> None:
         require(self.enabled, 404, "not_found", "Not found.")
@@ -175,15 +182,22 @@ class Channel:
             self.pending.pop(key, None)
             self.store.audit(None, who.id, f"{self.NAME}.unlink", **{self.COL: "…" + key[-4:]})
             return f"Unlinked. This {self.NOUN} can't ask LinkIQ any more."
+        if (reply := self._command(who, key, text)) is not None:
+            return reply
         pending = self.pending.pop(key, None)
         if pending and text.isdigit() and 1 <= int(text) <= len(pending["options"]):
             o = pending["options"][int(text) - 1]
             if "plan" in o:
                 out = self.service.ask(who, o["workspace"], pending["question"], pending.get("conversation"), choice=o["plan"])
+            elif "question" in o:
+                out = self.service.ask_all(who, o["question"], self.convs.get(key), workspace=o["workspace"])
             else:
-                out = self.service.ask_all(who, pending["question"], workspace=o["workspace"])
+                out = self.service.ask_all(who, pending["question"], self.convs.get(key), workspace=o["workspace"])
         else:
-            out = self.service.ask_all(who, text)
+            out = self.service.ask_all(who, text, self.convs.get(key))
+        if out.get("conversation"):
+            self.convs[key] = out["conversation"]
+        self.pictures[key] = ("chart", out)
         tool = out.get("tool") or {}
         if out.get("kind") == "confirm" and tool.get("read_only") is False:  # F35: a change goes to the owner's inbox
             try:
@@ -196,6 +210,42 @@ class Channel:
             self.pending[key] = {"question": out.get("question") or text, "options": options,
                                  "conversation": out.get("conversation")}
         return reply
+
+
+    # --- F47: the app's features as chat commands ----------------------------------------------------------------
+    def _command(self, who, key: str, text: str) -> str | None:
+        """Exact words only (like the app's F32 commands): anything else is a question for the planner."""
+        t = text.strip().lower().rstrip("?!. ")
+        if t in ("help", "menu", "hi", "hello", "hey", "namaste", "start"):
+            return MENU
+        if t in ("new", "new chat", "reset"):
+            self.convs.pop(key, None)
+            return "Started a new conversation."
+        if t in ("sources", "my sources", "list sources", "what sources do i have"):
+            nodes = self.service.knowledge.graph(who)["nodes"]
+            return f"{len(nodes)} sources you can ask:\n" + "\n".join(f"• {n['label']} ({KINDS.get(n['kind'], n['kind'])})"
+                                                                     for n in nodes)
+        if t in ("map", "source map", "show the source map", "show map"):
+            g = self.service.knowledge.graph(who)
+            self.pictures[key] = ("map", g)
+            pairs = list(dict.fromkeys(f"• {x['a']['label']} ↔ {x['b']['label']}" for x in g["links"]))
+            return f"Source map: {len(g['nodes'])} sources, {len(g['links'])} links." + "".join("\n" + p for p in pairs[:10])
+        if m := re.fullmatch(r"(?:policy|policies)\s*:\s*(.+)", text.strip(), re.I | re.S):
+            p = self.service.policies.ask(who, m.group(1).strip())
+            answer, cites = p.get("answer") or p.get("message") or "No policy answers that.", p.get("citations") or []
+            used = sorted({int(n) for n in re.findall(r"\[(\d+)\]", answer) if 0 < int(n) <= len(cites)})
+            return answer + "".join(f"\n[{n}] {cites[n - 1]['title']}" for n in used)  # only the passages it cites
+        if t in ("costs", "cost", "show costs"):
+            c = self.service.sie.costs()
+            top = sorted((c.get("by_feature") or {}).items(), key=lambda kv: -kv[1]["usd"])[:5]
+            return (f"Superlinked SIE: {c['calls']} model calls, ${c['usd']:.4f} in all since the app started."
+                    + "".join(f"\n• {f}: {v['calls']} calls, ${v['usd']:.4f}" for f, v in top))
+        if t in ("summary", "summarize", "summarise", "recap", "summarize this conversation"):
+            if not self.convs.get(key):
+                return "Nothing to summarize yet: ask a question first."
+            s = self.service.summary(who, self.convs[key])
+            return f"{s['questions']} questions so far:\n" + "\n".join(f"• {p['question']}: {p['found']}" for p in s["points"])
+        return None
 
 
 class WhatsApp(Channel):
@@ -327,3 +377,102 @@ class WhatsApp(Channel):
                 log.warning("whatsapp send failed status=%s", r.status_code)
         except httpx.HTTPError as exc:
             log.warning("whatsapp send failed: %s", type(exc).__name__)
+
+
+class Waha(WhatsApp):
+    """F47: the same WhatsApp channel through WAHA, a self-hosted WhatsApp Web gateway (Docker, on this machine) linked to
+    a phone by a QR code: free, no Meta app. Unofficial (WhatsApp may ban the number): for demos on a spare number.
+
+        LINKIQ_WAHA_KEY     WAHA's API key (WAHA_API_KEY in its container); sent only to LINKIQ_WAHA_URL
+        LINKIQ_WAHA_HMAC    the webhook HMAC key (WHATSAPP_HOOK_HMAC_KEY): every webhook POST is checked with it
+        LINKIQ_WAHA_URL     default http://127.0.0.1:3100;  LINKIQ_WAHA_SESSION  default "default"
+
+    Linking, questions, follow-ups, commands, voice notes and approvals are F33's; WAHA adds pictures (answer charts and
+    the source map). Only direct chats are answered: groups, channels, status and the phone's own messages are ignored."""
+
+    def __init__(self, store, auth, service, env=None):
+        env = os.environ if env is None else env
+        self.url = env.get("LINKIQ_WAHA_URL", "http://127.0.0.1:3100").rstrip("/")
+        self.key, self.secret = env.get("LINKIQ_WAHA_KEY", ""), env.get("LINKIQ_WAHA_HMAC", "")
+        self.session = env.get("LINKIQ_WAHA_SESSION", "default")
+        Channel.__init__(self, store, auth, service)
+
+    @staticmethod
+    def configured(env=None) -> bool:
+        env = os.environ if env is None else env
+        return bool(env.get("LINKIQ_WAHA_KEY") and env.get("LINKIQ_WAHA_HMAC"))
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.key and self.secret)
+
+    def verify(self, mode: str, token: str, challenge: str) -> str:
+        raise Denied(404, "not_found", "Not found.")  # Meta's handshake; WAHA has none
+
+    def signed(self, raw: bytes, header: str) -> bool:
+        want = hmac.new(self.secret.encode(), raw, hashlib.sha512).hexdigest()
+        return hmac.compare_digest(want.encode(), (header or "").strip().lower().encode())
+
+    def receive(self, raw: bytes, signature: str, background: bool = True) -> dict:
+        self._on()
+        require(self.signed(raw, signature), 403, "bad_signature", "Signature check failed.")
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            raise Denied(400, "bad_payload", "Not JSON.") from None
+        p = event.get("payload") or {}
+        chat = str(p.get("from") or "")
+        if (event.get("event") != "message" or p.get("fromMe") or not chat.endswith(("@c.us", "@lid"))
+                or not p.get("id") or not self._first_time(str(p["id"]))):
+            return {"ok": True}
+        if background:
+            threading.Thread(target=self.handle, args=(chat, p), daemon=True).start()
+        else:
+            self.handle(chat, p)
+        return {"ok": True}
+
+    def handle(self, chat: str, p: dict) -> None:
+        super().handle(chat, p)
+        what = self.pictures.pop(chat, None)
+        try:
+            from . import pictures
+            img = (pictures.chart(what[1]) if what[0] == "chart" else pictures.source_map(what[1])) if what else None
+        except Exception:  # noqa: BLE001 - a picture is extra: the text answer has gone already
+            log.exception("waha picture failed")
+            img = None
+        if img:
+            self.send_image(chat, img, "LinkIQ")
+
+    def _reply(self, chat: str, p: dict) -> str:
+        if p.get("hasMedia"):
+            media = p.get("media") or {}
+            if str(media.get("mimetype") or "").startswith("audio/ogg") and media.get("url"):
+                return self._voice(chat, {"id": media["url"]})
+            return TEXT_ONLY
+        return self._answer(chat, (p.get("body") or "").strip())
+
+    def _download(self, url: str) -> bytes:
+        """A voice note from WAHA's own file store: the API key goes to WAHA's address only."""
+        same = httpx.URL(url).copy_with(path="/", query=None) == httpx.URL(self.url).copy_with(path="/", query=None)
+        require(same, 502, "bad_media_host", CANT)
+        r = httpx.get(url, headers={"X-Api-Key": self.key}, timeout=30)
+        require(r.status_code == 200 and len(r.content) <= MAX_AUDIO, 413, "too_large", TOO_LONG)
+        require(r.content[:4] == b"OggS", 415, "bad_type", TEXT_ONLY)
+        return r.content
+
+    def _post(self, path: str, body: dict) -> None:
+        try:
+            r = httpx.post(f"{self.url}{path}", timeout=30, headers={"X-Api-Key": self.key},
+                           json={"session": self.session, **body})
+            if r.status_code >= 400:
+                log.warning("waha %s failed status=%s", path, r.status_code)
+        except httpx.HTTPError as exc:
+            log.warning("waha %s failed: %s", path, type(exc).__name__)
+
+    def send(self, chat: str, text: str) -> None:
+        self._post("/api/sendText", {"chatId": chat, "text": text})
+
+    def send_image(self, chat: str, jpeg: bytes, caption: str = "") -> None:
+        import base64
+        self._post("/api/sendImage", {"chatId": chat, "caption": caption, "file": {
+            "mimetype": "image/jpeg", "filename": "linkiq.jpg", "data": base64.b64encode(jpeg).decode()}})

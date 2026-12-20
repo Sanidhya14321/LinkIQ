@@ -44,7 +44,7 @@ from .sie import FEATURE, SIE, SPENT
 from .slack import Slack
 from .store import Store
 from .watches import Watches
-from .whatsapp import WhatsApp
+from .whatsapp import Waha, WhatsApp
 from .workspaces import Workspaces
 
 log = logging.getLogger("linkiq")
@@ -65,7 +65,8 @@ if (_alliance_config := load_config()) is not None:  # F25: LINKIQ_ALLIANCE_CONF
     log.info("alliance config applied: %s", apply_config(store, _alliance_config))
 files = connectors.Files(STATE)
 http = connectors.Http()
-whatsapp = WhatsApp(store, auth, service)  # F33: off unless the LINKIQ_WA_* variables are set
+# F33 (Meta), or F47 (WAHA on this machine) when LINKIQ_WAHA_KEY and LINKIQ_WAHA_HMAC are set; off without either
+whatsapp = Waha(store, auth, service) if Waha.configured() else WhatsApp(store, auth, service)
 service.approvals.notify = whatsapp.tell  # F35: a WhatsApp asker hears the owner's decision there
 slack = Slack(store, auth, service)  # F39: off unless LINKIQ_SLACK_SIGNING_SECRET and LINKIQ_SLACK_BOT_TOKEN are set
 service.approvals.notify_slack = slack.tell
@@ -1248,6 +1249,14 @@ async def whatsapp_webhook(request: Request):
     """Async only to read the raw body (the signature covers its exact bytes); the work runs in the thread pool."""
     raw = await request.body()
     return await run_in_threadpool(whatsapp.receive, raw, request.headers.get("x-hub-signature-256", ""))
+
+
+@app.post("/api/waha/webhook")
+async def waha_webhook(request: Request):
+    """F47: WAHA's webhook (WHATSAPP_HOOK_URL), signed with HMAC-SHA512 in X-Webhook-Hmac."""
+    require(isinstance(whatsapp, Waha), 404, "not_found", "Not found.")
+    raw = await request.body()
+    return await run_in_threadpool(whatsapp.receive, raw, request.headers.get("x-webhook-hmac", ""))
 
 
 @app.get("/api/whatsapp")
