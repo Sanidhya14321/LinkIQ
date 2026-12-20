@@ -838,11 +838,14 @@ planner, each equal to SQL.
 ### F45. Connections graph: every source, what it offers and how they link
 **Status:** done (2026-12-20): `GET /api/knowledge/graph`; checked in the browser on the demo account: 14 sources
 (4 databases, 5 datasets, 5 APIs / MCP servers), 6 linked pairs from F30's 25 value links; selecting Flights lists its 5
-tables (rows, columns, protected columns) and 18 links.
-- **What:** the Knowledge base page opens with a graph. Nodes are the sources a person reads, coloured by kind (database,
+tables (rows, columns, protected columns) and 18 links. Redrawn on a canvas with Cytoscape.js (same day): 15 sources,
+9 linked pairs, theme switch repaints, `make ux-scan` 0 issues.
+- **What:** the Connections page opens with a graph. Nodes are the sources a person reads, coloured by kind (database,
   dataset, API / MCP); edges join sources whose columns hold the same values, labelled with the shared-value count and,
   on hover, the column pairs. Selecting a node lists what it offers (tables with rows and columns, or enabled tools, marked
-  when they change data) and its links. A small deterministic force layout in plain JS (no library, no build step).
+  when they change data) and its links, or picks it from a list (keyboards). Drawn by Cytoscape.js (MIT, vendored in
+  `web/vendor`, loaded only on this page, no build step): linked sources by a force layout, unlinked ones on a ring, hover
+  highlights a source's neighbours, zoom by buttons (the wheel scrolls the page).
 - **Rules:** names and counts only, never values; a partner's source shows only what its agreement does (`Policy.view`
   / `system_view`); links are F30's (database and dataset sources read in full, never partner or row-scoped ones).
 

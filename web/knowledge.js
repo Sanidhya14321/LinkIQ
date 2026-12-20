@@ -85,12 +85,10 @@ export async function viewResults(ctx, id) {
   });
 }
 
-// F45: the Connections graph. Sources on a circle, grouped by kind; one edge per pair of linked sources, labelled with
-// how many values they share. Selecting a node lists what it offers (tables or tools) and what it links to.
+// F45: the Connections graph, drawn on a canvas by Cytoscape.js (web/vendor). Rings by number of links; edge width shows how many values two sources share. Selecting a source
+// (click, or the picker for keyboards) lists what it offers and what it links to.
 const KIND = {database: "Database", dataset: "Dataset", system: "API / MCP"};
-function graphCard(g) {
-  if (!g || !g.nodes.length) return "";
-  const W = 600, H = 520, cx = W / 2, cy = H / 2, n = g.nodes.length;
+const pairsOf = g => {
   const pairs = {};
   for (const l of g.links) {
     const key = [l.a.workspace, l.b.workspace].sort().join("|");
@@ -98,67 +96,90 @@ function graphCard(g) {
     pairs[key].shared = Math.max(pairs[key].shared, l.shared || 0);
     pairs[key].cols.push(`${l.a.column} = ${l.b.column}`);
   }
-  const pos = layout(g.nodes, Object.values(pairs), W, H);
-  const edges = Object.values(pairs).filter(e => pos[e.a] && pos[e.b]).map(e => {
-    const [x1, y1] = pos[e.a], [x2, y2] = pos[e.b], mx = (x1 + x2) / 2 + (y2 - y1) * .12, my = (y1 + y2) / 2 - (x2 - x1) * .12;
-    return `<g class="gedge" data-a="${esc(e.a)}" data-b="${esc(e.b)}"><path d="M${x1},${y1} Q${mx},${my} ${x2},${y2}" stroke-width="${Math.min(6, 1.2 + Math.log10(1 + e.shared))}"/>
-      <title>${esc(e.cols.join("; "))} · ${fmtNum(e.shared)} shared values</title>
-      <text x="${(x1 + 2 * mx + x2) / 4}" y="${(y1 + 2 * my + y2) / 4}">${fmtNum(e.shared)}</text></g>`;
-  }).join("");
-  const degree = id => Object.values(pairs).filter(e => e.a === id || e.b === id).length;
-  const nodes = g.nodes.map(d => {
-    const [x, y] = pos[d.id], right = x <= cx, r = 11 + Math.min(9, 2 * degree(d.id));
-    return `<g class="gnode k-${esc(d.kind)}" data-id="${esc(d.id)}" tabindex="0" role="button" aria-label="${esc(d.label)}, ${esc(KIND[d.kind] || d.kind)}">
-      <circle cx="${x}" cy="${y}" r="${r}"/><text x="${x + (right ? r + 6 : -r - 6)}" y="${y + 4}" text-anchor="${right ? "start" : "end"}">${esc(d.label)}</text></g>`;
-  }).join("");
+  return Object.values(pairs);
+};
+function graphCard(g) {
+  if (!g || !g.nodes.length) return "";
+  const pairs = pairsOf(g);
   const counts = Object.entries(KIND).map(([k, v]) => `<span class="glegend k-${k}"><i></i>${v} · ${g.nodes.filter(d => d.kind === k).length}</span>`).join("");
   return `<section class="card" id="graph"><div class="cardhead"><h2>Source map</h2>
-      <p>Every source you can read, and which ones hold the same values (codes, names, ids), found by LinkIQ from the values with no model call. Select a source to see what it offers.</p></div>
-    <div class="glegends">${counts}<span class="small muted">${fmtNum(Object.keys(pairs).length)} linked pairs · numbers are shared values</span></div>
-    <div class="gwrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Graph of ${n} sources and ${Object.keys(pairs).length} links">${edges}${nodes}</svg>
+      <p>Every source you can read, and which ones hold the same values (codes, names, ids), found by LinkIQ from the values with no model call. Thicker lines share more values. Select a source to see what it offers.</p></div>
+    <div class="glegends">${counts}<span class="small muted">${fmtNum(pairs.length)} linked pairs</span><span class="grow"></span>
+      <label class="small muted" for="gpick">Source</label><select id="gpick">${[...g.nodes].sort((a, b) => a.label.localeCompare(b.label)).map(d => `<option value="${esc(d.id)}">${esc(d.label)}</option>`).join("")}</select></div>
+    <div class="gwrap"><div class="gstage"><div id="gcanvas" role="img" aria-label="Graph of ${g.nodes.length} sources and ${pairs.length} links"></div>
+      <div class="gzoom"><button class="ghost small" data-z="in" aria-label="Zoom in">+</button><button class="ghost small" data-z="out" aria-label="Zoom out">−</button><button class="ghost small" data-z="fit">Fit</button></div></div>
       <aside id="gside" aria-live="polite"><p class="muted small">Select a source.</p></aside></div></section>`;
 }
 
-function wireGraph(g) {
-  const svg = $("#graph svg"); if (!svg) return;
+let cyLoad;
+const loadCy = () => cyLoad ||= window.cytoscape ? Promise.resolve() : new Promise((ok, no) => {
+  const s = document.createElement("script"); s.src = "/static/vendor/cytoscape.min.js"; s.onload = ok; s.onerror = no; document.head.append(s);
+});
+
+async function wireGraph(g) {
+  const box = $("#gcanvas"); if (!box) return;
+  try { await loadCy(); } catch { box.innerHTML = `<p class="muted small">The graph couldn't load; the table below lists every link.</p>`; return; }
+  // Cytoscape reads only hex/rgb, and the theme uses oklch: paint each variable on a 1-px canvas and read it back.
+  // light-dark() resolves only on an element, so a hidden probe takes each variable as its colour first.
+  const px = document.createElement("canvas").getContext("2d", {willReadFrequently: true}), probe = document.createElement("i");
+  probe.hidden = true; box.append(probe);
+  const v = n => { probe.style.color = `var(${n})`; const c = getComputedStyle(probe).color;
+    px.clearRect(0, 0, 1, 1); px.fillStyle = "#000"; px.fillStyle = c; px.fillRect(0, 0, 1, 1);
+    const [r, g2, b] = px.getImageData(0, 0, 1, 1).data; return `rgb(${r},${g2},${b})`; };
+  const styles = () => { const color = {database: v("--plot"), dataset: v("--warn"), system: v("--g-system")}, other = v("--muted"); return [
+      {selector: "node", style: {"background-color": ele => color[ele.data("kind")] || other, "background-opacity": .3, "border-width": 2,
+        "border-color": ele => color[ele.data("kind")] || other, width: "data(size)", height: "data(size)", label: "data(label)", color: v("--text"),
+        "font-size": 15, "font-family": getComputedStyle(document.body).fontFamily, "text-valign": "bottom", "text-margin-y": 6,
+        "text-outline-color": v("--sunk") || v("--surface"), "text-outline-width": 3, "transition-property": "background-opacity, opacity", "transition-duration": "150ms"}},
+      {selector: "edge", style: {width: "data(w)", "line-color": v("--line-2") || v("--line"), "curve-style": "bezier", opacity: .85,
+        label: "data(label)", "font-size": 12, color: v("--muted"), "text-outline-color": v("--sunk") || v("--surface"), "text-outline-width": 3, "text-rotation": "autorotate"}},
+      {selector: ".dim", style: {opacity: .15}},
+      {selector: "node.on", style: {"background-opacity": .95, "font-weight": 600, "border-width": 3}},
+      {selector: "edge.on", style: {"line-color": v("--accent"), color: v("--text"), opacity: 1, "font-weight": 600}},
+  ]; };
+  const pairs = pairsOf(g), degree = id => pairs.filter(e => e.a === id || e.b === id).length;
+  const ids = new Set(g.nodes.map(d => d.id));
+  const cy = window.cytoscape({
+    container: box, userZoomingEnabled: false, boxSelectionEnabled: false, minZoom: .4, maxZoom: 2.5,  // wheel scrolls the page
+    elements: [
+      ...g.nodes.map(d => ({data: {id: d.id, label: d.label, kind: d.kind, size: 26 + 6 * Math.min(5, degree(d.id))}})),
+      ...pairs.filter(e => ids.has(e.a) && ids.has(e.b)).map(e => ({data: {id: `${e.a}|${e.b}`, source: e.a, target: e.b, shared: e.shared, label: fmtNum(e.shared),
+        w: Math.min(8, 1.5 + 1.6 * Math.log10(1 + e.shared)), tip: e.cols.join("; ")}})),
+    ],
+    style: styles(),
+  });
+  // Linked sources by a force layout in the middle; sources with no links evenly on a ring around them.
+  const linked = cy.nodes().filter(n => n.degree() > 0), alone = cy.nodes().filter(n => n.degree() === 0);
+  linked.union(linked.connectedEdges()).layout({name: "circle", animate: false}).run();
+  linked.union(linked.connectedEdges()).layout({name: "cose", randomize: false, animate: false, idealEdgeLength: () => 150, nodeRepulsion: () => 600000, nodeOverlap: 30, padding: 20}).run();
+  const bb = linked.boundingBox(), cx = (bb.x1 + bb.x2) / 2, cyy = (bb.y1 + bb.y2) / 2, r = Math.max(bb.w, bb.h) / 2 + 90;
+  alone.forEach((n, i) => { const a = -Math.PI / 2 + 2 * Math.PI * i / alone.length; n.position({x: cx + r * Math.cos(a), y: cyy + r * Math.sin(a) * .7}); });
+  cy.fit(undefined, 24);
+  // the theme switch changes data-theme on <html>; "system" follows the OS: repaint with the new colours
+  const repaint = () => box.isConnected ? cy.style(styles()) : (seen.disconnect(), media.removeEventListener("change", repaint));
+  const seen = new MutationObserver(repaint), media = matchMedia("(prefers-color-scheme: dark)");
+  seen.observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme"]}); media.addEventListener("change", repaint);
+  const focus = id => { const n = cy.getElementById(id);
+    cy.elements().removeClass("on dim"); cy.elements().not(n.closedNeighborhood()).addClass("dim"); n.addClass("on"); n.connectedEdges().addClass("on"); };
   const show = id => {
     const d = g.nodes.find(x => x.id === id); if (!d) return;
-    $$(".gnode", svg).forEach(el => el.classList.toggle("on", el.dataset.id === id));
-    $$(".gedge", svg).forEach(el => el.classList.toggle("on", el.dataset.a === id || el.dataset.b === id));
+    focus(id); $("#gpick").value = id;
     const links = g.links.filter(l => l.a.workspace === id || l.b.workspace === id)
       .map(l => { const [me, other] = l.a.workspace === id ? [l.a, l.b] : [l.b, l.a]; return `<li><span class="mono">${esc(me.column)}</span> = <b>${esc(other.label)}</b> <span class="mono">${esc(other.column)}</span> <span class="muted">(${fmtNum(l.shared)})</span></li>`; });
     const offers = d.tools ? `<h3>Tools · ${d.tools.length}</h3><ul>${d.tools.slice(0, 12).map(t => `<li>${esc(t.title)}${t.read_only ? "" : ` <span class="pill warn">changes data</span>`}</li>`).join("")}${d.tools.length > 12 ? `<li class="muted">and ${d.tools.length - 12} more</li>` : ""}</ul>`
       : `<h3>Tables · ${d.tables.length}</h3><ul>${d.tables.slice(0, 12).map(t => `<li><span class="mono">${esc(t.name)}</span> <span class="muted">${t.rows != null ? fmtNum(t.rows) + " rows · " : ""}${t.columns} columns${t.protected ? ` · ${t.protected} protected` : ""}</span></li>`).join("")}${d.tables.length > 12 ? `<li class="muted">and ${d.tables.length - 12} more</li>` : ""}</ul>`;
     $("#gside").innerHTML = `<h3 class="gtitle">${esc(d.label)}</h3><p class="small muted">${esc(KIND[d.kind] || d.kind)} · ${esc(d.engine)}${d.role === "partner" ? " · shared by a partner" : ""}</p>
-      ${offers}<h3>Links · ${links.length}</h3>${links.length ? `<ul>${links.join("")}</ul>` : `<p class="small muted">No shared values with other sources.</p>`}`;
+      <div>${offers}</div><div><h3>Links · ${links.length}</h3>${links.length ? `<ul>${links.join("")}</ul>` : `<p class="small muted">No shared values with other sources.</p>`}</div>`;
   };
-  svg.addEventListener("click", e => { const n = e.target.closest(".gnode"); if (n) show(n.dataset.id); });
-  svg.addEventListener("keydown", e => { const n = e.target.closest(".gnode"); if (n && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); show(n.dataset.id); } });
-  const busiest = [...g.nodes].sort((a, b) => g.links.filter(l => [l.a.workspace, l.b.workspace].includes(b.id)).length - g.links.filter(l => [l.a.workspace, l.b.workspace].includes(a.id)).length)[0];
-  if (busiest) show(busiest.id);
-}
-
-// A small deterministic force layout: linked sources pull together, all sources push apart, everything stays in frame.
-function layout(nodes, edges, W, H) {
-  const P = {}, pad = 90;
-  nodes.forEach((d, i) => { const a = 2 * Math.PI * i / nodes.length; P[d.id] = [W / 2 + 150 * Math.cos(a), H / 2 + 130 * Math.sin(a)]; });
-  for (let it = 0; it < 400; it++) {
-    const F = Object.fromEntries(nodes.map(d => [d.id, [0, 0]]));
-    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
-      const a = P[nodes[i].id], b = P[nodes[j].id], dx = a[0] - b[0], dy = a[1] - b[1], d2 = Math.max(dx * dx / 7 + dy * dy, 100), f = 14000 / d2;  // labels are wide: crowding sideways counts more
-      const d = Math.sqrt(d2); F[nodes[i].id][0] += f * dx / d; F[nodes[i].id][1] += f * dy / d; F[nodes[j].id][0] -= f * dx / d; F[nodes[j].id][1] -= f * dy / d;
-    }
-    for (const e of edges) {
-      const a = P[e.a], b = P[e.b]; if (!a || !b) continue;
-      const dx = b[0] - a[0], dy = b[1] - a[1], f = 0.02 * (Math.sqrt(dx * dx + dy * dy) - 210);
-      F[e.a][0] += f * dx / 100; F[e.a][1] += f * dy / 100; F[e.b][0] -= f * dx / 100; F[e.b][1] -= f * dy / 100;
-    }
-    const step = 1 - it / 400;
-    for (const d of nodes) {
-      const p = P[d.id], f = F[d.id];
-      p[0] += step * (f[0] + 0.01 * (W / 2 - p[0])); p[1] += step * (f[1] + 0.01 * (H / 2 - p[1]));
-      p[0] = Math.max(pad, Math.min(W - pad, p[0])); p[1] = Math.max(24, Math.min(H - 24, p[1])); 
-    }
-  }
-  return P;
+  let picked = null;
+  cy.on("tap", "node", e => { picked = e.target.id(); show(picked); });
+  cy.on("mouseover", "node", e => { focus(e.target.id()); box.style.cursor = "pointer"; });
+  cy.on("mouseout", "node", () => { box.style.cursor = ""; if (picked) focus(picked); });
+  cy.on("mouseover", "edge", e => { box.title = `${e.target.data("tip")} · ${fmtNum(e.target.data("shared"))} shared values`; });
+  cy.on("mouseout", "edge", () => { box.title = ""; });
+  $("#gpick").onchange = e => { picked = e.target.value; show(picked); };
+  $$("#graph [data-z]").forEach(b => b.onclick = () => b.dataset.z === "fit" ? cy.fit(undefined, 40)
+    : cy.zoom({level: cy.zoom() * (b.dataset.z === "in" ? 1.25 : .8), renderedPosition: {x: box.clientWidth / 2, y: box.clientHeight / 2}}));
+  const busiest = [...g.nodes].sort((a, b) => degree(b.id) - degree(a.id))[0];
+  if (busiest) { picked = busiest.id; show(picked); }
 }
