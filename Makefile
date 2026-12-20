@@ -5,7 +5,7 @@ STATE   ?= .linkiq
 PG      ?= postgresql://linkiq@127.0.0.1:55432
 # Optional, git-ignored: LINKIQ_SIE_API_KEY=... uses Superlinked SIE Cloud instead of local `make sie` / `make sie-gen`.
 -include .env
-export LINKIQ_SIE_API_KEY
+export LINKIQ_SIE_API_KEY LINKIQ_WAHA_KEY LINKIQ_WAHA_HMAC
 export DO_NOT_TRACK := 1
 export SIE_TELEMETRY_DISABLED := 1
 
