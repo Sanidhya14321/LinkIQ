@@ -513,7 +513,7 @@ class Service:
         return out
 
     # --- suggestions (SIE rerank) --------------------------------------------------------------------------------
-    def suggestions(self, who: Who, ws: str, context: str = "") -> list[str]:
+    def suggestions(self, who: Who, ws: str, context: str = "", detail: bool = False):
         require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
         w = self.view(who, ws, self.ws.get(ws))
         meta = w["meta"]
@@ -523,7 +523,8 @@ class Service:
         pool = list(dict.fromkeys(self._candidates(ws, meta) + [t["question"] for t in self.saved_tools(who, ws)]))
         if checked:
             seen: set[str] = set()
-            return [q for q in checked + pool if not (q.lower() in seen or seen.add(q.lower()))][:6]
+            out = [q for q in checked + pool if not (q.lower() in seen or seen.add(q.lower()))][:6]
+            return {"questions": out, "checked": checked} if detail else out
         if not context:
             last = self.store.one("SELECT t.question FROM turns t JOIN conversations c ON c.id=t.conversation "
                                   "WHERE c.user_id=? AND c.workspace=? ORDER BY t.created DESC LIMIT 1", (who.id, ws))
@@ -532,7 +533,7 @@ class Service:
             scores = self.sie.safe(self.sie.rerank, context, pool)
             if scores:
                 pool = [p for _, p in sorted(zip(scores, pool), key=lambda x: -x[0]) if p.lower() != context.lower()]
-        return pool[:6]
+        return {"questions": pool[:6], "checked": []} if detail else pool[:6]
 
     def checked_starters(self, ws: str, meta: dict, limit: int = 4) -> list[str]:
         """F43: self-test questions whose planner rows matched the constructed plan's, one per kind for variety,
