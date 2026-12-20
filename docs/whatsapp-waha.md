@@ -16,7 +16,9 @@ is the same either way: only the transport changes.
    LINKIQ_WAHA_KEY=...
    LINKIQ_WAHA_HMAC=...
    ```
-2. Start WAHA (Docker if installed, else Apple `container`). It listens on 127.0.0.1:3100 and keeps its login in `.waha/`:
+   While testing, `LINKIQ_WAHA_ALLOW=918700739666` (country code, comma-separated) answers only those numbers.
+2. Start WAHA (Docker if installed, else Apple `container`), on the GOWS engine (no browser; set
+   `LINKIQ_WAHA_ENGINE=WEBJS` for the browser engine). It listens on 127.0.0.1:3100 and keeps its login in `.waha/`:
    ```bash
    make waha
    ```
@@ -47,7 +49,8 @@ is the same either way: only the transport changes.
 | `policy: <question>` | An answer from the policy documents, with the policies it cites |
 | `costs` | Superlinked SIE calls and cost since the app started |
 | `summary` | What this chat has asked and found |
-| `new` | Start a new conversation |
+| `new`, `end` or `bye` | End the conversation (it also ends after 10 minutes without a message) |
+| `yes` / `name=value` | Run a tool LinkIQ wants checked first, after filling in its inputs |
 | `unlink` | Disconnect this number |
 
 Approvals (a change sent to an owner), watches (a number crossing a threshold) and budget notices arrive in the same

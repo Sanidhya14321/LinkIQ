@@ -180,6 +180,10 @@ MIGRATIONS = [
          labels TEXT NOT NULL, threshold REAL NOT NULL, state TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0,
          labelled INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0, model TEXT, note TEXT, trace TEXT,
          created_by TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, UNIQUE (ws, tbl, col));""",
+    # 17: a chat's open conversation (F47): follow-ups and summaries keep working across restarts until the person ends it
+    #     or it has been idle for Channel.IDLE seconds.
+    """CREATE TABLE IF NOT EXISTS wa_convs (chat TEXT PRIMARY KEY, conversation TEXT NOT NULL, updated REAL NOT NULL);
+       CREATE TABLE IF NOT EXISTS slack_convs (chat TEXT PRIMARY KEY, conversation TEXT NOT NULL, updated REAL NOT NULL);""",
 ]
 
 

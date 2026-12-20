@@ -5,7 +5,7 @@ STATE   ?= .linkiq
 PG      ?= postgresql://linkiq@127.0.0.1:55432
 # Optional, git-ignored: LINKIQ_SIE_API_KEY=... uses Superlinked SIE Cloud instead of local `make sie` / `make sie-gen`.
 -include .env
-export LINKIQ_SIE_API_KEY
+export LINKIQ_SIE_API_KEY LINKIQ_WAHA_KEY LINKIQ_WAHA_HMAC LINKIQ_WAHA_ALLOW
 export DO_NOT_TRACK := 1
 export SIE_TELEMETRY_DISABLED := 1
 
@@ -92,8 +92,8 @@ waha:             ## F47: WAHA (WhatsApp Web gateway) in a container on 127.0.0.
 	@test -n "$(LINKIQ_WAHA_KEY)" -a -n "$(LINKIQ_WAHA_HMAC)" || { echo "set LINKIQ_WAHA_KEY and LINKIQ_WAHA_HMAC in .env"; exit 1; }
 	$(or $(shell command -v docker),container) run -d --name linkiq-waha -p 127.0.0.1:3100:3000 -v "$(CURDIR)/.waha:/app/.sessions" \
 	  -e WAHA_API_KEY="$(LINKIQ_WAHA_KEY)" -e WAHA_BASE_URL=http://127.0.0.1:3100 -e WAHA_DASHBOARD_USERNAME=linkiq -e WAHA_DASHBOARD_PASSWORD="$(LINKIQ_WAHA_KEY)" \
-	  -e WHATSAPP_HOOK_URL=http://$(or $(LINKIQ_WAHA_BRIDGE),192.168.64.1:8301)/api/waha/webhook -e WHATSAPP_HOOK_EVENTS=message \
-	  -e WHATSAPP_HOOK_HMAC_KEY="$(LINKIQ_WAHA_HMAC)" devlikeapro/waha:arm
+	  -e WHATSAPP_HOOK_URL=http://$(or $(LINKIQ_WAHA_BRIDGE),192.168.64.1:8301)/api/waha/webhook -e WHATSAPP_HOOK_EVENTS=message,session.status \
+	  -e WHATSAPP_HOOK_HMAC_KEY="$(LINKIQ_WAHA_HMAC)" -e WHATSAPP_DEFAULT_ENGINE=$(or $(LINKIQ_WAHA_ENGINE),GOWS) devlikeapro/waha:arm
 
 waha-bridge:      ## F47: forwards only WAHA's signed webhook from the container network to the app (app stays on 127.0.0.1)
 	$(PY) -m scripts.waha_bridge

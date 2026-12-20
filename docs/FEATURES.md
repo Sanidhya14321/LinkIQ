@@ -881,7 +881,12 @@ costs, summary, new) answered without reaching the planner, a voice note fetched
 pictures drawn. F33's 11 tests pass unchanged. End to end on SIE Cloud (a copy of the demo state, the relay, and a
 stand-in recording WAHA's send calls; no phone): link, a question asked back and picked by number (Stays prices,
 chart sent), "only Porto" (152.55), host names refused, the policy answer citing only Flight delays, summary of the
-chat, a cross-source answer with the live ECB rate, and Hinglish questions; 0 errors. Not yet tried with a real phone.
+chat, a cross-source answer with the live ECB rate, and Hinglish questions; 0 errors. Live with a real phone (2026-12-20, GOWS engine, one allowed number): linked by QR, menu, source map with its picture,
+a question asked back and picked by number, commands. Fixed from that run: natural phrasings of commands, a read-only
+tool's inputs filled in (`name=value`, `yes`, a missing required input keeps the tool waiting), a source's raw error
+replaced by a sentence, small talk and stickers, image captions, a conversation with no answer yet routed afresh, and
+one conversation per chat kept in `wa_convs` (migration 17) until "new"/"end"/"bye" or 10 minutes idle.
+`LINKIQ_WAHA_ALLOW` limits replies to listed numbers (a `@lid` sender is mapped to its number through WAHA).
 - **What:** `linkiq.whatsapp.Waha`: the F33 channel with WAHA (a WhatsApp Web gateway in a container on this machine, linked
   to a phone by QR code) as transport instead of Meta's Cloud API: no Meta app, no cost. In `Channel` (so Meta and Slack
   get it too): one open conversation per chat (follow-ups, summaries) and exact-word commands for the app's features:
