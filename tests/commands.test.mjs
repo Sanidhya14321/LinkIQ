@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { parseCommand, pageFor } from "../web/commands.js";
 
 const pages = [["home", "Overview"], ["ask", "Ask"], ["convs", "Conversations"], ["data", "Sources"], ["search", "Search"],
-  ["analytics", "Analytics"], ["quality", "Quality"], ["tools", "Tools"], ["datasets", "Datasets"], ["knowledge", "Knowledge base"],
+  ["analytics", "Analytics"], ["quality", "Quality"], ["tools", "Tools"], ["datasets", "Datasets"], ["knowledge", "Knowledge base"], ["policies", "Policies"],
   ["team", "Members"], ["activity", "Activity"], ["org", "Organization"], ["approvals", "Approvals"], ["models", "Models"], ["ai", "Claude & Cursor"],
   ["results", "Results"], ["guide", "Guide"]];
 const sources = [{id: "flights", label: "Flights"}, {id: "stays", label: "Stays"}, {id: "weather", label: "Weather"},

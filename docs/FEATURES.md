@@ -846,6 +846,24 @@ tables (rows, columns, protected columns) and 18 links.
 - **Rules:** names and counts only, never values; a partner's source shows only what its agreement does (`Policy.view`
   / `system_view`); links are F30's (database and dataset sources read in full, never partner or row-scoped ones).
 
+### F46. Policies: access-controlled GraphRAG over company policies
+**Status:** done (2026-12-20): `tests/test_policies.py` (8 tests, SIE stubbed: chunking, title-citation edges, SIE-off
+keyword fallback with passages only, an unsupported number / unknown citation / uncited answer dropped, refusal, only
+sources read in full and never a personal column, no readable source gets nothing). `make check-policies` on SIE Cloud
+over the 12 traveller policies (`eval/policies.json`, 19 questions written before the first run): hit@5 1.0,
+faithfulness 15/15, refusals 4/4, 0 wrong, median 1.9 s, 408 credits for the run (`eval/policies_results.json`). The
+check loads the JSON file straight into the same chunk/graph/retrieve/answer code; reading it from a dataset table is
+covered by the unit tests.
+- **What:** `linkiq/policies.py`. A policy source is any table from F30's `Knowledge.sources(who)` with a long text column
+  (average 120+ characters), read through `run_plan` (row rules, masking). Documents are chunked (~800 characters, title
+  and id kept) and linked: entities per chunk (GLiNER on SIE, plus exact title mentions), chunk-chunk edges for two shared
+  entities or a cited title. Retrieval: bge-m3 dense + BM25 seeds, one hop through the graph, Qwen3 reranker, top 5.
+  Qwen3.5-4B answers with [n] citations. `POST /api/policies/ask`, `GET /api/policies/graph`, a Policies page (Build).
+- **Rules:** never a partner's agreement view or a row-scoped source; personal columns never read. An answer is kept only
+  if every citation is a given passage and every number is in a cited passage, else the passages are shown without one.
+  "Not in the policies you can access" returns no passages. SIE off: keyword-ranked passages, no generated answer. The
+  graph is cached in memory per content hash (no migration).
+
 ---
 
 ## Order and rough size
@@ -894,5 +912,6 @@ tables (rows, columns, protected columns) and 18 links.
 | F40 | Labels over text columns | M | decisions (GLiNER2.5-Decide), extract (GLiClass fallback) |
 | F41 | Documents into data (PDF, scans) | M | extract (Docling) |
 | F42 | Voice questions on WhatsApp | S | extract (Whisper) + all (through ask everything) |
+| F46 | Policies: access-controlled GraphRAG | M | encode + score + extract + chat |
 
 For a hackathon demo, the highest-impact order is F1 → F4 → F2 → F5 → F9 → F7 → F12.

@@ -6,6 +6,7 @@ import { greeting, quickAsk, showActivity, startHere, setMenu, syncMotion, mount
 import { renderLanding } from "./landing.js";
 import { guideHtml, mountGuide } from "./guide.js";
 import { viewKnowledge as knowledgePage, viewResults as resultsPage } from "./knowledge.js";
+import { viewPolicies as policiesPage } from "./policies.js";
 import { viewApprovals } from "./approvals.js";
 import { parseCommand } from "./commands.js";
 import { themeSwitch, mountThemeSwitch, setTheme, THEME_MODES } from "./theme.js";
@@ -119,7 +120,7 @@ async function switchTo(ws, view) { S.ws = ws; clearThread();
 const NAV = [
   [null, [["home", "Overview", "layout-dashboard"], ["ask", "Ask", "message-square"], ["convs", "Conversations", "history"]]],
   ["Sources", [["data", "Sources", "database"], ["search", "Search", "search"], ["analytics", "Analytics", "chart-column"], ["quality", "Quality", "circle-check"]]],
-  ["Build", [["tools", "Tools", "wrench"], ["datasets", "Datasets", "layers"], ["knowledge", "Knowledge base", "link"]]],
+  ["Build", [["tools", "Tools", "wrench"], ["datasets", "Datasets", "layers"], ["knowledge", "Knowledge base", "link"], ["policies", "Policies", "shield-check"]]],
   ["Team", [["team", "Members", "users"], ["activity", "Activity", "activity"], ["org", "Organization", "boxes"], ["approvals", "Approvals", "shield-check"]]],
   ["Platform", [["models", "Models", "cpu"], ["ai", "Claude & Cursor", "plug"], ["results", "Results", "flag"], ["guide", "Guide", "book-open"]]],
 ];
@@ -247,7 +248,7 @@ function render() {
   const fresh = ticket(), title = TITLES[S.view];
   const fail = e => { if (fresh() && e?.code !== "signed_out") { console.error(e); loadError(title, e?.message || "Something went wrong.", render); } };
   try { Promise.resolve(({home: viewHome, ask: viewAsk, convs: viewConversations, search: viewSearch, data: viewSources, analytics: viewAnalytics, quality: viewQuality, datasets: viewDatasets, tools: viewTools, team: viewTeam,
-    activity: viewActivity, org: viewOrg, knowledge: () => knowledgePage({head, guard, ticket, loading}), results: () => resultsPage({head, guard, ticket, loading}),
+    activity: viewActivity, org: viewOrg, knowledge: () => knowledgePage({head, guard, ticket, loading}), policies: () => policiesPage({head, guard, ticket, loading}), results: () => resultsPage({head, guard, ticket, loading}),
     approvals: () => viewApprovals({head, guard, ticket, loading, sources: S.me.workspaces, onCount: n => { if (S.me.approvals !== n) { S.me.approvals = n; render(); } }}), models: viewModels, ai: viewAI, guide: viewGuide})[S.view]()).catch(fail); } catch (e) { fail(e); }
 }
 

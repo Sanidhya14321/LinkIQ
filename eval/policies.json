@@ -1,0 +1,27 @@
+{"written": "2026-12-20, before the first run; never changed to make a run pass",
+ "source": ".data/travel/files/traveller-policies.json",
+ "answerable": [
+  {"q": "Until when can a flexible stay be cancelled for free?", "article": 1, "fact": "48 hours"},
+  {"q": "How much cheaper are non-refundable rates?", "article": 1, "fact": "10%"},
+  {"q": "What happens to my stay if the airline cancels my flight?", "article": 2, "fact": "refunded in full"},
+  {"q": "How much compensation is owed for a flight up to 1,500 km that arrives three hours late?", "article": 3, "fact": "250"},
+  {"q": "What compensation applies to a delayed flight longer than 3,500 km?", "article": 3, "fact": "600"},
+  {"q": "Who pays for the hotel if I miss a connection and the next flight leaves the following day?", "article": 4, "fact": "hotel"},
+  {"q": "After how many days does System 1 follow up on a delayed bag?", "article": 5, "fact": "21 days"},
+  {"q": "How long after booking can I ask for a price match?", "article": 6, "fact": "24 hours"},
+  {"q": "In how many currencies can travellers pay?", "article": 7, "fact": "30"},
+  {"q": "Is there a fee for paying in another currency?", "article": 7, "fact": "no added fee"},
+  {"q": "Which travellers get messaged when there is a severe weather warning?", "article": 8, "fact": "72 hours"},
+  {"q": "What does an accessible listing have?", "article": 9, "fact": "roll-in shower"},
+  {"q": "How long are traveller contact details kept?", "article": 10, "fact": "90 days"},
+  {"q": "When does a booking go to the groups desk?", "article": 11, "fact": "8 guests"},
+  {"q": "Under whose conditions are codeshare flights sold?", "article": 12, "fact": "operating airline"}
+ ],
+ "unanswerable": [
+  "Can I bring my dog on a flight?",
+  "What is the employee parental leave policy?",
+  "How many vacation days do System 1 staff get?",
+  "Does System 1 offer travel insurance for skiing accidents?"
+ ],
+ "access": "A person with no policy source they read in full gets no answer and no passages."
+}

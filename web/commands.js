@@ -15,6 +15,7 @@ export const PAGE_WORDS = {
   tools: ["tools", "saved tools", "saved questions", "suggested tools"],
   datasets: ["datasets", "merge", "ml", "machine learning", "dataset builder"],
   knowledge: ["knowledge base", "knowledge", "links", "notes", "place facts"],
+  policies: ["policies", "policy", "company policies", "policy documents"],
   team: ["members", "team", "people", "invites", "row rules"],
   activity: ["activity", "audit", "audit log", "log"],
   org: ["organization", "organisation", "org", "alliance", "alliances", "partners", "sharing agreements"],

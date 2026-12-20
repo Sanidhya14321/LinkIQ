@@ -102,3 +102,6 @@ mcp:              ## the MCP server over stdio (LINKIQ_TOKEN=liq_pat_...)
 
 clean:
 	rm -rf $(STATE) .pytest_cache
+
+check-policies:  ## F46: GraphRAG over the traveller policies: hit@5, faithfulness, refusals, 0 wrong
+	$(PY) -m scripts.check_policies
