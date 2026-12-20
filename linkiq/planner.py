@@ -77,6 +77,9 @@ NEGATION_WORDS = {"not", "except", "excluding", "other", "besides", "apart", "as
 VERB_MEASURE = {"spent": "spend", "spends": "spend", "spending": "spend", "earned": "earning", "earns": "earning", "earn": "earning",
                 "brings": "revenue", "generates": "revenue", "generated": "revenue", "paid": "spend", "pays": "spend"}
 MONEY_STEMS = {"revenue", "sale", "spend", "spent", "income", "turnover", "earning", "money", "amount", "billing", "value", "cost", "paid"}
+# Columns that describe a row ("title", "description"; not "name", which names the table's own thing): their
+# model-guessed type never overrides the name ("title" typed as city must not answer "by city")
+PLAIN_NAMES = {"title", "description", "desc", "text", "comment", "note", "summary", "url", "link", "email"}
 TYPE_WORDS = {"nation": "country", "countri": "country", "town": "city", "kind": "category", "type": "category",
               "categori": "category", "segment": "category", "satisfaction": "rating"}
 GRAIN_WORDS = {"yearly": "year", "annual": "year", "annually": "year", "quarterly": "quarter", "monthly": "month",
@@ -706,7 +709,8 @@ class Planner:
                         s += 1  # prefer the base table's own column (billing_country over customer.country)
                     if not s and {TYPE_WORDS[w] for w in dw if w in TYPE_WORDS} & cw:
                         s += 2 + (1 if t == base else 0)  # "by nation" -> billing_country, by the column's own name
-                    if ctypes(t).get(c) and ctypes(t).get(c) in set(dw) | {TYPE_WORDS[w] for w in dw if w in TYPE_WORDS}:
+                    if (ctypes(t).get(c) and not cw & PLAIN_NAMES  # a plainly named column keeps its own meaning
+                            and ctypes(t).get(c) in set(dw) | {TYPE_WORDS[w] for w in dw if w in TYPE_WORDS}):
                         s += 3 + (1 if t == base else 0)  # F8: "per country" -> ctry (typed as country)
                     if s and c.endswith("_id"):
                         s -= 3  # a readable name beats a key: media_type.name over track.media_type_id

@@ -37,9 +37,9 @@ class Relay(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def log_message(self, fmt, *args):  # one short line per request, no bodies
-        print(f"waha-bridge {self.command} {self.path} -> {args[1] if len(args) > 1 else ''}")
+        print(f"waha-bridge {self.command} {self.path} -> {args[1] if len(args) > 1 else ''}", flush=True)
 
 
 if __name__ == "__main__":
-    print(f"waha-bridge on http://{HOST}:{PORT}{PATH} -> {TARGET}{PATH}")
+    print(f"waha-bridge on http://{HOST}:{PORT}{PATH} -> {TARGET}{PATH}", flush=True)
     ThreadingHTTPServer((HOST, int(PORT)), Relay).serve_forever()

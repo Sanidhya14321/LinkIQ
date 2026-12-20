@@ -126,8 +126,8 @@ class Service:
                 home = (last or {}).get("workspace") or conv["workspace"]
                 how = "follow-up: same source as the latest answer"
                 from .followup import expand
-                if last and len(sources) > 1 and expand(question, [{"question": last.get("interpreted") or last["question"],
-                                                                     "status": "success"}]) is None:
+                if len(sources) > 1 and (not last or expand(question, [{"question": (last or {}).get("interpreted") or (last or {}).get("question"),
+                                                                     "status": "success"}]) is None):
                     # a question of its own (not "only Porto" / "by year"): SIE routes it as if fresh, in this conversation
                     r = self.router.route(question, sources)
                     if not r.get("workspace"):
