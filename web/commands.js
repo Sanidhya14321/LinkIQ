@@ -14,7 +14,7 @@ export const PAGE_WORDS = {
   quality: ["quality", "self test", "self-test", "corrections", "glossary", "accuracy"],
   tools: ["tools", "saved tools", "saved questions", "suggested tools"],
   datasets: ["datasets", "merge", "ml", "machine learning", "dataset builder"],
-  knowledge: ["knowledge base", "knowledge", "links", "notes", "place facts"],
+  knowledge: ["connections", "knowledge base", "knowledge", "links", "graph", "notes", "place facts"],
   policies: ["policies", "policy", "company policies", "policy documents"],
   team: ["members", "team", "people", "invites", "row rules"],
   activity: ["activity", "audit", "audit log", "log"],

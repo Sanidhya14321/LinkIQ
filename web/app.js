@@ -117,17 +117,17 @@ async function switchTo(ws, view) { S.ws = ws; clearThread();
 // Three levels, named consistently everywhere: a workspace (Personal, an organization, or what partners share with
 // you) holds sources (databases, datasets, systems); a source has pages. The sidebar picks the workspace, the top bar
 // the source, the navigation the page.
-const NAV = [
+const NAV = [  // grouped by what a person is doing; every group name is distinct from its items
   [null, [["home", "Overview", "layout-dashboard"], ["ask", "Ask", "message-square"], ["convs", "Conversations", "history"]]],
-  ["Sources", [["data", "Sources", "database"], ["search", "Search", "search"], ["analytics", "Analytics", "chart-column"], ["quality", "Quality", "circle-check"]]],
-  ["Build", [["tools", "Tools", "wrench"], ["datasets", "Datasets", "layers"], ["knowledge", "Knowledge base", "link"], ["policies", "Policies", "shield-check"]]],
-  ["Team", [["team", "Members", "users"], ["activity", "Activity", "activity"], ["org", "Organization", "boxes"], ["approvals", "Approvals", "shield-check"]]],
-  ["Platform", [["models", "Models", "cpu"], ["ai", "Claude & Cursor", "plug"], ["results", "Results", "flag"], ["guide", "Guide", "book-open"]]],
+  ["Data", [["data", "Sources", "database"], ["datasets", "Datasets", "layers"], ["knowledge", "Connections", "link"], ["policies", "Policies", "file-text"], ["search", "Search", "search"]]],
+  ["Automate", [["tools", "Tools", "wrench"], ["approvals", "Approvals", "shield-check"]]],
+  ["Insights", [["analytics", "Analytics", "chart-column"], ["quality", "Quality", "circle-check"], ["results", "Results", "flag"]]],
+  ["Admin", [["team", "Members", "users"], ["org", "Organization", "boxes"], ["activity", "Activity", "activity"], ["models", "Models", "cpu"], ["ai", "Claude & Cursor", "plug"]]],
 ];
 // Nav groups fold like dropdowns. The group holding the open page is always open; the rest remember their state.
 const NAV_CLOSED = "linkiq:nav:closed";
 const navClosed = () => {
-  try { return new Set(JSON.parse(localStorage.getItem(NAV_CLOSED) || '["Build","Team","Platform"]')); }
+  try { return new Set(JSON.parse(localStorage.getItem(NAV_CLOSED) || '["Admin"]')); }
   catch { return new Set(); }
 };
 const navOpen = (group, items) => !group || items.some(([k]) => k === S.view) || !navClosed().has(group);
@@ -138,7 +138,7 @@ function toggleNav(group) {
   const btn = document.querySelector(`[data-navgroup="${CSS.escape(group)}"]`), open = !closed.has(group) || items.some(([k]) => k === S.view);
   if (btn) { btn.setAttribute("aria-expanded", open); btn.parentElement.classList.toggle("open", open); btn.parentElement.classList.toggle("revealed",open); document.getElementById(btn.getAttribute("aria-controls")).hidden = !open; }
 }
-const TITLES = Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, l]) => [k, l])));
+const TITLES = {...Object.fromEntries(NAV.flatMap(([, items]) => items.map(([k, l]) => [k, l]))), guide: "Guide"};  // Guide lives in the footer
 const NEEDS_WS = new Set(["ask", "search", "data", "analytics", "quality", "tools", "team", "activity"]);
 const SPACE_ORDER = id => id === "personal" ? 0 : id === "shared" ? 2 : 1;
 const spaceOf = w => w?.space || {id: "personal", label: "Personal"};
@@ -185,14 +185,14 @@ function render() {
       <button class="primary" id="newconn">Connect a source</button>
       <div class="nav-scroll"><nav class="nav" aria-label="Main">${NAV.map(([group, items]) => {
         const open = navOpen(group, items), id = `ng-${(group || "main").toLowerCase()}`;
-        return `<div class="navgroup${open ? " open" : ""}">${group ? `<button class="navtoggle" data-navgroup="${esc(group)}" aria-expanded="${open}" aria-controls="${id}"><span>${group==="Sources"?"Explore":group}</span>${icon("chevron-down", 14)}</button>` : ""}
+        return `<div class="navgroup${open ? " open" : ""}">${group ? `<button class="navtoggle" data-navgroup="${esc(group)}" aria-expanded="${open}" aria-controls="${id}"><span>${group}</span>${icon("chevron-down", 14)}</button>` : ""}
         <div class="navitems" id="${id}" ${open ? "" : "hidden"}>${items.map(([key, label, ic]) =>
         `<button data-view="${key}" class="${S.view === key ? "on" : ""}" ${S.view === key ? 'aria-current="page"' : ""}>${icon(ic, 16)}<span>${label}</span>${count(key) ? `<span class="count">${fmtNum(count(key))}</span>` : ""}</button>`).join("")}</div></div>`; }).join("")}</nav>
       ${S.ws ? convNavHtml(ws) : ""}</div>
       <div class="foot">
         <div class="status"><span title="Superlinked SIE models (search, routing, personal data): ${esc(sie.server)}"><span class="dot ${sie.up ? "ok" : "off"}"></span>SIE ${sie.up ? "on" : "off"}</span>
           <span title="The small language model on Superlinked SIE, used only when the rules can't answer: ${esc(sie.generation)}"><span class="dot ${sie.generation_up ? "ok" : "off"}"></span>Language model ${sie.generation_up ? "on" : "off"}</span></div>
-        <div class="themerow"><span>Theme</span>${themeSwitch()}</div>
+        <div class="themerow"><button class="link" data-view="guide">${icon("book-open", 14)} Guide</button><span class="grow"></span>${themeSwitch()}</div>
         <div class="who"><span class="avatar" aria-hidden="true">${esc((me.name || "?").trim().charAt(0).toUpperCase())}</span><span class="grow whoname">${esc(me.name)}</span><button class="link" id="out">Sign out</button></div>
       </div></div>
     </aside>
