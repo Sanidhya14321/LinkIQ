@@ -379,6 +379,11 @@ filtered on. Plain-`http://` systems are refused except on localhost in developm
 
 ### WhatsApp (F33)
 
+**Free and self-hosted (F47):** `make waha` runs WAHA, a WhatsApp Web gateway, in a container on this machine. Scan its QR
+code with a spare phone and every feature works from a chat: questions in English, Hindi or Hinglish, follow-ups, charts
+and the source map as images, policies, costs and summaries. See [docs/whatsapp-waha.md](docs/whatsapp-waha.md). The
+official Cloud API below is for production.
+
 People can ask from WhatsApp and get the same answers as in the app (row rules, personal columns and masking apply;
 a linked number is read-only). It is off until all four variables are set:
 

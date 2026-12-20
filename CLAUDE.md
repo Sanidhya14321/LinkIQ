@@ -18,6 +18,7 @@ make sie-gen                    # SIE generation (MLX, Apple Silicon) on 127.0.0
 make dev                        # app on http://127.0.0.1:8300 (state in .linkiq/)
 make test                       # unit tests, no DB or SIE
 make travel-data                # Wayfare's real public data: Postgres flights + stays, files in .data/travel/files
+make waha / waha-bridge         # F47: WhatsApp through WAHA (free, self-hosted; docs/whatsapp-waha.md)
 make demo-system                # Wayfare Support on :8400: MCP at /mcp (bearer demo-key), REST at /openapi.json (X-API-Key)
 make demo                       # demo account demo@linkiq.local / linkiq-demo (Dana Reyes, Wayfare): every source and
                                 # feature proven vs SQL, files and live APIs; eval/demo.json, stored in the app (Results)
