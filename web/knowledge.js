@@ -8,7 +8,7 @@ export async function viewKnowledge(ctx) {
   loading("Connections", KB_INTRO);
   const fresh = ticket();
   const [k, g] = await guard(() => Promise.all([api("GET", "/api/knowledge"), api("GET", "/api/knowledge/graph")])) || []; if (!k || !fresh()) return;
-  const side = x => `<b>${esc(x.label)}</b> <span class="muted">· ${esc(x.table)}.</span><span class="mono">${esc(x.column)}</span>`;
+  const side = x => `<b>${esc(x.label)}</b><br><span class="mono small muted" title="${esc(x.table)}.${esc(x.column)}">${esc(col(x))}</span>`;
   const label = id => (k.sources.find(s => s.id === id) || {}).label || "";
   $("#view").innerHTML = `${head("Connections", KB_INTRO)}
     <div class="facts"><div><b>${fmtNum(k.sources.length)}</b><span>sources read</span></div><div><b>${fmtNum(k.links.length)}</b><span>links between sources</span></div><div><b>${fmtNum(k.notes.length)}</b><span>notes</span></div></div>
@@ -88,6 +88,7 @@ export async function viewResults(ctx, id) {
 // F45: the Connections graph, drawn on a canvas by Cytoscape.js (web/vendor). Rings by number of links; edge width shows how many values two sources share. Selecting a source
 // (click, or the picker for keyboards) lists what it offers and what it links to.
 const KIND = {database: "Database", dataset: "Dataset", system: "API / MCP"};
+const col = end => `${(end.table || "").split(".").pop()}.${end.column}`;  // the same column name is in several tables
 const pairsOf = g => {
   const pairs = {};
   for (const l of g.links) {
@@ -165,7 +166,7 @@ async function wireGraph(g) {
     const d = g.nodes.find(x => x.id === id); if (!d) return;
     focus(id); $("#gpick").value = id;
     const links = g.links.filter(l => l.a.workspace === id || l.b.workspace === id)
-      .map(l => { const [me, other] = l.a.workspace === id ? [l.a, l.b] : [l.b, l.a]; return `<li><span class="mono">${esc(me.column)}</span> = <b>${esc(other.label)}</b> <span class="mono">${esc(other.column)}</span> <span class="muted">(${fmtNum(l.shared)})</span></li>`; });
+      .map(l => { const [me, other] = l.a.workspace === id ? [l.a, l.b] : [l.b, l.a]; return `<li><span class="mono">${esc(col(me))}</span> = <b>${esc(other.label)}</b> <span class="mono">${esc(col(other))}</span> <span class="muted">(${fmtNum(l.shared)})</span></li>`; });
     const offers = d.tools ? `<h3>Tools · ${d.tools.length}</h3><ul>${d.tools.slice(0, 12).map(t => `<li>${esc(t.title)}${t.read_only ? "" : ` <span class="pill warn">changes data</span>`}</li>`).join("")}${d.tools.length > 12 ? `<li class="muted">and ${d.tools.length - 12} more</li>` : ""}</ul>`
       : `<h3>Tables · ${d.tables.length}</h3><ul>${d.tables.slice(0, 12).map(t => `<li><span class="mono">${esc(t.name)}</span> <span class="muted">${t.rows != null ? fmtNum(t.rows) + " rows · " : ""}${t.columns} columns${t.protected ? ` · ${t.protected} protected` : ""}</span></li>`).join("")}${d.tables.length > 12 ? `<li class="muted">and ${d.tables.length - 12} more</li>` : ""}</ul>`;
     $("#gside").innerHTML = `<h3 class="gtitle">${esc(d.label)}</h3><p class="small muted">${esc(KIND[d.kind] || d.kind)} · ${esc(d.engine)}${d.role === "partner" ? " · shared by a partner" : ""}</p>
