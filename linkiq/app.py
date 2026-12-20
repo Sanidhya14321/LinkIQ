@@ -164,7 +164,7 @@ FEATURES = [  # route -> the feature its SIE calls are billed to (first match wi
     (r"^/api/workspaces/[^/]+/unlock$", "unlock tables"), (r"^/api/workspaces/[^/]+/labels", "column labels (F40)"), (r"^/api/datasets", "datasets and ML"),
     (r"^/api/mcp/", "MCP generated tools"), (r"^/api/models/warm$", "warm-up"),
     (r"^/api/conversations", "conversation summaries"), (r"^/api/workspaces/[^/]+/(selftest|glossary|learned|packs)", "quality (F27)"), (r"^/api/workspaces/[^/]+/(query|tools)", "saved tools and queries"),
-    (r"^/api/(org|orgs|alliances|shares|join|keys)\b", "alliances"), (r"^/api/(watches|workspaces/[^/]+/watches)", "Watches (F34)"), (r"^/api/knowledge", "knowledge base (F30)"),
+    (r"^/api/(org|orgs|alliances|shares|join|keys)\b", "alliances"), (r"^/api/(watches|workspaces/[^/]+/watches)", "Watches (F34)"), (r"^/api/knowledge", "knowledge base (F30)"), (r"^/api/policies", "Policies (F46)"),
 ]
 
 
@@ -627,6 +627,17 @@ def tools_suggested(ws: str, w: Who = Depends(who)):
 @app.get("/api/knowledge")
 def knowledge(w: Who = Depends(who)):
     return service.knowledge.overview(w)
+
+
+# --- F46: policies (access-controlled GraphRAG) ---------------------------------------------------------------------
+@app.post("/api/policies/ask")
+def policies_ask(data: dict = JSON, w: Who = Depends(who)):
+    return service.policies.ask(w, data.get("question"))
+
+
+@app.get("/api/policies/graph")
+def policies_graph(w: Who = Depends(who)):
+    return service.policies.overview(w)
 
 
 @app.post("/api/knowledge/notes")

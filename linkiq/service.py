@@ -52,6 +52,8 @@ class Service:
         self.corrections = Corrections(store, self)
         from .knowledge import Knowledge
         self.knowledge = Knowledge(store, workspaces)
+        from .policies import Policies
+        self.policies = Policies(self)
 
     # --- ask ------------------------------------------------------------------------------------------------------
     @staticmethod
