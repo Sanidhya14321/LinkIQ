@@ -192,7 +192,7 @@ function render() {
       <div class="foot">
         <div class="status"><span title="Superlinked SIE models (search, routing, personal data): ${esc(sie.server)}"><span class="dot ${sie.up ? "ok" : "off"}"></span>SIE ${sie.up ? "on" : "off"}</span>
           <span title="The small language model on Superlinked SIE, used only when the rules can't answer: ${esc(sie.generation)}"><span class="dot ${sie.generation_up ? "ok" : "off"}"></span>Language model ${sie.generation_up ? "on" : "off"}</span></div>
-        <div class="themerow"><button class="link" data-view="guide">${icon("book-open", 14)} Guide</button><span class="grow"></span>${themeSwitch()}</div>
+        <div class="themerow"><button class="link" data-view="guide">${icon("book-open", 14)} Guide</button><span class="grow"></span>${motionControl}${themeSwitch()}</div>
         <div class="who"><span class="avatar" aria-hidden="true">${esc((me.name || "?").trim().charAt(0).toUpperCase())}</span><span class="grow whoname">${esc(me.name)}</span><button class="link" id="out">Sign out</button></div>
       </div></div>
     </aside>
@@ -207,7 +207,6 @@ function render() {
         : `<span class="muted small">No sources yet</span>`}</nav>
         <div class="grow"></div>
         <span class="crumb"><b>${TITLES[S.view]}</b></span>
-        ${motionControl}
         <button class="ghost small" id="kbtn" title="Quick find" aria-keyshortcuts="Control+k Meta+k">${icon("search", 16)}<span class="find-label">Quick find</span><span class="kbd">${navigator.platform.includes("Mac") ? "⌘" : "Ctrl"} K</span></button>
       </div>
       <div id="view" tabindex="-1"></div>

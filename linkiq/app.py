@@ -182,6 +182,8 @@ async def meter(request: Request, call_next):
     if path.startswith("/api/"):  # always, so an answer that called no model says so (0 credits: free)
         response.headers["x-linkiq-sie-calls"] = str(spent[1])
         response.headers["x-linkiq-sie-credits"] = f"{spent[0]:.3f}"
+    elif path.startswith("/static/"):  # revalidate each load (ETag: 304 when unchanged), so a plain reload shows new UI
+        response.headers["Cache-Control"] = "no-cache"
     if spent[1]:
         if bill.get("org"):
             await run_in_threadpool(alliances.bill, bill["org"], bill["ws"], FEATURE.get(), spent[1], spent[0])
