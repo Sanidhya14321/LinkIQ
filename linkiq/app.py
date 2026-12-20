@@ -572,6 +572,13 @@ def conversations(ws: str | None = None, w: Who = Depends(who)):
     return service.conversations(w, ws)
 
 
+@app.post("/api/conversations/cards")
+def save_card(data: dict = JSON, w: Who = Depends(who)):
+    """Keep an in-chat card (source map, policy answer, costs, sources, summary) in a conversation."""
+    ws, conv, question, card, message, payload = body_of(data, "workspace", "conversation", "question", "card", "message", "data")
+    return service.save_card(w, ws or "", conv, question or "", card or "", message or "", payload)
+
+
 @app.get("/api/conversations/{cid}")
 def conversation(cid: str, w: Who = Depends(who)):
     return service.conversation(w, cid)

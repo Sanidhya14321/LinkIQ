@@ -52,3 +52,8 @@ test("policy questions and the source map come to the chat; data questions about
   assert.equal(p("how many policies were sold in 2023"), null);
   assert.equal(p("average policy premium by region"), null);
 });
+
+test("summing up a conversation is a command", () => {
+  for (const q of ["summarize this conversation", "recap", "sum up so far", "what have we found so far"]) assert.deepEqual(p(q), {do: "summary"}, q);
+  assert.equal(p("summarize revenue by region"), null);
+});

@@ -109,14 +109,23 @@ class Service:
             conv = self.store.one("SELECT workspace FROM conversations WHERE id=? AND user_id=?", (conversation, who.id))
             require(conv, 404, "no_conversation", "That conversation isn't yours.")
             last = self._last_answer(conversation)
+            if not workspace and len(named(question, sources)) >= 2:  # F26 across sources, kept in this conversation
+                multi = self.orchestrator.answer(who, question, sources, guard_step, None, conversation=conversation)
+                if multi is not None:
+                    return multi
+            if workspace:  # a source picked for this question: answered there, kept in the same conversation
+                out = self.ask(who, workspace, question, conversation, guarded=guard_step)
+                out["trace"].insert(0, {"step": "route", "how": "your choice of source, in this conversation"})
+                return out
             if last and last.get("dag"):  # F26: a follow-up on a cross-source answer changes its steps, not one source
                 out = self.orchestrator.follow_up(who, question, conversation, last, sources, guard_step)
                 if out is not None:
                     return out
                 conversation = None  # a question of its own: answered afresh below, in a new conversation
-            else:
-                out = self.ask(who, conv["workspace"], question, conversation, guarded=guard_step)
-                out["trace"].insert(0, {"step": "route", "how": "follow-up: same source as the conversation"})
+            else:  # a follow-up goes to the source of the latest answer (a conversation may move between sources)
+                home = (last or {}).get("workspace") or conv["workspace"]
+                out = self.ask(who, home if home in sources else conv["workspace"], question, conversation, guarded=guard_step)
+                out["trace"].insert(0, {"step": "route", "how": "follow-up: same source as the latest answer"})
                 return out
         if workspace:
             out = self.ask(who, workspace, question, guarded=guard_step)
@@ -148,7 +157,7 @@ class Service:
         require(0 < len(question) <= 500, 422, "invalid_question", "Ask a question of up to 500 characters.")
         if conversation:
             conv = self.store.one("SELECT * FROM conversations WHERE id=? AND user_id=?", (conversation, who.id))
-            require(conv and conv["workspace"] == ws, 404, "no_conversation", "That conversation isn't yours or is in another workspace.")
+            require(conv, 404, "no_conversation", "That conversation isn't yours.")
         started = time.perf_counter()
         from .alliance import BILL
         if (bill := BILL.get()) is not None:
@@ -172,6 +181,8 @@ class Service:
             return self.budget_note(out)
         turns = self.store.all("SELECT question, response FROM turns WHERE conversation=? ORDER BY created DESC LIMIT 4",
                                (conversation,)) if conversation else []
+        # a conversation may move between sources: only this source's own turns can be followed up here
+        turns = [t for t in turns if json.loads(t["response"]).get("workspace") == ws]
         history = []
         for t in reversed(turns):  # oldest first; expand() uses the latest successful one
             r = json.loads(t["response"])
@@ -341,7 +352,7 @@ class Service:
         out["ms"] = round((time.perf_counter() - started) * 1000)
         if conversation:
             conv = self.store.one("SELECT * FROM conversations WHERE id=? AND user_id=?", (conversation, who.id))
-            require(conv and conv["workspace"] == ws, 404, "no_conversation", "That conversation isn't yours or is in another workspace.")
+            require(conv, 404, "no_conversation", "That conversation isn't yours.")
         out["conversation"] = self._save_turn(who, ws, conversation, question, out)
         self.store.audit(ws, who.id, "ask", out["kind"], question=question[:200], planner="tool",
                          tool=(out.get("tool") or {}).get("name"), rows=len(out.get("rows", [])), ms=out["ms"], via=who.via)
@@ -356,7 +367,7 @@ class Service:
         require(w["kind"] == "system", 404, "not_a_system", "That workspace isn't a connected system.")
         if conversation:
             conv = self.store.one("SELECT * FROM conversations WHERE id=? AND user_id=?", (conversation, who.id))
-            require(conv and conv["workspace"] == ws, 404, "no_conversation", "That conversation isn't yours or is in another workspace.")
+            require(conv, 404, "no_conversation", "That conversation isn't yours.")
         tool = next((t for t in w["meta"]["tools"] if t["name"] == name), None)
         if tool and not tool.get("read_only") and not who.owns(ws) and (confirmed or who.via != "session"):
             return self.approvals.request(who, ws, name, args or {}, question)  # F35: to the owners' approval inbox
@@ -446,6 +457,39 @@ class Service:
         return result
 
     # --- conversations ----------------------------------------------------------------------------------------------
+    CARDS = {"map", "policy", "costs", "sources", "summary", "help"}
+
+    def save_card(self, who: Who, ws: str, conversation: str | None, question: str, card: str, message: str, data) -> dict:
+        """An in-chat card (source map, policy answer, costs, sources, summary) kept as a turn, so a conversation replays
+        whole. Only plain text in a fixed shape is stored; the map is fetched again on display, under current access."""
+        require(who.can_read(ws), 403, "no_access", "You don't have access to that workspace.")
+        require(card in self.CARDS, 422, "bad_card", "Unknown card.")
+        if conversation:
+            conv = self.conversation(who, conversation, current=False)
+            ws = conv["workspace"]
+        text = lambda v, n=600: str(v or "")[:n]
+        data = data if isinstance(data, (dict, list)) else {}
+        if card == "policy":
+            data = {"citations": [{"title": text(c.get("title"), 200), "label": text(c.get("label"), 200), "text": text(c.get("text"), 2000)}
+                                  for c in (data.get("citations") or [])[:8] if isinstance(c, dict)]}
+        elif card == "costs":
+            try:
+                data = {"rows": [[text(r[0], 120), float(r[1]), float(r[2]), float(r[3])] for r in (data.get("rows") or [])[:12]
+                                 if isinstance(r, list) and len(r) == 4]}
+            except (TypeError, ValueError):
+                require(False, 422, "bad_card", "Cost rows must be numbers.")
+        elif card == "sources":
+            data = {"sources": [{"id": text(x.get("id"), 80), "label": text(x.get("label"), 120), "kind": text(x.get("kind"), 20)}
+                                for x in (data.get("sources") or [])[:60] if isinstance(x, dict)]}
+        elif card == "summary":
+            data = {"points": [{"question": text(x.get("question"), 300), "found": text(x.get("found"), 300)}
+                               for x in (data.get("points") or [])[:40] if isinstance(x, dict)]}
+        else:
+            data = {}
+        out = {"kind": "command", "card": card, "question": text(question, 500), "message": text(message, 2000), "data": data}
+        cid = self._save_turn(who, ws, conversation, text(question, 500), out)
+        return {"conversation": cid, "turn": out["turn"]}
+
     def conversations(self, who: Who, ws: str | None = None) -> list[dict]:
         rows = self.store.all("SELECT c.*, (SELECT count(*) FROM turns t WHERE t.conversation=c.id) AS turns FROM conversations c "
                               "WHERE user_id=? ORDER BY pinned DESC, updated DESC LIMIT 200", (who.id,))
@@ -461,7 +505,8 @@ class Service:
         turns = [json.loads(t["response"]) | {"id": t["id"], "created": t["created"]} for t in self.store.all(
             "SELECT * FROM turns WHERE conversation=? ORDER BY created", (cid,))]
         if current:  # F26: a cross-source turn holds rows of every source it read, not only the home one
-            others = {s.get("workspace") for t in turns for s in t.get("steps") or [] if isinstance(s, dict)} - {None}
+            others = ({s.get("workspace") for t in turns for s in t.get("steps") or [] if isinstance(s, dict)}
+                      | {t.get("workspace") for t in turns}) - {None}  # every source its turns read
             require(all(who.can_read(w) for w in others), 403, "no_access",
                     "You no longer have access to one of the sources this conversation read.")
         return conv | {"turns": turns}
@@ -486,7 +531,7 @@ class Service:
         conv = self.conversation(who, cid)
         points = []
         for t in conv["turns"]:
-            q = t.get("interpreted") or t["question"]
+            q = t.get("interpreted") or t.get("question", "")
             if t.get("kind") == "answer" and t.get("rows"):
                 cols, row = t["columns"], t["rows"][0]
                 if len(t["rows"]) == 1 and len(cols) == 1:
@@ -496,6 +541,8 @@ class Service:
                     found = f"{len(t['rows'])} row{'s' if len(t['rows']) != 1 else ''}; first: {label} ({_fmt(row[cols[-1]])})"
                 points.append({"question": q, "found": found})
             elif t.get("kind") in ("refusal", "unlock", "clarify", "error"):
+                points.append({"question": q, "found": t.get("message", "")[:160]})
+            elif t.get("kind") == "command" and t.get("card") not in (None, "summary"):
                 points.append({"question": q, "found": t.get("message", "")[:160]})
         tables = sorted({s["table"] for t in conv["turns"] for s in t.get("sources", [])})
         return {"title": conv["title"], "questions": len(conv["turns"]), "points": points, "tables": tables}

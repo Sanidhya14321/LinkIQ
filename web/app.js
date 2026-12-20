@@ -579,7 +579,11 @@ async function openConv(id) {
   await guard(async () => {
     const c = await api("GET", `/api/conversations/${id}`);
     if (c.workspace !== S.ws) { S.ws = c.workspace; await loadWorkspace(); }
-    clearThread(); S.conv = id; S.thread = c.turns; go("ask");
+    clearThread(); S.conv = id;
+    S.thread = c.turns.map(t => t.card === "sources" ? {...t, sources: t.data?.sources || []} : t.card === "policy" ? {...t, links: [{go: "policies", label: "Open Policies"}]} : t);
+    go("ask");
+    const map = S.thread.findLast(t => t.card === "map");
+    if (map) api("GET", "/api/knowledge/graph").then(g => { map.graph = g; if (S.view === "ask" && S.conv === id) viewAsk(); }).catch(() => {});
   });
 }
 
@@ -612,7 +616,7 @@ function turnHtml(t, i) {
   if (kind === "command") return `<div class="q">${esc(t.question)}</div><div class="a command"><p>${esc(t.message)}</p>
     ${t.sources?.length ? `<div class="chips">${t.sources.map(x => `<button data-cmdsrc="${esc(x.id)}">${icon(x.kind === "system" ? "plug-zap" : x.kind === "dataset" ? "layers" : "database", 13)}${esc(x.label)}</button>`).join("")}</div>` : ""}
     ${t.links?.length ? `<div class="chips">${t.links.map(x => `<button data-cmdgo="${esc(x.go)}">${esc(x.label)}</button>`).join("")}</div>` : ""}
-    ${t.html || ""}${t.graph ? (S.thread.findLastIndex(x => x.graph) === i ? `<div class="inlinecard">${graphCard(t.graph)}</div>` : `<p class="small muted">The map is shown further down.</p>`) : ""}
+    ${cardHtml(t)}${t.graph ? (S.thread.findLastIndex(x => x.graph) === i ? `<div class="inlinecard">${graphCard(t.graph)}</div>` : `<p class="small muted">The map is shown further down.</p>`) : ""}
     ${t.asks?.length ? `<div class="chips">${t.asks.map(a => `<button data-ask="${esc(a)}">${esc(a)}</button>`).join("")}</div>` : ""}
     <p class="xs faint">${esc(t.foot || "A command, handled in the app · no model call · free")}</p></div>`;
   if (kind === "answer") {
@@ -829,13 +833,29 @@ const PAGES = NAV.flatMap(([, items]) => items.map(([k, l]) => [k, l]));
 const EXAMPLES = ["show the source map", "policy: how much compensation do I get for a delayed flight?", "show costs", "show results", "list my saved tools", "what sources do I have", "ask every source", "new conversation"];
 // Pages whose heart fits in a chat answer: asking for them shows it in the thread instead of leaving the chat.
 const policyCites = r => (r.citations || []).map((c, i) => `<details><summary>[${i + 1}] <b>${esc(c.title)}</b> <span class="muted small">· ${esc(c.label)}</span></summary><p class="small">${esc(c.text)}</p></details>`).join("");
+// A card's body from its stored data, always escaped: the same drawing live and when a conversation is reopened.
+function cardHtml(t) {
+  const d = t.data || {};
+  if (t.card === "policy") return policyCites(d);
+  if (t.card === "costs") return `<div class="tablewrap"><table><thead><tr><th>Feature</th><th class="num">Calls</th><th class="num">Per call</th><th class="num">Total</th></tr></thead><tbody>${(d.rows || []).map(([f, n, per, usd]) =>
+    `<tr><td>${esc(f)}</td><td class="num">${fmtNum(n)}</td><td class="num">$${per.toFixed(5)}</td><td class="num">$${usd.toFixed(4)}</td></tr>`).join("")}</tbody></table></div>`;
+  if (t.card === "summary") return `<ol class="steps">${(d.points || []).map(p => `<li><b>${esc(p.question)}</b><br><span class="muted">${redacted(p.found)}</span></li>`).join("")}</ol>`;
+  if (t.card === "map") return t.graph ? "" : `<p class="small muted">${spinner()} Drawing the map…</p>`;
+  return "";
+}
+// Keep a card in the conversation (starts one if needed), so the whole story replays from Conversations.
+async function keepCard(t) {
+  if (!t.card || !S.ws) return;
+  const r = await api("POST", "/api/conversations/cards", {workspace: S.ws, conversation: S.conv, question: t.question, card: t.card, message: t.message,
+    data: t.card === "sources" ? {sources: t.sources} : t.data || {}}).catch(() => null);
+  if (r) { S.conv = r.conversation; api("GET", `/api/conversations?ws=${S.ws}`).then(c => { S.convs = c; }).catch(() => {}); }
+}
 const INLINE = {
   knowledge: async () => { const g = await api("GET", "/api/knowledge/graph");
-    return {message: `${plural(g.nodes.length, "source")}, ${plural(g.links.length, "link")} between them. Select a source to see what it offers.`, graph: g}; },
+    return {message: `${plural(g.nodes.length, "source")}, ${plural(g.links.length, "link")} between them. Select a source to see what it offers.`, graph: g, card: "map"}; },
   models: async () => { const c = await api("GET", "/api/costs"), top = Object.entries(c.by_feature || {}).sort((a, b) => b[1].usd - a[1].usd).slice(0, 6);
     return {message: `Superlinked SIE (${c.mode === "cloud" ? "SIE Cloud" : "local"}): ${fmtNum(c.calls)} model calls so far, $${(c.usd || 0).toFixed(4)} in all.`,
-      html: `<div class="tablewrap"><table><thead><tr><th>Feature</th><th class="num">Calls</th><th class="num">Per call</th><th class="num">Total</th></tr></thead><tbody>${top.map(([f, v]) =>
-        `<tr><td>${esc(f)}</td><td class="num">${fmtNum(v.calls)}</td><td class="num">$${v.usd_per_call.toFixed(5)}</td><td class="num">$${v.usd.toFixed(4)}</td></tr>`).join("")}</tbody></table></div>`}; },
+      card: "costs", data: {rows: top.map(([f, v]) => [f, v.calls, v.usd_per_call, v.usd])}}; },
   policies: async () => ({message: "Ask a policy question right here: start it with “policy:”, for example the ones below.", asks: ["policy: when can I cancel a flexible stay for free?", "policy: how much compensation do I get for a delayed flight?"]}),
 };
 async function command(question) {
@@ -847,18 +867,27 @@ async function command(question) {
   const pageChips = PAGES.map(([k, l]) => ({go: k, label: l}));
   if (cmd.do === "go" && INLINE[cmd.view]) {  // shown right here in the chat, with a link to the full page
     const pending = {question, kind: "pending", message: "Getting it…"}; S.thread.push(pending); go("ask");
-    try { S.thread[S.thread.indexOf(pending)] = {question, kind: "command", ...(await INLINE[cmd.view]()), links: [{go: cmd.view, label: `Open ${TITLES[cmd.view]}`}]}; }
+    try { const t = {question, kind: "command", ...(await INLINE[cmd.view]()), links: [{go: cmd.view, label: `Open ${TITLES[cmd.view]}`}]};
+      S.thread[S.thread.indexOf(pending)] = t; await keepCard(t); }
     catch (e) { S.thread[S.thread.indexOf(pending)] = {question, kind: "error", message: e.message}; }
     S.askFocus = true; if (S.view === "ask") viewAsk(); return true;
   }
   if (cmd.do === "policy") {
     const pending = {question, kind: "pending", message: "Reading the policies you can access…"}; S.busy = true; S.thread.push(pending); go("ask");
     try { const r = await api("POST", "/api/policies/ask", {question: cmd.question});
-      S.thread[S.thread.indexOf(pending)] = {question, kind: "command", message: r.answer || r.message || "No checked answer; the closest passages are below.",
-        html: policyCites(r), links: [{go: "policies", label: "Open Policies"}], foot: "Policies · answered from documents you can read, every citation checked"}; }
+      const t = {question, kind: "command", message: r.answer || r.message || "No checked answer; the closest passages are below.", card: "policy",
+        data: {citations: r.citations || []}, links: [{go: "policies", label: "Open Policies"}], foot: "Policies · answered from documents you can read, every citation checked"};
+      S.thread[S.thread.indexOf(pending)] = t; await keepCard(t); }
     catch (e) { S.thread[S.thread.indexOf(pending)] = {question, kind: "error", message: e.message}; }
     finally { S.busy = false; S.askFocus = true; if (S.view === "ask") viewAsk(); }
     return true;
+  }
+  if (cmd.do === "summary") {
+    if (!S.conv) { say("Ask a few questions first; then LinkIQ can sum up the conversation."); viewAsk(); return true; }
+    const sm = await api("GET", `/api/conversations/${S.conv}/summary`);
+    const t = {question, kind: "command", card: "summary", data: {points: sm.points}, foot: "Built from the stored answers, so every number is one LinkIQ returned · no model call",
+      message: `${plural(sm.questions, "question")} so far${sm.tables.length ? `, from ${sm.tables.map(x => x.split(".").pop()).join(", ")}` : ""}:`};
+    S.thread.push(t); await keepCard(t); S.askFocus = true; viewAsk(); return true;
   }
   if (cmd.do === "go") { say(`Opened ${TITLES[cmd.view]}.`, {links: [{go: cmd.view, label: TITLES[cmd.view]}]}); go(cmd.view); return true; }
   if (cmd.do === "source") { await switchTo(cmd.id, cmd.view || "ask"); toast(`Switched to ${cmd.label}.`); return true; }
@@ -871,7 +900,8 @@ async function command(question) {
     else if (cmd.what === "conversations") { go("convs"); return true; }
     else if (cmd.what === "sources" || cmd.what === "datasets") {
       const list = S.me.workspaces.filter(x => cmd.what === "sources" || x.kind === "dataset");
-      say(list.length ? `${plural(list.length, cmd.what === "datasets" ? "dataset" : "source")} you can open. Pick one to ask it:` : "None yet.", {sources: list.map(x => ({id: x.id, label: x.label, kind: x.kind}))});
+      say(list.length ? `${plural(list.length, cmd.what === "datasets" ? "dataset" : "source")} you can open. Pick one to ask it:` : "None yet.", {sources: list.map(x => ({id: x.id, label: x.label, kind: x.kind})), card: "sources"});
+      await keepCard(S.thread.at(-1));
     } else {
       const saved = S.ws ? await api("GET", `/api/workspaces/${S.ws}/tools`).catch(() => []) : [];
       say(saved.length ? `${plural(saved.length, "saved tool")} on ${w?.label || "this source"}. Pick one to run it:` : `No saved tools on ${w?.label || "this source"} yet. Answer a question, then press “Save as a tool”.`,

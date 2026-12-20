@@ -38,6 +38,7 @@ const HELP = /^(?:help|commands|menu|what can (?:i|you) do(?: here)?|what can i 
 const EVERY = /^(?:ask|search)\s+(?:every|all)\s+sources?(?:\s+(on|off))?$|^(?:turn|switch)\s+(on|off)\s+ask(?:ing)?\s+every\s+source$/;
 // A policy question names the policies itself, so it never takes a data question: "policy: …", "what does the policy say about …".
 const POLICY = /^(?:polic(?:y|ies)\s*[:\-–]\s*|what (?:does|do) (?:the |our |my )?(?:company |traveller |travel )?polic(?:y|ies) say (?:about|on) |(?:according to|under) (?:the |our )?polic(?:y|ies),?\s+|ask (?:the )?polic(?:y|ies)\s*[:\-–]?\s*)(.+)$/i;
+const SUMMARY = /^(?:please\s+)?(?:summari[sz]e|sum up|recap)(?:\s+(?:this|the|our|my))?(?:\s+(?:conversation|chat|thread|so far))?(?:\s+so far)?$|^what have (?:we|i) (?:asked|found)(?: so far)?$/;
 const NEW = /^(?:new|start a new|start new|fresh)\s+(?:conversation|chat|thread)$/;
 
 /** The page a name refers to, or null. */
@@ -58,7 +59,7 @@ const byLabel = (list, name, field = "label") => {
  * What a chat message asks LinkIQ to do, or null for a data question.
  * ctx: {pages: [[key, label]], sources: [{id, label}], tools: [{slug, name}]|null, tables: [names]}
  * A word that names a table or column of the current source is data, never a page ("show people" on a people table).
- * Returns {do: "go"|"source"|"run"|"list"|"help"|"every"|"new"|"policy", ...}.
+ * Returns {do: "go"|"source"|"run"|"list"|"help"|"every"|"new"|"policy"|"summary", ...}.
  */
 export function parseCommand(text, ctx) {
   const pm = String(text || "").trim().match(POLICY);
@@ -69,6 +70,7 @@ export function parseCommand(text, ctx) {
   const isData = name => { const n = strip(name); return data.has(n) || data.has(n.replace(/s$/, "")); };
   if (HELP.test(q)) return {do: "help"};
   if (NEW.test(q)) return {do: "new"};
+  if (SUMMARY.test(q)) return {do: "summary"};
   let m = q.match(EVERY);
   if (m) return {do: "every", on: (m[1] || m[2] || "on") === "on"};
   m = q.match(LIST);
