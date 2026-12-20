@@ -145,7 +145,7 @@ function layout(nodes, edges, W, H) {
   for (let it = 0; it < 400; it++) {
     const F = Object.fromEntries(nodes.map(d => [d.id, [0, 0]]));
     for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
-      const a = P[nodes[i].id], b = P[nodes[j].id], dx = a[0] - b[0], dy = a[1] - b[1], d2 = Math.max(dx * dx / 4 + dy * dy, 100), f = 16000 / d2;  // labels are wide: crowding sideways counts more
+      const a = P[nodes[i].id], b = P[nodes[j].id], dx = a[0] - b[0], dy = a[1] - b[1], d2 = Math.max(dx * dx / 7 + dy * dy, 100), f = 14000 / d2;  // labels are wide: crowding sideways counts more
       const d = Math.sqrt(d2); F[nodes[i].id][0] += f * dx / d; F[nodes[i].id][1] += f * dy / d; F[nodes[j].id][0] -= f * dx / d; F[nodes[j].id][1] -= f * dy / d;
     }
     for (const e of edges) {

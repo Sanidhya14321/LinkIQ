@@ -13,7 +13,7 @@ Idempotent: run it again and it signs in, keeps what exists and adds what's miss
   Code docs      DeepWiki (public remote MCP server)
   Knowledge      Travel guides, traveller policies (JSON) and LinkIQ's own knowledge base
   Data lake      Porto availability (Parquet), Tourism (World Bank, Excel, two sheets), Country codes (CSV by link),
-                 Hugging Face: airports (CSV by link; IATA code, time zone, ISO country)
+                 HF airports (CSV by link; IATA code, time zone, ISO country)
   Partner        Meseta Airports shares its runway file (SQLite) with System 1 in the Iberia Travel Alliance, as totals
   Team           Pedro (Porto desk) reads Stays with a row rule: Porto only
   Outsider       Orion Travel, outside the alliance, sees nothing
@@ -162,8 +162,8 @@ def ensure_sources(demo: Person, meseta: Person) -> dict[str, str]:
            "files", "Traveller policies: a JSON knowledge base (12 articles)")
     ensure(demo, "Country codes", lambda n: demo.api("POST", "/api/datasets/url", json={"name": n, "url": CODES}),
            "files", "Country codes: a CSV by link, refreshable (ISO codes, currencies, regions)")
-    ensure(demo, "Hugging Face: airports", lambda n: demo.api("POST", "/api/datasets/url", json={"name": n, "url": HF_AIRPORTS}),
-           "files", "Hugging Face: airports, a CSV by link (IATA codes link to Flights, ISO countries to Country codes)")
+    ensure(demo, "HF airports", lambda n: demo.api("POST", "/api/datasets/url", json={"name": n, "url": HF_AIRPORTS}),
+           "files", "HF airports, a CSV by link (IATA codes link to Flights, ISO countries to Country codes)")
     ensure(meseta, "Airport operations", lambda n: meseta.api("POST", "/api/sqlite", json={
         "label": n, "filename": "runways.sqlite", "content": b64("runways.sqlite")}),
            "files", "Meseta Airports uploads its runway file (SQLite, 7,669 runways)")
@@ -366,7 +366,7 @@ def prove_files(demo: Person, ids: dict[str, str]) -> None:
     hf = list(csv.DictReader(io.StringIO(httpx.get(HF_AIRPORTS, follow_redirects=True, timeout=60).text)))
     lis_tz = sum(a["time_zone_id"] == "Europe/Lisbon" for a in hf)
     ask(demo, "files", "how many airports have time zone Europe/Lisbon", lambda o: (lis_tz in nums(o["rows"]), {"truth": lis_tz}),
-        workspace=ids["Hugging Face: airports"])
+        workspace=ids["HF airports"])
     pol = json.loads((FILES / "traveller-policies.json").read_text())
     teams = {}
     for a in pol:
@@ -381,8 +381,8 @@ def prove_files(demo: Person, ids: dict[str, str]) -> None:
 
 def prove_systems(demo: Person, ids: dict[str, str]) -> None:
     print("\nLive public services")
-    ask(demo, "systems", "read the wiki structure of facebook/react", lambda o: ("react" in json.dumps(o["rows"]).lower(), None),
-        workspace=ids["DeepWiki"])
+    # DeepWiki's MCP tools don't declare themselves read-only, so they stay off until an owner reviews them (F17)
+    ask(demo, "systems", "read the wiki structure of facebook/react", expect="clarify", workspace=ids["DeepWiki"])
     rate = httpx.get(f"{ECB}/latest", params={"symbols": "USD"}, timeout=30).json()["rates"]["USD"]
     ask(demo, "systems", "latest exchange rate from EUR to USD", lambda o: (any(abs(v - rate) < 1e-9 for v in nums(o["rows"])),
                                                                            {"truth": rate}), workspace=ids["ECB exchange rates"])

@@ -26,7 +26,7 @@ the live APIs. Each step names the Superlinked SIE model at work, so you can poi
 Open **Overview**.
 
 **Expected:** 15 sources: Flights and Stays (Postgres), Porto availability (Parquet), Tourism (Excel, two sheets),
-Traveller policies (JSON), Country codes (CSV by link), Hugging Face: airports (CSV by link; its IATA codes link
+Traveller policies (JSON), Country codes (CSV by link), HF airports (CSV by link; its IATA codes link
 to Flights), Airport operations (a partner's SQLite file, totals only),
 DeepWiki (public MCP server), ECB exchange rates, Weather, Travel guides (REST) and Countries (GraphQL).
 
@@ -82,7 +82,10 @@ Open **Data** on Stays: withheld columns are drawn as redaction bars.
 ## 5. MCP servers and live services (60 s)
 
 Choose **DeepWiki** (a public remote MCP server) and ask `read the wiki structure of facebook/react`: LinkIQ
-discovers its tools, picks one, and fills its arguments only from words in the question.
+discovered its tools on connect, but they don't declare themselves read-only, so they stay **off** until an owner
+reviews them on the Data page, and even then every call would need a person to confirm it.
+
+> "Plug in any MCP server from the internet and nothing it can do runs until someone says so."
 
 Choose **Weather** and ask `weather forecast for Lisbon`.
 
