@@ -17,8 +17,8 @@ from collections import Counter
 
 from .auth import Who
 from .extras import _numbers
-from .workspaces import hidden
 
+POLICY_NAME = re.compile(r"polic|handbook|guideline|terms|procedure|compliance|rulebook|\bsop\b|playbook", re.I)
 LONG_TEXT = 120          # average characters that make a column a document body
 CHUNK = 800
 SEEDS, CONTEXT = 8, 5
@@ -175,7 +175,10 @@ class Policies:
         for s in self.svc.knowledge.sources(who):  # read in full only: never partner or row-scoped
             meta = s["meta"]
             for t in meta.get("shared", []):
-                cols = [c["name"] for c in meta["tables"].get(t, []) if c["name"] not in hidden(meta, t)]
+                if not POLICY_NAME.search(f"{s['label']} {t}"):  # reviews and descriptions are long text but not policy
+                    continue
+                # withheld columns never; masked ones are read through run_plan, which masks their personal spans (rule 3)
+                cols = [c["name"] for c in meta["tables"].get(t, []) if c["name"] not in set(meta.get("pii", {}).get(t, []))]
                 texts = [c["name"] for c in meta["tables"].get(t, []) if c["name"] in cols and ("char" in c["type"] or c["type"] == "text")]
                 if not texts:
                     continue

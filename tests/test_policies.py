@@ -86,8 +86,8 @@ class FakeWS:
     def get(self, ws):
         cols = [{"name": "article_id", "type": "bigint"}, {"name": "title", "type": "text"}, {"name": "body", "type": "text"},
                 {"name": "email", "type": "text"}]
-        return {"label": ws.title(), "kind": "dataset", "meta": {"tables": {"public.p": cols}, "shared": ["public.p"],
-                                                                "pii": {"public.p": ["email"]}, "mask": {}}}
+        return {"label": ws.title(), "kind": "dataset", "meta": {"tables": {"public.policies": cols}, "shared": ["public.policies"],
+                                                                "pii": {"public.policies": ["email"]}, "mask": {}}}
 
 
 class FakeService:
@@ -102,7 +102,7 @@ class FakeService:
 def test_only_sources_read_in_full_and_never_personal_columns():
     svc = FakeService()
     who = Who(id="u", email="u@x.org", name="U", via="session", roles={"own": "owner", "partner": "partner", "scoped": "member"},
-              scopes={"scoped": {"public.p": []}})
+              scopes={"scoped": {"public.policies": []}})
     docs = policies.Policies(svc).docs(who)
     assert {d["source"] for d in docs} == {"own"} and docs[0]["title"] == "own policy"
     assert all("email" not in p["columns"] for _, p in svc.plans)
@@ -111,3 +111,12 @@ def test_only_sources_read_in_full_and_never_personal_columns():
 def test_no_readable_source_gets_nothing():
     r = policies.Policies(FakeService()).ask(Who(id="u", email="u@x.org", name="U", via="session", roles={}), "refunds?")
     assert r["answer"] is None and r["citations"] == []
+
+
+def test_long_text_that_is_not_policy_is_ignored():
+    svc = FakeService()
+    svc.knowledge = Knowledge(None, type("W", (), {"get": lambda self, ws: {"label": "Stays", "kind": "dataset", "meta": {
+        "tables": {"public.reviews": [{"name": "title", "type": "text"}, {"name": "body", "type": "text"}]},
+        "shared": ["public.reviews"], "pii": {}, "mask": {}}}})())
+    who = Who(id="u", email="u@x.org", name="U", via="session", roles={"own": "owner"})
+    assert policies.Policies(svc).docs(who) == [] and svc.plans == []

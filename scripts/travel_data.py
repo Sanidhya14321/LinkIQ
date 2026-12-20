@@ -1,7 +1,7 @@
-"""Wayfare's data: real public travel data, downloaded once and built into the demo company's sources.
+"""System 1's data: real public travel data, downloaded once and built into the demo company's sources.
     make travel-data        (Postgres 17 on 127.0.0.1:55432, superuser `linkiq`; internet for the first run)
 
-Wayfare is a made-up European travel marketplace. Its products run on real, public data:
+System 1 is a made-up European travel marketplace. Its products run on real, public data:
 
   Flights   Postgres `flights` (reader flights_reader): OurAirports countries, regions and the 5,461 airports with an
             IATA code and scheduled service; OpenFlights airlines and routes (the routes are OpenFlights' last
@@ -10,7 +10,7 @@ Wayfare is a made-up European travel marketplace. Its products run on real, publ
             (scraped September 2026), their neighbourhoods, and a sample of guest reviews (the start of each city's
             review file: the reviews of its oldest listings).
   Files     .data/travel/files/: the World Bank's international tourism indicators as an Excel workbook, OurAirports
-            runways as a SQLite file, Porto's 90-day availability calendar as Parquet, and Wayfare's traveller
+            runways as a SQLite file, Porto's 90-day availability calendar as Parquet, and System 1's traveller
             policies (written for the demo) as JSON.
 
 Raw downloads stay in .data/travel/raw/ and are reused. Licences: OurAirports (public domain), OpenFlights (ODbL),
@@ -298,26 +298,26 @@ POLICIES = [
      "issues a travel warning for the destination, every stay booked for those dates is refunded in full, whatever its rate."),
     ("Flight delays", "Flights", "Under EU regulation 261/2004 a traveller on a flight from an EU airport, or on an EU airline "
      "into the EU, is owed 250 euros for flights up to 1,500 km, 400 euros up to 3,500 km and 600 euros beyond, when the "
-     "flight arrives three hours late or more. Wayfare files the claim for the traveller."),
-    ("Missed connections", "Flights", "Connections sold together on one Wayfare booking are protected: if the first flight is "
-     "late and the connection is missed, Wayfare rebooks the next available flight at no cost and pays for a hotel "
+     "flight arrives three hours late or more. System 1 files the claim for the traveller."),
+    ("Missed connections", "Flights", "Connections sold together on one System 1 booking are protected: if the first flight is "
+     "late and the connection is missed, System 1 rebooks the next available flight at no cost and pays for a hotel "
      "night when the next flight leaves the following day."),
-    ("Baggage", "Flights", "Checked baggage depends on the airline's fare. Wayfare shows the allowance before payment. A "
-     "delayed bag is reported to the airline at the airport; Wayfare follows up when the bag is more than 21 days late."),
-    ("Price match", "Payments", "If the same stay or flight is cheaper on another site within 24 hours of booking, Wayfare "
+    ("Baggage", "Flights", "Checked baggage depends on the airline's fare. System 1 shows the allowance before payment. A "
+     "delayed bag is reported to the airline at the airport; System 1 follows up when the bag is more than 21 days late."),
+    ("Price match", "Payments", "If the same stay or flight is cheaper on another site within 24 hours of booking, System 1 "
      "refunds the difference as travel credit. Prices are compared in euros at the European Central Bank's rate of the "
      "booking day."),
     ("Currencies", "Payments", "Prices are stored in euros. Travellers can pay in 30 currencies; the amount is converted at "
      "the European Central Bank reference rate of the day, with no added fee."),
-    ("Weather warnings", "Support", "When the forecast for a destination shows a severe weather warning, Wayfare messages "
+    ("Weather warnings", "Support", "When the forecast for a destination shows a severe weather warning, System 1 messages "
      "travellers arriving in the next 72 hours and allows free date changes for stays in that city."),
     ("Accessibility", "Stays", "Listings marked accessible have step-free entry and a bathroom with a roll-in shower. "
      "Travellers can ask support to confirm details with the host before booking."),
-    ("Data protection", "Support", "Wayfare keeps traveller contact details only as long as a booking is open plus 90 days. "
-     "Hosts and partners never see a traveller's email or phone number; messages go through Wayfare."),
+    ("Data protection", "Support", "System 1 keeps traveller contact details only as long as a booking is open plus 90 days. "
+     "Hosts and partners never see a traveller's email or phone number; messages go through System 1."),
     ("Group bookings", "Stays", "Bookings for more than 8 guests or more than 3 listings go to the groups desk, which "
      "answers within one working day and can hold prices for 72 hours."),
-    ("Partner airlines", "Flights", "Wayfare sells tickets on airlines with an active IATA code. Codeshare flights are sold "
+    ("Partner airlines", "Flights", "System 1 sells tickets on airlines with an active IATA code. Codeshare flights are sold "
      "under the operating airline's conditions."),
 ]
 
