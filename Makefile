@@ -9,7 +9,7 @@ export LINKIQ_SIE_API_KEY
 export DO_NOT_TRACK := 1
 export SIE_TELEMETRY_DISABLED := 1
 
-.PHONY: up down demotravel-data check-alliance check-orchestrator check-integration setup sie sie-gen dev test lint check-real check-heldout check-search check-mcp check-privacy check-labels check-systems check-cloud check-mcp-tools check-real-world demo-system shots ux-scan mcp clean
+.PHONY: up down demo travel-data saas-data check-alliance check-orchestrator check-integration setup sie sie-gen dev test lint check-real check-heldout check-search check-mcp check-privacy check-labels check-systems check-cloud check-mcp-tools check-real-world demo-system shots ux-scan mcp clean
 
 setup:            ## Python 3.12 venvs for the app (locked versions, uv.lock) and for the SIE server
 	uv sync -q --extra dev
@@ -42,6 +42,9 @@ check-alliance:   ## F25: three orgs on Wayfare's Stays + Flights, sharing agree
 
 travel-data:      ## Wayfare's real public data: Postgres flights + stays (read-only logins) and the files in .data/travel/files
 	$(PY) -m scripts.travel_data
+
+saas-data:        ## Wayfare for Business: synthetic Postgres saas (400 accounts, reader saas_reader) for the SaaS pack
+	$(PY) -m scripts.saas_data
 
 demo:             ## the demo account (demo@linkiq.local / linkiq-demo): Wayfare, every product and feature proven (needs travel-data, demo-system, dev)
 	$(PY) -m scripts.demo
