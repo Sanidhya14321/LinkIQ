@@ -43,3 +43,12 @@ test("data questions are never taken as commands", () => {
     "delete all listings in Porto", "show me the tables of revenue by year and also something much longer than a command"])
     assert.equal(p(q), null, q);
 });
+
+test("policy questions and the source map come to the chat; data questions about policies stay data", () => {
+  assert.deepEqual(p("policy: when can I cancel a flexible stay?"), {do: "policy", question: "when can I cancel a flexible stay?"});
+  assert.deepEqual(p("What does the policy say about delayed flights?"), {do: "policy", question: "delayed flights?"});
+  assert.equal(p("show the source map")?.view, "knowledge");
+  assert.equal(p("show me the graph map")?.view, "knowledge");
+  assert.equal(p("how many policies were sold in 2023"), null);
+  assert.equal(p("average policy premium by region"), null);
+});

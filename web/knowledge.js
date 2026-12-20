@@ -99,7 +99,7 @@ const pairsOf = g => {
   }
   return Object.values(pairs);
 };
-function graphCard(g) {
+export function graphCard(g) {
   if (!g || !g.nodes.length) return "";
   const pairs = pairsOf(g);
   const counts = Object.entries(KIND).map(([k, v]) => `<span class="glegend k-${k}"><i></i>${v} · ${g.nodes.filter(d => d.kind === k).length}</span>`).join("");
@@ -117,7 +117,7 @@ const loadCy = () => cyLoad ||= window.cytoscape ? Promise.resolve() : new Promi
   const s = document.createElement("script"); s.src = "/static/vendor/cytoscape.min.js"; s.onload = ok; s.onerror = no; document.head.append(s);
 });
 
-async function wireGraph(g) {
+export async function wireGraph(g) {
   const box = $("#gcanvas"); if (!box) return;
   try { await loadCy(); } catch { box.innerHTML = `<p class="muted small">The graph couldn't load; the table below lists every link.</p>`; return; }
   // Cytoscape reads only hex/rgb, and the theme uses oklch: paint each variable on a 1-px canvas and read it back.

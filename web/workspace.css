@@ -422,3 +422,21 @@ details.desk-steps { margin:0; }
 #graph aside ul { margin:0; padding-left:16px; display:grid; gap:4px; }
 @media (max-width: 900px) { #graph #gcanvas { height:420px; } }
 @media (prefers-reduced-motion: reduce) { #graph * { transition:none !important; } }
+
+/* Ask is the way into everything: the first nav item, larger and filled */
+.shell .nav button[data-view="ask"] { min-height:44px; font-size:1rem; font-weight:600; background:var(--accent); color:var(--on-accent, var(--page)); border-radius:10px; margin-bottom:6px; }
+.shell .nav button[data-view="ask"] svg { width:18px; height:18px; color:inherit; stroke:currentColor; }
+.shell .nav button[data-view="ask"]:hover, .shell .nav button[data-view="ask"].on { background:var(--accent-hover); color:var(--on-accent, var(--page)); }
+/* chat-first overview */
+.chatfirst .home-tries { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:14px 0 30px; }
+.chatfirst .home-tries .chip { border:1px solid var(--line-2); border-radius:999px; padding:6px 12px; font-size:.8125rem; background:var(--surface); max-width:100%; white-space:normal; text-align:left; }
+.chatfirst .home-tries .chip:hover { border-color:var(--accent); }
+.chatfirst .home-group { margin:14px 0 4px; }
+.chatfirst .home-group h3 { display:flex; align-items:center; gap:6px; font-size:.8125rem; font-weight:600; color:var(--muted); margin:0 0 8px; }
+.chatfirst .home-chips { display:flex; flex-wrap:wrap; gap:8px; }
+.chatfirst .home-chips button { border:1px solid var(--line); border-radius:8px; padding:7px 12px; background:var(--surface); font-size:.875rem; }
+.chatfirst .home-chips button:hover { border-color:var(--accent); background:var(--hover); }
+.chatfirst .desk-steps { margin-top:24px; }
+/* a page card shown inside a chat answer: no second frame or repeated heading */
+.inlinecard #graph { border:0; padding:0; margin:12px 0 0; background:none; box-shadow:none; }
+.inlinecard #graph .cardhead { display:none; }

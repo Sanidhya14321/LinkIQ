@@ -2,13 +2,14 @@
 import { narrate } from "./narrate.js";
 import { contours } from "./assembly.js";
 import { motionControl } from "./story.js";
-import { greeting, quickAsk, showActivity, startHere, setMenu, syncMotion, mountWaves } from "./workspace.js";
+import { greeting, quickAsk, startHere, setMenu, syncMotion, mountWaves } from "./workspace.js";
 import { renderLanding } from "./landing.js";
 import { guideHtml, mountGuide } from "./guide.js";
 import { viewKnowledge as knowledgePage, viewResults as resultsPage } from "./knowledge.js";
 import { viewPolicies as policiesPage } from "./policies.js";
 import { viewApprovals } from "./approvals.js";
 import { parseCommand } from "./commands.js";
+import { graphCard, wireGraph } from "./knowledge.js";
 import { themeSwitch, mountThemeSwitch, setTheme, THEME_MODES } from "./theme.js";
 import { barChart, donutChart, emptyChart, lineChart, resultChart } from "./charts.js";
 import { $, $$, api, esc, human, plural, toast, modal, confirmDialog, promptDialog, spinner, skeleton, redacted, tableHtml, actionsCell, listPager, pagerHtml, turnPage, codeBlock, copy, ago, when, icon, fmtNum } from "./ui.js";
@@ -118,7 +119,7 @@ async function switchTo(ws, view) { S.ws = ws; clearThread();
 // you) holds sources (databases, datasets, systems); a source has pages. The sidebar picks the workspace, the top bar
 // the source, the navigation the page.
 const NAV = [  // grouped by what a person is doing; every group name is distinct from its items
-  [null, [["home", "Overview", "layout-dashboard"], ["ask", "Ask", "message-square"], ["convs", "Conversations", "history"]]],
+  [null, [["ask", "Ask LinkIQ", "message-square"], ["home", "Overview", "layout-dashboard"], ["convs", "Conversations", "history"]]],
   ["Data", [["data", "Sources", "database"], ["datasets", "Datasets", "layers"], ["knowledge", "Connections", "link"], ["policies", "Policies", "file-text"], ["search", "Search", "search"]]],
   ["Automate", [["tools", "Tools", "wrench"], ["approvals", "Approvals", "shield-check"]]],
   ["Insights", [["analytics", "Analytics", "chart-column"], ["quality", "Quality", "circle-check"], ["results", "Results", "flag"]]],
@@ -182,7 +183,7 @@ function render() {
         <div class="spacesel"><span class="spaceicon" aria-hidden="true">${icon(sp.id === "personal" ? "users" : sp.id === "shared" ? "link" : "boxes", 14)}</span>
           <select id="wsp" ${all.length > 1 ? "" : "disabled"}>${all.map(s => `<option value="${esc(s.id)}" ${s.id === sp.id ? "selected" : ""}>${esc(s.label)} · ${plural(s.sources.length, "source")}</option>`).join("") || `<option>Personal</option>`}</select></div>
       </div>
-      <button class="primary" id="newconn">Connect a source</button>
+      <button id="newconn">${icon("plus", 15)} Connect a source</button>
       <div class="nav-scroll"><nav class="nav" aria-label="Main">${NAV.map(([group, items]) => {
         const open = navOpen(group, items), id = `ng-${(group || "main").toLowerCase()}`;
         return `<div class="navgroup${open ? " open" : ""}">${group ? `<button class="navtoggle" data-navgroup="${esc(group)}" aria-expanded="${open}" aria-controls="${id}"><span>${group}</span>${icon("chevron-down", 14)}</button>` : ""}
@@ -333,50 +334,35 @@ async function viewHome() {
   ];
   const done = steps.filter(s => s[0]).length;
   const byWs = Object.fromEntries(me.workspaces.map(w => [w.id, w]));
-  const sourceTable = tableHtml([
-    {key: "label", label: "Name", render: w => `<td><button class="link source-name" data-hdata="${w.id}">${esc(w.label)}</button><div class="xs faint">${esc(w.role)}</div></td>`},
-    {key: "kind", label: "Kind", render: w => { const k = KIND[w.kind] || KIND.database; return `<td><span class="kind">${icon(k[0], 14)}${k[1]}</span></td>`; }},
-    {key: "size", label: "Size", num: true, value: w => w.kind === "system" ? w.tools : w.tables,
-      render: w => `<td class="num small">${w.kind === "system" ? plural(w.tools, "tool") : plural(w.tables, "table")}</td>`},
-    {key: "actions", label: "", sort: false, render: w => actionsCell(`<button class="small" data-hask="${w.id}" aria-label="Ask ${esc(w.label)}">Ask</button>`)},
-  ], mine, {flush: true, pageSize: 10, empty: "No sources connected yet."});
-  const counts = Object.keys(KIND).map(kind=>plural(mine.filter(w=>w.kind===kind).length,kind)).join(" · ");
-  $("#view").innerHTML = `<div class="desk-home">
+  // Chat first: one question box, things to try, sources as chips by kind, recent conversations. Numbers live in Analytics.
+  const groups = [["database", "Databases"], ["dataset", "Datasets"], ["system", "APIs & MCP"]].map(([k, title]) => [title, k, mine.filter(w => w.kind === k)]).filter(g => g[2].length);
+  const tries = ["show the source map", "policy: how much compensation do I get for a delayed flight?", "what sources do I have", "show costs", "list my saved tools"];
+  $("#view").innerHTML = `<div class="desk-home chatfirst">
     ${greeting(me.name)}
     ${quickAsk(current(),everywhere())}
+    <div class="home-tries" aria-label="Things to try"><span class="small muted">Try</span>${tries.map(q => `<button class="chip" data-htry="${esc(q)}">${esc(q)}</button>`).join("")}</div>
     <div class="desk-columns">
-      <div class="desk-stack">
-        <section class="desk-sources">
-          <div class="desk-title"><h2>Sources</h2><button id="hnew" class="small">${icon("plus",15)}Connect</button></div>
-          <p class="range-copy">${counts}</p>
-          ${sourceTable}
-        </section>
-        <section class="desk-recent">
-          <div class="desk-title"><h2>Recent conversations</h2>${convs.length ? `<button class="link small" data-hall>View all (${fmtNum(convs.length)}) ${icon("arrow-right",14)}</button>` : ""}</div>
-          ${convs.length ? convs.slice(0,6).map(c=>`<button class="desk-conv" data-hconv="${c.id}">
-            ${icon(c.pinned?"pin":"message-square",16)}
-            <span class="cv-name">${esc(c.title)}<small>${esc(byWs[c.workspace]?.label || c.workspace)} · ${plural(c.turns,"question")}</small></span>
-            <time>${when(c.updated)}</time>${icon("chevron-right",15)}</button>`).join("") :
-            `<p class="quiet-copy">Your questions will appear here so you can pick up where you left off.</p>`}
-        </section>
-      </div>
-      <div class="desk-stack">
-        <section class="usage-panel">
-          <div class="desk-title"><h2>Activity</h2>
-          <button class="link small" id="hanalytics">Analytics ${icon("arrow-up-right",15)}</button></div>
-          <div id="desk-activity">${skeleton()}</div>
-        </section>
-        <details class="desk-steps" ${done===steps.length?"":"open"}>
+      <section class="desk-sources">
+        <div class="desk-title"><h2>Your sources</h2><button id="hnew" class="small">${icon("plus",15)}Connect</button></div>
+        ${groups.map(([title, k, list]) => `<div class="home-group"><h3>${icon((KIND[k] || KIND.database)[0], 14)}${title} <span class="faint">${list.length}</span></h3>
+          <div class="home-chips">${list.map(w => `<button data-hask="${w.id}" title="Ask ${esc(w.label)}">${esc(w.label)}</button>`).join("")}</div></div>`).join("") || `<p class="quiet-copy">No sources connected yet.</p>`}
+      </section>
+      <section class="desk-recent">
+        <div class="desk-title"><h2>Pick up where you left off</h2>${convs.length ? `<button class="link small" data-hall>All ${fmtNum(convs.length)} ${icon("arrow-right",14)}</button>` : ""}</div>
+        ${convs.length ? convs.slice(0,5).map(c=>`<button class="desk-conv" data-hconv="${c.id}">
+          ${icon(c.pinned?"pin":"message-square",16)}
+          <span class="cv-name">${esc(c.title)}<small>${esc(byWs[c.workspace]?.label || c.workspace)}</small></span>
+          <time>${when(c.updated)}</time>${icon("chevron-right",15)}</button>`).join("") :
+          `<p class="quiet-copy">Your questions will appear here so you can pick up where you left off.</p>`}
+        ${done < steps.length ? `<details class="desk-steps" open>
           <summary><span>Getting started</span><span class="step-total">${done} of ${steps.length}</span>${icon("chevron-down",16)}</summary>
-          <progress max="${steps.length}" value="${done}" aria-label="Setup progress"></progress>
           <ul class="checklist">${steps.map(([ok,t,d,act])=>`<li class="${ok?"done":""}"><span class="tick">${ok ? icon("check",13) : ""}</span>
             <span class="what grow"><b>${t}</b>${ok ? "" : `<span class="small muted">${d}</span>`}</span>
             ${ok ? '<span class="sr-only">Done</span>' : `<button class="ghost small" aria-label="${t}" data-step="${act}">${icon("arrow-right",16)}</button>`}</li>`).join("")}</ul>
-        </details>
-      </div>
+        </details>` : ""}
+      </section>
     </div></div>`;
   mountWaves();
-  showActivity($("#desk-activity"),current());
   $("#quick-ask").onsubmit = e => {
     e.preventDefault();
     const question = $("#home-question").value.trim();
@@ -384,13 +370,13 @@ async function viewHome() {
     clearThread(); S.prefill=""; go("ask"); ask(question);
   };
   $("#hnew").onclick = () => connectDialog();
-  $("#hanalytics").onclick = () => go("analytics");
   $("#view").onclick = e => {
-    const ask = e.target.closest("[data-hask]"), data = e.target.closest("[data-hdata]"), conv = e.target.closest("[data-hconv]"), step = e.target.closest("[data-step]");
-    if (ask) guard(() => switchTo(ask.dataset.hask, "ask"));
+    const hask = e.target.closest("[data-hask]"), data = e.target.closest("[data-hdata]"), conv = e.target.closest("[data-hconv]"), step = e.target.closest("[data-step]");
+    if (hask) guard(() => switchTo(hask.dataset.hask, "ask"));
     if (data) guard(() => switchTo(data.dataset.hdata, "data"));
     if (conv) openConv(conv.dataset.hconv);
     if (e.target.closest("[data-hall]")) go("convs");
+    const tr = e.target.closest("[data-htry]"); if (tr) { clearThread(); S.prefill = ""; go("ask"); ask(tr.dataset.htry); }
     if (step) ({connect: () => connectDialog("db"), system: () => connectDialog("sys"), ask: () => go("ask"),
       datasets: () => go("datasets"), ai: () => go("ai")})[step.dataset.step]?.();
   };
@@ -626,8 +612,9 @@ function turnHtml(t, i) {
   if (kind === "command") return `<div class="q">${esc(t.question)}</div><div class="a command"><p>${esc(t.message)}</p>
     ${t.sources?.length ? `<div class="chips">${t.sources.map(x => `<button data-cmdsrc="${esc(x.id)}">${icon(x.kind === "system" ? "plug-zap" : x.kind === "dataset" ? "layers" : "database", 13)}${esc(x.label)}</button>`).join("")}</div>` : ""}
     ${t.links?.length ? `<div class="chips">${t.links.map(x => `<button data-cmdgo="${esc(x.go)}">${esc(x.label)}</button>`).join("")}</div>` : ""}
+    ${t.html || ""}${t.graph ? (S.thread.findLastIndex(x => x.graph) === i ? `<div class="inlinecard">${graphCard(t.graph)}</div>` : `<p class="small muted">The map is shown further down.</p>`) : ""}
     ${t.asks?.length ? `<div class="chips">${t.asks.map(a => `<button data-ask="${esc(a)}">${esc(a)}</button>`).join("")}</div>` : ""}
-    <p class="xs faint">A command, handled in the app · no model call · free</p></div>`;
+    <p class="xs faint">${esc(t.foot || "A command, handled in the app · no model call · free")}</p></div>`;
   if (kind === "answer") {
     const asTable = S.style === "table" || (t.rows.length > 1 && t.columns.length > 2);
     const text = t.tool && t.rows.length === 1 && t.columns.length === 1 && typeof t.rows[0][t.columns[0]] === "string" ? t.rows[0][t.columns[0]] : null;
@@ -738,6 +725,7 @@ function viewAsk() {
   $$(".thread [data-ask]").forEach(b => b.onclick = () => ask(b.dataset.ask));
   $$("[data-retry]").forEach(b => b.onclick = () => { if (S.busy) return; const t = S.thread[+b.dataset.retry]; S.thread.splice(+b.dataset.retry, 1); ask(t.question, t.retry.choice, t.retry.source); });
   $$("[data-cmdgo]").forEach(b => b.onclick = () => go(b.dataset.cmdgo));
+  const map = S.thread.findLast(x => x.graph); if (map) wireGraph(map.graph);
   $$("[data-cmdsrc]").forEach(b => b.onclick = () => switchTo(b.dataset.cmdsrc, "ask"));
   $("#every")?.addEventListener("change", e => { localStorage.setItem("linkiq:everywhere", e.target.checked ? "1" : "0"); clearThread(); viewAsk(); });
   $$("[data-src]").forEach(b => b.onclick = () => { const [ti, ws] = [+b.dataset.src.split(":")[0], b.dataset.src.split(":").slice(1).join(":")]; ask(S.thread[ti].question, null, ws); });
@@ -838,7 +826,18 @@ async function ask(question, choice, source) {
 // F32: everything reachable from the chat. Plain commands are handled here with no model call; anything else is a
 // data question and goes to the planner unchanged (web/commands.js never guesses).
 const PAGES = NAV.flatMap(([, items]) => items.map(([k, l]) => [k, l]));
-const EXAMPLES = ["open the knowledge base", "show results", "list my saved tools", "what sources do I have", "ask every source", "new conversation"];
+const EXAMPLES = ["show the source map", "policy: how much compensation do I get for a delayed flight?", "show costs", "show results", "list my saved tools", "what sources do I have", "ask every source", "new conversation"];
+// Pages whose heart fits in a chat answer: asking for them shows it in the thread instead of leaving the chat.
+const policyCites = r => (r.citations || []).map((c, i) => `<details><summary>[${i + 1}] <b>${esc(c.title)}</b> <span class="muted small">· ${esc(c.label)}</span></summary><p class="small">${esc(c.text)}</p></details>`).join("");
+const INLINE = {
+  knowledge: async () => { const g = await api("GET", "/api/knowledge/graph");
+    return {message: `${plural(g.nodes.length, "source")}, ${plural(g.links.length, "link")} between them. Select a source to see what it offers.`, graph: g}; },
+  models: async () => { const c = await api("GET", "/api/costs"), top = Object.entries(c.by_feature || {}).sort((a, b) => b[1].usd - a[1].usd).slice(0, 6);
+    return {message: `Superlinked SIE (${c.mode === "cloud" ? "SIE Cloud" : "local"}): ${fmtNum(c.calls)} model calls so far, $${(c.usd || 0).toFixed(4)} in all.`,
+      html: `<div class="tablewrap"><table><thead><tr><th>Feature</th><th class="num">Calls</th><th class="num">Per call</th><th class="num">Total</th></tr></thead><tbody>${top.map(([f, v]) =>
+        `<tr><td>${esc(f)}</td><td class="num">${fmtNum(v.calls)}</td><td class="num">$${v.usd_per_call.toFixed(5)}</td><td class="num">$${v.usd.toFixed(4)}</td></tr>`).join("")}</tbody></table></div>`}; },
+  policies: async () => ({message: "Ask a policy question right here: start it with “policy:”, for example the ones below.", asks: ["policy: when can I cancel a flexible stay for free?", "policy: how much compensation do I get for a delayed flight?"]}),
+};
 async function command(question) {
   const w = S.wsInfo, tables = w ? [...(w.tables || []).flatMap(t => [t.table, ...(t.columns || []).map(c => c.name)]), ...(w.tools || []).map(t => t.name)] : [];
   const tools = /^\s*(please\s+)?(run|rerun|execute)\b/i.test(question) && S.ws ? await api("GET", `/api/workspaces/${S.ws}/tools`).catch(() => null) : null;
@@ -846,6 +845,21 @@ async function command(question) {
   if (!cmd) return false;
   const say = (message, extra = {}) => { S.thread.push({question, kind: "command", message, ...extra}); };
   const pageChips = PAGES.map(([k, l]) => ({go: k, label: l}));
+  if (cmd.do === "go" && INLINE[cmd.view]) {  // shown right here in the chat, with a link to the full page
+    const pending = {question, kind: "pending", message: "Getting it…"}; S.thread.push(pending); go("ask");
+    try { S.thread[S.thread.indexOf(pending)] = {question, kind: "command", ...(await INLINE[cmd.view]()), links: [{go: cmd.view, label: `Open ${TITLES[cmd.view]}`}]}; }
+    catch (e) { S.thread[S.thread.indexOf(pending)] = {question, kind: "error", message: e.message}; }
+    S.askFocus = true; if (S.view === "ask") viewAsk(); return true;
+  }
+  if (cmd.do === "policy") {
+    const pending = {question, kind: "pending", message: "Reading the policies you can access…"}; S.busy = true; S.thread.push(pending); go("ask");
+    try { const r = await api("POST", "/api/policies/ask", {question: cmd.question});
+      S.thread[S.thread.indexOf(pending)] = {question, kind: "command", message: r.answer || r.message || "No checked answer; the closest passages are below.",
+        html: policyCites(r), links: [{go: "policies", label: "Open Policies"}], foot: "Policies · answered from documents you can read, every citation checked"}; }
+    catch (e) { S.thread[S.thread.indexOf(pending)] = {question, kind: "error", message: e.message}; }
+    finally { S.busy = false; S.askFocus = true; if (S.view === "ask") viewAsk(); }
+    return true;
+  }
   if (cmd.do === "go") { say(`Opened ${TITLES[cmd.view]}.`, {links: [{go: cmd.view, label: TITLES[cmd.view]}]}); go(cmd.view); return true; }
   if (cmd.do === "source") { await switchTo(cmd.id, cmd.view || "ask"); toast(`Switched to ${cmd.label}.`); return true; }
   if (cmd.do === "new") { clearThread(); render(); toast("New conversation."); return true; }
