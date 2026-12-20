@@ -1,19 +1,20 @@
-"""The demo account: Wayfare, a travel marketplace whose products all run on real public data, connected to one
-LinkIQ, then every feature proved on it.
-    make travel-data && make demo-system && make dev     (once; then)     make demo
+"""The demo account: System 1, a showcase of many free, public internet data sources that link to each other
+(IATA airport codes, ISO country codes, city names), connected to one LinkIQ, then every feature proved on it.
+    make travel-data && make dev     (once; then)     make demo
 
 Idempotent: run it again and it signs in, keeps what exists and adds what's missing. Sign in as demo@linkiq.local
-(password linkiq-demo): Dana Reyes, head of data at Wayfare. Wayfare's products and sources:
+(password linkiq-demo): Dana Reyes, head of data at System 1. System 1's sources:
 
   Flights        Postgres: 5,461 airports, 249 countries, 540 airlines, 65,282 routes (OurAirports, OpenFlights)
   Stays          Postgres: 55,807 listings in Lisbon, Porto and Barcelona, 378 neighbourhoods, 60,000 guest reviews
                  (Inside Airbnb)
-  Support        Wayfare Support, the company's own system over MCP (tickets, help centre; closing a ticket changes data)
   Payments       ECB exchange rates (REST, OpenAPI JSON)
   Destinations   Weather (Open-Meteo, OpenAPI YAML), Countries (GraphQL), Travel guides (Wikivoyage REST)
-  Knowledge      Travel guides, Wayfare's traveller policies (JSON), the help centre, and LinkIQ's own knowledge base
-  Data lake      Porto availability (Parquet), Tourism (World Bank, Excel, two sheets), Country codes (CSV by link)
-  Partner        Meseta Airports shares its runway file (SQLite) with Wayfare in the Iberia Travel Alliance, as totals
+  Code docs      DeepWiki (public remote MCP server)
+  Knowledge      Travel guides, traveller policies (JSON) and LinkIQ's own knowledge base
+  Data lake      Porto availability (Parquet), Tourism (World Bank, Excel, two sheets), Country codes (CSV by link),
+                 Hugging Face: airports (CSV by link; IATA code, time zone, ISO country)
+  Partner        Meseta Airports shares its runway file (SQLite) with System 1 in the Iberia Travel Alliance, as totals
   Team           Pedro (Porto desk) reads Stays with a row rule: Porto only
   Outsider       Orion Travel, outside the alliance, sees nothing
 
@@ -37,18 +38,17 @@ import psycopg
 BASE = os.environ.get("LINKIQ_URL", "http://127.0.0.1:8300")
 PG = os.environ.get("LINKIQ_PG", "postgresql://{}@127.0.0.1:55432/{}")
 FL, ST = PG.format("flights_reader", "flights"), PG.format("stays_reader", "stays")
-SUPPORT = os.environ.get("DEMO_SYSTEM_URL", "http://127.0.0.1:8400")
-SUPPORT_KEY = os.environ.get("DEMO_SYSTEM_KEY", "demo-key")
 PASSWORD = "linkiq-demo"  # a local demo account only
 FILES = Path(os.environ.get("LINKIQ_DATA_DIR", ".data")) / "travel" / "files"
 ECB = "https://api.frankfurter.dev/v1"
 GQL = "https://countries.trevorblades.com/"
 CODES = "https://raw.githubusercontent.com/datasets/country-codes/main/data/country-codes.csv"
+HF_AIRPORTS = "https://huggingface.co/datasets/AWeirdDev/airports/resolve/main/data.csv"  # 1.1 MB, 9,766 airports
 SYSTEMS = [("ECB exchange rates", "openapi", f"{ECB}/openapi.json", None),
            ("Weather", "openapi", "https://raw.githubusercontent.com/open-meteo/open-meteo/main/openapi/forecast.yml", None),
            ("Countries", "graphql", GQL, None),
            ("Travel guides", "openapi", "https://en.wikivoyage.org/api/rest_v1/?spec", None),
-           ("Support desk", "mcp", f"{SUPPORT}/mcp", {"type": "bearer", "token": SUPPORT_KEY})]
+           ("DeepWiki", "mcp", "https://mcp.deepwiki.com/mcp", None)]
 
 results: list[dict] = []
 
@@ -162,6 +162,8 @@ def ensure_sources(demo: Person, meseta: Person) -> dict[str, str]:
            "files", "Traveller policies: a JSON knowledge base (12 articles)")
     ensure(demo, "Country codes", lambda n: demo.api("POST", "/api/datasets/url", json={"name": n, "url": CODES}),
            "files", "Country codes: a CSV by link, refreshable (ISO codes, currencies, regions)")
+    ensure(demo, "Hugging Face: airports", lambda n: demo.api("POST", "/api/datasets/url", json={"name": n, "url": HF_AIRPORTS}),
+           "files", "Hugging Face: airports, a CSV by link (IATA codes link to Flights, ISO countries to Country codes)")
     ensure(meseta, "Airport operations", lambda n: meseta.api("POST", "/api/sqlite", json={
         "label": n, "filename": "runways.sqlite", "content": b64("runways.sqlite")}),
            "files", "Meseta Airports uploads its runway file (SQLite, 7,669 runways)")
@@ -188,7 +190,7 @@ def ensure_alliance(demo: Person, meseta: Person, orion: Person, ids: dict[str, 
     if (ids["Airport operations"], aid) not in shares:
         meseta.api("POST", "/api/shares", json={"workspace": ids["Airport operations"], "alliance": aid, "aggregate_only": True})
     seen = demo.spaces()
-    check("alliances", "Wayfare sees Airport operations as a partner source, totals only",
+    check("alliances", "System 1 sees Airport operations as a partner source, totals only",
           seen.get("Airport operations", {}).get("role") == "partner", {k: v.get("role") for k, v in seen.items()})
     check("alliances", "Orion Travel (outside the alliance) sees none of it", "Airport operations" not in orion.spaces(),
           sorted(orion.spaces()))
@@ -196,7 +198,7 @@ def ensure_alliance(demo: Person, meseta: Person, orion: Person, ids: dict[str, 
 
 def ensure_org_sources(*people: Person) -> None:
     """Every source a company's admin owns belongs to its organization, so the app opens on the company's workspace
-    (Wayfare) rather than Personal, and partners' sources stay under Shared with you. Run last: it covers the datasets
+    (System 1) rather than Personal, and partners' sources stay under Shared with you. Run last: it covers the datasets
     the run built."""
     for p in people:
         for w in p.api("GET", "/api/me")["workspaces"]:
@@ -359,6 +361,12 @@ def prove_files(demo: Person, ids: dict[str, str]) -> None:
     pt = next(r[head.index("arrivals")] for r in rows[1:] if r[head.index("country")] == "Portugal" and r[head.index("year")] == 2019)
     ask(demo, "files", "arrivals of Portugal in 2019", lambda o: (any(close(v, pt) for v in nums(o["rows"])), {"truth": pt}),
         workspace=ids["Tourism"])
+    import csv
+    import io
+    hf = list(csv.DictReader(io.StringIO(httpx.get(HF_AIRPORTS, follow_redirects=True, timeout=60).text)))
+    lis_tz = sum(a["time_zone_id"] == "Europe/Lisbon" for a in hf)
+    ask(demo, "files", "how many airports have time zone Europe/Lisbon", lambda o: (lis_tz in nums(o["rows"]), {"truth": lis_tz}),
+        workspace=ids["Hugging Face: airports"])
     pol = json.loads((FILES / "traveller-policies.json").read_text())
     teams = {}
     for a in pol:
@@ -372,18 +380,9 @@ def prove_files(demo: Person, ids: dict[str, str]) -> None:
 
 
 def prove_systems(demo: Person, ids: dict[str, str]) -> None:
-    print("\nLive services and the company's own system")
-    tickets = httpx.get(f"{SUPPORT}/tickets", params={"status": "open"}, headers={"X-API-Key": SUPPORT_KEY}, timeout=30).json()["data"]
-    per_team = {}
-    for t in tickets:
-        per_team[t["team"]] = per_team.get(t["team"], 0) + 1
-    ask(demo, "systems", "how many open tickets per team", lambda o: (pairs(o) == per_team, per_team), workspace=ids["Support desk"])
-    lis = [t["id"] for t in tickets if t["city"] == "Lisbon"]
-    out = ask(demo, "systems", "open tickets in Lisbon", lambda o: (sorted(r.get("id") for r in o["rows"]) == sorted(lis), lis),
-              workspace=ids["Support desk"])
-    check("privacy", "customer emails withheld and phone numbers masked in the system's answer",
-          "customer_email" not in (out.get("columns") or []) and "+351" not in json.dumps(out.get("rows")), out.get("columns"))
-    ask(demo, "systems", "close ticket 104", expect="clarify", workspace=ids["Support desk"])
+    print("\nLive public services")
+    ask(demo, "systems", "read the wiki structure of facebook/react", lambda o: ("react" in json.dumps(o["rows"]).lower(), None),
+        workspace=ids["DeepWiki"])
     rate = httpx.get(f"{ECB}/latest", params={"symbols": "USD"}, timeout=30).json()["rates"]["USD"]
     ask(demo, "systems", "latest exchange rate from EUR to USD", lambda o: (any(abs(v - rate) < 1e-9 for v in nums(o["rows"])),
                                                                            {"truth": rate}), workspace=ids["ECB exchange rates"])
@@ -462,7 +461,7 @@ def prove_corrections(demo: Person, ids: dict[str, str]) -> None:
                 workspace=weather)
     lat = sql(FL, "select latitude from airports where iata_code='LIS'")[0][0]
     got = (again.get("rows") or [{}])[0].get("latitude")
-    check("corrections", "the corrected forecast is still for Lisbon, at the coordinates from Wayfare's own airports table",
+    check("corrections", "the corrected forecast is still for Lisbon, at the coordinates from the Flights airports table",
           got is not None and abs(float(got) - lat) < 0.2, {"latitude": got, "truth": lat})
     tok = demo.api("POST", "/api/tokens", json={"name": "corrections check"})
     ap = httpx.post(f"{BASE}/api/corrections/{fix['id']}/apply", headers={"Authorization": f"Bearer {tok.get('token')}"}, timeout=60)
@@ -525,7 +524,7 @@ def prove_platform(demo: Person, ids: dict[str, str]) -> None:
     tok = demo.api("POST", "/api/tokens", json={"name": "demo check"})
     man = httpx.get(f"{BASE}/api/mcp/manifest", headers={"Authorization": f"Bearer {tok.get('token')}"}, timeout=60)
     names = [t.get("name") for t in (man.json().get("tools") if man.status_code == 200 else [])]
-    check("claude / cursor", f"a personal read-only token: {len(names)} MCP tools generated for Wayfare's sources", len(names) >= 10, man.status_code)
+    check("claude / cursor", f"a personal read-only token: {len(names)} MCP tools generated for System 1's sources", len(names) >= 10, man.status_code)
     if tok.get("id"):
         demo.api("DELETE", f"/api/tokens/{tok['id']}")
     rep = demo.api("GET", f"/api/workspaces/{st}/selftest")
@@ -548,7 +547,7 @@ def transcript(summary: dict) -> None:
              f"{summary['right']}/{summary['questions']} questions right, {summary['asked']} asked back, **{summary['wrong']} wrong**; "
              f"{summary['checks_ok']}/{summary['checks']} checks. {summary['free']} of {summary['questions']} answers needed no "
              f"Superlinked SIE call at all; {summary['credits']} SIE credits in total (about ${summary['usd']}).", "",
-             f"Sign in as `demo@linkiq.local` (password `{PASSWORD}`): Dana Reyes, head of data at Wayfare. The same run is "
+             f"Sign in as `demo@linkiq.local` (password `{PASSWORD}`): Dana Reyes, head of data at System 1. The same run is "
              "stored in the app: open **Results**.", ""]
     for r in results:
         mark = {"right": "✅", "ok": "✅", "asked": "❔", "wrong": "❌", "failed": "❌"}[r["status"]]
@@ -561,15 +560,15 @@ def transcript(summary: dict) -> None:
 
 def main() -> int:
     started = time.time()
-    print(f"LinkIQ demo account (Wayfare) on {BASE}\n")
+    print(f"LinkIQ demo account (System 1) on {BASE}\n")
     missing = [n for n in ("runways.sqlite", "porto-availability.parquet", "tourism.xlsx", "traveller-policies.json") if not (FILES / n).exists()]
     if missing:
         print(f"Run `make travel-data` first (missing {', '.join(missing)} in {FILES})")
         return 1
-    demo = Person("Dana Reyes", "demo@linkiq.local", "Wayfare")
+    demo = Person("Dana Reyes", "demo@linkiq.local", "System 1")
     meseta = Person("Marta Ruiz", "meseta@linkiq.local", "Meseta Airports")
     orion = Person("Olga Petrova", "orion@linkiq.local", "Orion Travel")
-    pedro = Person("Pedro Alves", "pedro@linkiq.local", "Wayfare")
+    pedro = Person("Pedro Alves", "pedro@linkiq.local", "System 1")
     print("Sources (every one real: databases, files, live services, the company's own system)")
     ids = ensure_sources(demo, meseta)
     print("\nThe alliance and the team")
@@ -599,7 +598,7 @@ def main() -> int:
     Path("eval/demo.json").write_text(json.dumps({"summary": summary, "results": results}, indent=2, default=str) + "\n")
     transcript(summary)
     code, _, _ = demo.api("POST", "/api/findings", expect=True, json={
-        "title": f"Wayfare demo run · {summary['when']}", "summary": summary, "items": results})
+        "title": f"System 1 demo run · {summary['when']}", "summary": summary, "items": results})
     print(f"\n{summary['right']}/{summary['questions']} right, {summary['asked']} asked back, {summary['wrong']} wrong; "
           f"{summary['checks_ok']}/{summary['checks']} checks; {summary['free']} answers with no SIE call; "
           f"{spent} credits in all (${summary['usd']}); stored in the app: {'yes' if code == 200 else code}")
