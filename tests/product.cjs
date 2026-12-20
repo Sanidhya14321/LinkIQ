@@ -105,10 +105,8 @@ if (!['127.0.0.1','localhost'].includes(new URL(base).hostname)) throw new Error
     const result = await (await answer).json();
     assert.ok(result.rows?.some(row=>Object.values(row).map(Number).includes(13620)),JSON.stringify(result).slice(0,700));
     await p.click('.nav [data-view="home"]');
-    await p.waitForSelector('.usage-plot button');
-    await p.click('.usage-plot button:last-child');
-    assert.equal(await p.getAttribute('.usage-plot button:last-child','aria-pressed'),'true');
-    await p.click('.usage-plot button:last-child');
+    await p.waitForSelector('.home-chips button');  // the overview is chat first: sources as chips, things to try
+    assert.ok(await p.locator('.home-tries .chip').count() >= 3);
     for (const width of [320,390,820,821,1024,1440]) {
       await p.setViewportSize({width,height:850});
       assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),'dashboard overflow at '+width);
