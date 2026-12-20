@@ -2,7 +2,7 @@
 
 Build these **one at a time, in order**. For each one: check that the SIE capability exists on the server, build it
 with a fallback, add tests (and ground-truth cases if it affects answers), run `make test`, `make check-real` and
-`make check-heldout`, prove it in `make demo` (the Wayfare account) or a check suite, and set its **Status** line.
+`make check-heldout`, prove it in `make demo` (the System 1 account) or a check suite, and set its **Status** line.
 
 Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 
@@ -38,7 +38,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 - **Prove:** routing top-1 accuracy on the `check_real` questions before and after (log it); search hits for 5 queries.
 
 ### F2. Hybrid search: dense + sparse, fused, then reranked
-**Status:** done (2026-12-10; re-measured 2026-12-12 on Wayfare's Flights, `eval/search.json`): `search.py` fuses dense + sparse by reciprocal rank, then reranks; BM25 stands in without a sparse model; each hit says `matched_by`. Recall at 5 on 21 Flights queries: exact names 11/11 in every mode (top-1 dense 10/11, sparse and hybrid 11/11); by meaning dense 6/10, sparse 7/10, hybrid 6/10. On this code-heavy data sparse matches fusion; hybrid stays the default because it never misses an exact name. `make demo`: 10 hits for “quiet flat with a view of the river” over Stays reviews.
+**Status:** done (2026-12-10; re-measured 2026-12-12 on System 1's Flights, `eval/search.json`): `search.py` fuses dense + sparse by reciprocal rank, then reranks; BM25 stands in without a sparse model; each hit says `matched_by`. Recall at 5 on 21 Flights queries: exact names 11/11 in every mode (top-1 dense 10/11, sparse and hybrid 11/11); by meaning dense 6/10, sparse 7/10, hybrid 6/10. On this code-heavy data sparse matches fusion; hybrid stays the default because it never misses an exact name. `make demo`: 10 hits for “quiet flat with a view of the river” over Stays reviews.
 - **SIE:** `encode` dense, plus sparse (a SPLADE-type model, if `/v1/models` lists one), then `score`.
 - **Why:** dense vectors miss exact names and codes ("AC/DC", "ISO 3166"); sparse vectors miss meaning. Reciprocal-rank
   fusion of both, then the cross-encoder, is the strongest standard search recipe.
@@ -95,7 +95,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 ## Tier 2: smarter understanding of the data
 
 ### F7. Personal data by entity type, and masking inside free text
-**Status:** done (2026-12-10; re-proven 2026-12-12): `profiling.py` samples each text column. GLiNER PII + regex: a column where 60% or more of values are personal is withheld; otherwise the spans are masked as `[email]`, `[phone number]` in answers, listings and search. Names alone never hide a column. `make check-privacy` 15/15: Wayfare Support's ticket export (as CSV) has its customer emails withheld and phones in notes masked on every path; `make demo`: Stays host names refused, emails withheld and phones masked in the Support desk's answer.
+**Status:** done (2026-12-10; re-proven 2026-12-12): `profiling.py` samples each text column. GLiNER PII + regex: a column where 60% or more of values are personal is withheld; otherwise the spans are masked as `[email]`, `[phone number]` in answers, listings and search. Names alone never hide a column. `make check-privacy` 15/15: the support-desk test system's ticket export (as CSV) has its customer emails withheld and phones in notes masked on every path; `make demo`: Stays host names refused, emails withheld and phones masked in the Support desk's answer (until 2026-12-20; the demo no longer has a support desk).
 - **SIE:** `extract` (GLiNER) with labels: email, phone number, person, street address, IBAN, credit card, passport,
   IP address, date of birth.
 - **Why:** today a column is either withheld or not. Free-text columns (notes, comments) can contain an email in one
@@ -106,7 +106,7 @@ Status values: `todo`, `in progress`, `done (date, evidence)`, `skipped (why)`.
 - **Prove:** a seeded test table with emails in 3 of 50 notes; none appear in an answer, search hit, CSV or MCP output.
 
 ### F8. Column semantic types (zero-shot)
-**Status:** done (2026-12-10): GLiClass (`gliclass-modern-large-v3.0`, 7/10 correct in a 3-model comparison, versus 6/10 and 1/10) types columns as money, country, rating, category and so on. Types are only a fallback for unhelpfully named columns, never an override of a plainly named one; Wayfare's sources are plainly named, so `make check-real` (2026-12-12, 39/39) runs with types present and unused.
+**Status:** done (2026-12-10): GLiClass (`gliclass-modern-large-v3.0`, 7/10 correct in a 3-model comparison, versus 6/10 and 1/10) types columns as money, country, rating, category and so on. Types are only a fallback for unhelpfully named columns, never an override of a plainly named one; System 1's sources are plainly named, so `make check-real` (2026-12-12, 39/39) runs with types present and unused.
 - **SIE:** `extract` (GLiClass) over "column name + 5 sample values" with labels: money, count, identifier, category,
   country, city, date, year, percentage, free text, boolean.
 - **Why:** the rules currently guess measures from names (`total`, `amount`). Typed columns make "revenue", "where",
@@ -460,7 +460,7 @@ MCP `export_answer`; checked in `make check-integration` and `tests/test_export.
   `make check-heldout` not dropping after the self-test; `tests/test_adapt.py`.
 
 ### F29. Corrections: "wrong, because …" becomes a tested new version of the tool
-**Status:** done (2026-12-12): `make demo` (`eval/demo.json`). On the live Open-Meteo service, the Lisbon forecast came back with no weather values; “wrong: show daily max and min temperature” led one small-LLM call to propose a fix, which passed its tests; the owner applied it as a new version, and the same question then returned the daily values, still at Lisbon's coordinates from Wayfare's own airports table. A Claude / Cursor token's attempt to apply a fix was refused (403); rollback restores the previous version. 9 unit tests in `tests/test_corrections.py`.
+**Status:** done (2026-12-12): `make demo` (`eval/demo.json`). On the live Open-Meteo service, the Lisbon forecast came back with no weather values; “wrong: show daily max and min temperature” led one small-LLM call to propose a fix, which passed its tests; the owner applied it as a new version, and the same question then returned the daily values, still at Lisbon's coordinates from the Flights airports table. A Claude / Cursor token's attempt to apply a fix was refused (403); rollback restores the previous version. 9 unit tests in `tests/test_corrections.py`.
 - **What:** a person marks an answer (or a generated MCP tool's result) wrong and says why, optionally with the value
   they expected. One small-LLM call proposes a fix: for a company service, the endpoint, its inputs, inputs to use by
   default from now on and the fields to keep; for a database, a corrected plan. The model never writes code or SQL.

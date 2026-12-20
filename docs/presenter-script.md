@@ -1,22 +1,23 @@
 # LinkIQ: presenter script
 
-About 7 minutes, in one demo account: **Wayfare**, a travel marketplace whose products all run on real public data.
+About 7 minutes, in one demo account: **System 1**, a showcase of many free, public internet data sources that link to each other (IATA airport codes, ISO
+country codes, city names).
 Every number below comes from `make demo` (`eval/demo.json`), and every answer was checked against SQL, the files or
 the live APIs. Each step names the Superlinked SIE model at work, so you can point to it.
 
 **Before you start**
-- `make travel-data` once, then `make demo-system` (Wayfare Support on :8400) and `make dev` (with
+- `make travel-data` once, then `make dev` (with
   `LINKIQ_SIE_API_KEY` in `.env` for SIE Cloud).
 - `make demo` once. It builds the account and stores its results in the app.
-- Sign in at http://127.0.0.1:8300 as **demo@linkiq.local** / **linkiq-demo** (Dana Reyes, Wayfare).
+- Sign in at http://127.0.0.1:8300 as **demo@linkiq.local** / **linkiq-demo** (Dana Reyes, System 1).
 - Open **Models** and press **Warm up**: the first SIE Cloud call to a cold model can take 30 s.
 
 ---
 
 ## 0. The pitch (30 s)
 
-> "A company like Wayfare runs a dozen backends: flight and stay databases, a data lake of files, its own support
-> system, partner data, public services. LinkIQ lets anyone ask all of them in plain English, safely: read-only,
+> "Real organisations run a dozen backends: databases, a data lake of files, MCP servers, partner data, public
+> services. System 1 is that, built only from free public sources. LinkIQ lets anyone ask all of them in plain English, safely: read-only,
 > personal data withheld, the SQL or tool call always shown. The intelligence is small models on Superlinked SIE. They
 > are fast and cheap but make mistakes, so a model never writes SQL: it fills in a plan, and LinkIQ checks it."
 
@@ -24,9 +25,10 @@ the live APIs. Each step names the Superlinked SIE model at work, so you can poi
 
 Open **Overview**.
 
-**Expected:** 14 sources: Flights and Stays (Postgres), Porto availability (Parquet), Tourism (Excel, two sheets),
-Traveller policies (JSON), Country codes (CSV by link), Airport operations (a partner's SQLite file, totals only),
-Support desk (MCP), ECB exchange rates, Weather, Travel guides (REST) and Countries (GraphQL).
+**Expected:** 15 sources: Flights and Stays (Postgres), Porto availability (Parquet), Tourism (Excel, two sheets),
+Traveller policies (JSON), Country codes (CSV by link), Hugging Face: airports (CSV by link; its IATA codes link
+to Flights), Airport operations (a partner's SQLite file, totals only),
+DeepWiki (public MCP server), ECB exchange rates, Weather, Travel guides (REST) and Countries (GraphQL).
 
 > "This is real data: OurAirports and OpenFlights, Inside Airbnb for Lisbon, Porto and Barcelona, World Bank tourism
 > indicators, and live public APIs."
@@ -53,7 +55,7 @@ Choose **Stays**:
 3. `¿cuántos alojamientos hay por ciudad?` → understood in English, same rows (Qwen3.5-4B translates, the
    multilingual embedder checks the wording).
 4. `how many cheap listings per city` → **asked back**: "cheap" isn't defined.
-5. `how many budget listings per city` → answered: "budget listing" is in Wayfare's glossary (price under 80).
+5. `how many budget listings per city` → answered: "budget listing" is in System 1's glossary (price under 80).
 
 ## 4. Privacy and the guard (40 s)
 
@@ -63,17 +65,15 @@ Choose **Stays**:
 
 Open **Data** on Stays: withheld columns are drawn as redaction bars.
 
-## 5. The company's own system and live services (60 s)
+## 5. MCP servers and live services (60 s)
 
-Choose **Support desk** (Wayfare's MCP server):
-
-1. `how many open tickets per team` → counted from the tool's rows; customer emails withheld, phones masked.
-2. `close ticket 104` → a tool that changes data: off, and it would need a person to confirm every call.
+Choose **DeepWiki** (a public remote MCP server) and ask `read the wiki structure of facebook/react`: LinkIQ
+discovers its tools, picks one, and fills its arguments only from words in the question.
 
 Choose **Weather** and ask `weather forecast for Lisbon`.
 
 > "The weather API needs latitude and longitude, and the question has neither. LinkIQ found Lisbon's coordinates in
-> Wayfare's own airports table, two sources agreeing. That's the knowledge base."
+> the Flights airports table, two sources agreeing. That's the knowledge base."
 
 ## 6. One answer from several products (45 s)
 
