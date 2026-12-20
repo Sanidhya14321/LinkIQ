@@ -18,18 +18,20 @@ call that ran.
 
 ## For judges: see it in two minutes
 
-One demo account holds a whole company. **Wayfare** is a travel marketplace with six products: flights, stays, a data
-lake, a support desk, partner data and live public services. All of them run on **real public data**, and every one is
-connected to LinkIQ:
+One demo account holds a whole company. **System 1** connects many free, real public sources that link to each other:
+databases, files, a Hugging Face dataset, live APIs and public MCP servers. LinkIQ finds the links from the values
+themselves and draws them on the **Connections** page:
 
-| Product | Source in LinkIQ | Real data |
+| Area | Source in LinkIQ | Real data |
 |---|---|---|
 | Flights | PostgreSQL: airports, airlines, 65,282 routes | [OurAirports](https://ourairports.com/data/) + [OpenFlights](https://openflights.org/data) |
 | Stays | PostgreSQL: 55,807 listings in Lisbon, Porto and Barcelona, 60,000 reviews | [Inside Airbnb](https://insideairbnb.com/get-the-data/) |
-| Data lake | Parquet (1.39 million Porto listing-nights), Excel (two sheets of tourism indicators), JSON (traveller policies), CSV by URL (country codes) | Inside Airbnb calendar, [World Bank](https://data.worldbank.org/) tourism indicators |
-| Support | Wayfare Support, the company's own MCP server (tickets, help centre) | `make demo-system` |
+| Data lake | Parquet (1.39 million Porto listing-nights), Excel (tourism indicators), JSON (traveller policies), CSV by URL (country codes) | Inside Airbnb calendar, [World Bank](https://data.worldbank.org/) tourism indicators |
+| Hugging Face | HF airports, a CSV by link (IATA codes link to Flights, ISO countries to Country codes) | [AWeirdDev/airports](https://huggingface.co/datasets/AWeirdDev/airports) |
+| Policies | Traveller policies answered with access-controlled GraphRAG and citations (**Policies** page) | System 1's policy file |
+| Code docs | DeepWiki, a public remote MCP server (its tools stay off until an owner reviews them) | [DeepWiki](https://deepwiki.com) |
 | Partner | Meseta Airports' runway file (SQLite), shared as totals only through an alliance | OurAirports runways |
-| Live services | ECB exchange rates (REST), Open-Meteo weather (REST), Countries (GraphQL), Wikivoyage (REST) | the live public APIs |
+| Live services | ECB exchange rates (REST), Open-Meteo weather (REST), Countries (GraphQL), Wikivoyage travel guides (REST) | the live public APIs |
 
 `make demo` signs in as Dana Reyes (`demo@linkiq.local` / `linkiq-demo`), proves every feature on these sources and
 **stores every result in the app**: open **Results** to show the run, question by question, with how each was checked
@@ -37,9 +39,9 @@ connected to LinkIQ:
 
 | | | |
 |---|---|---|
-| ![overview](docs/shots/01-overview.png) Every product, one account | ![flights](docs/shots/02-flights-ask-and-choices.png) Answers with no model call; three readings offered, not guessed | ![follow-up](docs/shots/03-stays-follow-up.png) Follow-ups |
-| ![refusals](docs/shots/04-refusal-and-asking-back.png) Personal data refused, unclear words asked back | ![support](docs/shots/07-support-desk.png) The company's own MCP server | ![cross](docs/shots/09-cross-source.png) Stays prices × the live ECB rate |
-| ![knowledge](docs/shots/10-knowledge.png) Knowledge base across sources | ![results](docs/shots/11-results.png) Results stored in the app | ![phone](docs/shots/18-phone-results.png) Works on a phone |
+| ![overview](docs/shots/01-overview.png) Every source, one account | ![flights](docs/shots/02-flights-ask-and-choices.png) Answers with no model call; three readings offered, not guessed | ![follow-up](docs/shots/03-stays-follow-up.png) Follow-ups |
+| ![refusals](docs/shots/04-refusal-and-asking-back.png) Personal data refused, unclear words asked back | ![connections](docs/shots/10-knowledge.png) Source map: how sources link | ![cross](docs/shots/09-cross-source.png) Stays prices × the live ECB rate |
+| ![policies](docs/shots/07-policies.png) Policy answers with citations | ![results](docs/shots/11-results.png) Results stored in the app | ![phone](docs/shots/18-phone-results.png) Works on a phone |
 
 Every result in one place (SIE Cloud unless noted):
 
